@@ -4,7 +4,7 @@ title: "ADR-021: Linear colour space, and one conversion boundary"
 description: Move the project from Gamma to Linear, keep every authored colour in sRGB, convert once where it enters a shader, and re-tune only the maths that was nonlinear.
 tags: [decision, rendering, colour, shaders, urp, technical]
 status: accepted
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-25T23:40:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T21:35:24Z }
 ---
 
 # Context
@@ -33,7 +33,11 @@ literals, and one afternoon of look-tuning.
 # Decision
 
 1. **Set the project to Linear** (`m_ActiveColorSpace: 1`). This is a
-   ProjectSettings change and reimports every texture once.
+   ProjectSettings change and reimports every texture once. Turn on
+   **`m_LightsUseLinearIntensity`** with it, so any `Light` reads its intensity
+   as linear light. The scene has no `Light` components — `BodyLit` computes its
+   own Lambert term from the global `_SunPosition` — so the flag changes nothing
+   on screen today or in the captures the rest of this record is measured against.
 2. **Author every colour in sRGB, and convert once, at the boundary where the
    value enters a shader.** The catalogue JSON, the C# palette constants, and
    shader literals all stay as they were written. Where that boundary sits
