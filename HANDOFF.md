@@ -1,14 +1,15 @@
 # Handoff
 
-**Active plan: route options (2026-11-27).** The phased plan is
-[Route options](Docs/production/route-options-plan.md). Work is on
-`work/route-options`; `main` is untouched.
+**Active plan: route options (2026-11-27).** The plan is on `main`:
+[Route options](Docs/production/route-options-plan.md). Start a fresh
+`work/route-options` worktree from `main`; the planning branch and worktree are
+retired.
 
 ## Done
 
-- The plan, its decisions, the index link and the log entry are committed
-  (`f80e8e6`, cherry-picked from `work/route-options-plan`).
-- The worktree was created from `main` at `be9646b` (Unity 7 project settings).
+- The plan, its decisions, the index link and the log entry are on `main`.
+- No code from the plan has started. The Phase 0 attempt was reverted, and the
+  tree is clean.
 
 ## Next
 
@@ -29,18 +30,16 @@ not change.
 - Matrix: `tools/dotnet-bench.sh --matrix --runs 3` before and after.
 - Benchmark: `tools/bench.sh` before and after.
 
-Last result: `tools/check.sh --fast` passed in 6 s on this tree.
+Last result: `tools/check.sh --fast` passed on the planning tree.
 
 ## Traps
 
-- This worktree has no `.venv`. Point `PYTHON` at
+- A fresh worktree has no `.venv`. Point `PYTHON` at
   `/Users/brian.oconnor/Personal/TimeToExplore/.venv/bin/python`, or use
   `uv run --with pyyaml python tools/validate_okf.py`.
-- `main` is on Unity 7 now (`7000.0.0a22`). The plan's refusal measurements were
+- `main` is on Unity 7 (`7000.0.0a22`). The plan's refusal measurements were
   taken before the Unity 7 project-settings merge, but the planner sources are
   unchanged; re-measure the matrix before claiming a number moved.
-- The plan branch `work/route-options-plan` holds the original plan commit; this
-  branch carries the cherry-pick.
 - Do not touch the camera or docs changes that came with the Unity 7 merge.
 - Do not push or merge `main` until the person testing confirms the result.
 
