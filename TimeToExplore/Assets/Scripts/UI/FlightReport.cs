@@ -61,6 +61,19 @@ namespace TimeToExplore.UI
             rows.Add(DetailRow.Of("Delta-v", $"{plan.DeltaVMps / 1000.0:N0} km/s"));
             rows.Add(DetailRow.Of("Fuel", FuelLabel(plan)));
 
+            // A refused plan says why it cannot fly, and a geometry refusal
+            // says when the short arc is prograde again. A preview has no
+            // session failure of its own, so this is where its reason appears;
+            // a rejected flight already reports the same sentence in its Note
+            // row and is not repeated here.
+            if (!plan.IsFeasible && string.IsNullOrEmpty(session.Failure)
+                && !string.IsNullOrEmpty(plan.InfeasibleReason))
+                rows.Add(DetailRow.Of("Note", plan.InfeasibleReason));
+
+            string nextWindow = NextWindowNote(plan);
+            if (!string.IsNullOrEmpty(nextWindow))
+                rows.Add(DetailRow.Of("Next window", nextWindow));
+
             if (!coastProfile)
             {
                 if (plan.FiniteBurnDeltaVMps > 0.0 && plan.ImpulseDeltaVMps > 0.0)
@@ -344,11 +357,23 @@ namespace TimeToExplore.UI
             }
         }
 
+        /// <summary>The panel's next-window sentence for a refused plan:
+        /// <c>next short-way window: 2027-…</c>, or null when the plan has no
+        /// window. It never promises that a plan will exist at that date.</summary>
+        public static string NextWindowNote(TrajectoryPlan plan)
+        {
+            if (plan == null || plan.IsFeasible) return null;
+            if (plan.NextWindowKind != NextWindowKind.ShortWayGeometry) return null;
+            if (!double.IsFinite(plan.NextWindowJulianDate)) return null;
+
+            return "next short-way window: " +
+                   JulianDate.FormatShort(plan.NextWindowJulianDate);
+        }
+
         /// <summary>The fuel readout: propellant in tonnes and the share of the
         /// mass at departure. A readout only — the ship carries no finite tank
         /// yet, so this is what the journey would cost, not what is left.</summary>
-        public static string FuelLabel(TrajectoryPlan plan)
-        {
+        public static string FuelLabel(TrajectoryPlan plan)        {
             if (plan == null) return "—";
 
             double tonnes = plan.PropellantKg / 1000.0;

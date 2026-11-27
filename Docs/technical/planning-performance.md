@@ -4,7 +4,7 @@ title: Planning performance
 description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, and the slider's prefetched neighbours), the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
 tags: [technical, performance, planning, navigation, async]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:46:25Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T23:50:00Z }
 ---
 
 # The problem
@@ -1676,7 +1676,9 @@ plot costs. The refusals fall into two messages:
   **not** follow that story: Earth → Saturn still refuses at a fixed **400 d**
   (37.1°), and Earth → Neptune at 400 d (58.0°), at both 0.3 g and 1 g. The
   seed is not the whole cause there, and the refusal needs its own
-  investigation.
+  investigation. Phase 2's geometry scan is that investigation; the flips and
+  the remaining far windows are in [the geometry
+  scan](#the-geometry-scan-2026-11-27).
 
 ### Where the time goes
 
@@ -1713,6 +1715,89 @@ probe read **200 ms** for the vector loop against the documented **184**, about
 *shares* are the stable part, and the Editor's own numbers are about 3.7× these
 — which is why a plot reads as several seconds while flying in the Editor and
 one to three in the player.
+
+## The geometry scan (2026-11-27)
+
+Phase 2 of [the route-options plan](/production/route-options-plan.md) closes the
+short-way refusals that are only a **timing** fault. The coast's Lambert solve
+needs the target 0–180° ahead of the fixed departure point about the ecliptic
+pole. When the floor search's last probe finds the target behind, the search has
+no way to know that the same trip plots a few days or months later: its 20%
+growth steps walk the duration upward, not the target's phase.
+
+**The scan.** `ShortWayWindowScan` samples the target's heliocentric position at
+**64** candidate arrival dates across one target orbital period, starting one
+sample past the duration the search last asked for, and returns the first date
+whose short arc is prograde:
+
+```text
+Dot(Cross(departurePosition, targetPosition), Up) > 0
+```
+
+A pair within `NearCollinearSine = 1e-3` (about 0.06°) is rejected, because the
+cross product's direction is noise there and the first degrees of a window are
+not a usable Lambert arc. Each sample is one `ComputeState`; the scan builds no
+plan. It runs **only** on a plan the search already refused with
+`CoastRefusal.ShortWayGeometry`, so no successful plan and no other refusal
+touches it.
+
+**The seed.** SearchFloor's own bracket is reused. When the window is inside the
+growth cap, the bracket is seeded at the window duration times
+`GeometrySeedMargin = 1.05` and the normal growth, 15% walk-down, bisection and
+certificate follow. The 5% margin is measured, not the crossing itself: Mars →
+Earth's first prograde sample is **55.96 d** and 54 d refuses, so the seed at
+**58.76 d** is what lets the walk-down find the **54.32 d** floor. Neptune →
+Venus's sample is **188.63 d** and the seed at **198.06 d** reaches the
+**185.81 d** floor. No second search algorithm and no tolerance moved.
+
+**The cap.** The guard is the growth loop's own reach from the duration the
+search reached: `max(estimate × 1.2, 1 s) × 1.2¹²`, the last probe the loop can
+ask for. A window beyond it is not chased; the original refusal is returned
+with the date. The cap is computed from the **last requested duration**, not the
+initial kinematic seed, because the scan is for the next window after the one
+the search just missed. That matters at Neptune → Venus: the initial 20.4 d
+probe is already prograde-short, but a trip at 20 d cannot climb; the usable
+window after the 181.6 d probe is 188.6 d. The 5% margin and the walk-down then
+find the measured 186 d plan.
+
+**The metadata.** `TrajectoryPlan.NextWindowJulianDate` is the date (NaN when
+none) and `NextWindowKind` is `None` or `ShortWayGeometry`. A feasible plan
+carries `None`. The flight report adds `next short-way window: <date>` for a
+refused plan with the metadata, and the refusal sentence, so a refused preview
+says both why it cannot fly and when the geometry returns. It does not promise
+a plan at that date; the next-window route candidate is Phase 5's.
+
+**Measured flips.** The matrix at JD 2461359.5, plain .NET Release, median of
+one: **36 plots and 20 refusals**, against 31 and 25 before. Five cells flip
+from refused to plot, and every cell that plotted before keeps its level and
+floor:
+
+| Cell | Level | Published floor | Coast floor |
+|---|---|---:|---:|
+| Mercury → Venus | 0.3 g | 72.46 d | — |
+| Mercury → Earth | 0.3 g | 83.00 d | — |
+| Mars → Earth | 0.3 g | **6.59 d** | **54.32 d** |
+| Venus → Uranus | 1 g | 692.36 d | — |
+| Neptune → Venus | 1 g | **185.81 d** | **185.81 d** |
+
+Mars → Earth's matrix cell publishes `PlanFastest`'s full-blast crossing at
+6.59 d, not the 54.32 d coast floor the geometry seed found; the probe at the
+floor is the anchor. The coast floor of each seeded route is the certified plan
+the search returns: 54.32469 d, **97,157.7 m/s**, 9 arcs, 319 km clearance at
+0.3 g, and 185.81001 d, **981,499.9 m/s**, 8 arcs, 303 km clearance at 1 g.
+
+**Still refused, with a date.** Thirteen of the twenty refusals now carry a
+`ShortWayGeometry` window; the other seven are the Jupiter departure fault. The
+far anchors are Earth → Saturn, next window **2030-05-14 02:43** (1,276.67 d
+after the epoch, against a 1,071.86 d cap), and Earth → Neptune, **2050-07-22
+15:58** (8,651.0 d against 1,941.4 d). Their original sentence and class stand.
+
+**The common path is unchanged.** The scan costs 64 `ComputeState` calls on a
+refused geometry route and nothing on a successful one; `Plan`, `PlanFastest`,
+`PlanAtDuration`, the window probes, the fixed-duration anchors and every plan
+that plotted before are byte-for-byte on their old paths. The matrix run itself
+is slower — **120 s** in this session — only because the refused geometry cells
+now pay their seeded searches; the successful cells are unchanged.
 
 ## Step 8: the plot's start trip and the wider prefetch (2026-11-27)
 

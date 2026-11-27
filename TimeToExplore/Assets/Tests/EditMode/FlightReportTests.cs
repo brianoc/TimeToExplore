@@ -111,6 +111,26 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         [Test]
+        public void ARefusedPreviewReportsItsReasonAndTheNextWindow()
+        {
+            TrajectoryPlan preview = _session.Plot("saturn", _epoch);
+
+            Assert.That(preview.IsFeasible, Is.False);
+            Assert.That(preview.Refusal, Is.EqualTo(CoastRefusal.ShortWayGeometry));
+            Assert.That(preview.NextWindowKind,
+                Is.EqualTo(NextWindowKind.ShortWayGeometry));
+            Assert.That(double.IsFinite(preview.NextWindowJulianDate), Is.True);
+
+            List<DetailRow> rows = FlightReport.Build(_session, _model, "x1,000", _epoch);
+
+            Assert.That(Find(rows, "Note")?.Value, Does.Contain("short-way"),
+                "a refused preview shows the refusal sentence");
+            string note = FlightReport.NextWindowNote(preview);
+            Assert.That(note, Does.StartWith("next short-way window: "));
+            Assert.That(Find(rows, "Next window")?.Value, Is.EqualTo(note));
+        }
+
+        [Test]
         public void ARetimedPreviewReportsTheLongerFlightTime()
         {
             TrajectoryPlan fastest = _session.Plot("mars", _epoch);

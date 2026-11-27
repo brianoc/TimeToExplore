@@ -88,8 +88,15 @@ namespace TimeToExplore.Tests.EditMode
             AssertOrbitAround(mars, ship, ParkingOrbit.ConicRadiusM(mars), 0.05, 0.05);
         }
 
+        /// <summary>
+        /// Mars → Earth used to refuse here: the short arc was retrograde at
+        /// every duration the floor search could reach. The refusal is now
+        /// gated into the geometry scan, which finds the next prograde-short
+        /// window and seeds the ordinary bracket there, so the plot is a real
+        /// plan. It carries no next window because it flies now.
+        /// </summary>
         [Test]
-        public void MarsToEarthAtTheEpochIsRejectedForARetrogradeTransfer()
+        public void MarsToEarthAtTheEpochFindsTheNextShortWayWindow()
         {
             BodyRuntime mars = _model.Get("mars");
             _model.ComputeState(mars, _model.CurrentJulianDate,
@@ -100,11 +107,11 @@ namespace TimeToExplore.Tests.EditMode
             var ship = new ShipState(_model.CurrentJulianDate, position, velocity);
             TrajectoryPlan plan = _planner.Plan(ship, "earth");
 
-            TestContext.WriteLine("reason: " + plan.InfeasibleReason);
-            Assert.That(plan.IsFeasible, Is.False,
-                "the short Earth arc runs clockwise at this epoch, and the profile only has the prograde branch");
-            Assert.That(plan.InfeasibleReason, Does.Contain("prograde"));
-            Assert.That(plan.InfeasibleReason, Does.Contain("short-way"));
+            TestContext.WriteLine(plan.ToString());
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.NextWindowKind, Is.EqualTo(NextWindowKind.None));
+            Assert.That(plan.FlightTimeDays, Is.GreaterThan(38.7),
+                "the plan is past the old growth cap, which is where the window is");
         }
 
         [Test]

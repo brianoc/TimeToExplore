@@ -4,7 +4,7 @@ title: Testing and verification
 description: The automated checks agents and humans run before calling work done.
 tags: [technical, testing, unity, verification]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:46:25Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T23:50:00Z }
 ---
 
 # One command
@@ -381,6 +381,32 @@ faster full-blast crossing ([ADR-025](/decisions/adr-025-full-blast-route.md)):
 | Handover ceiling, Uranus | 52,795,223.9 km (`1.02 × SOI`) |
 | Handover floor, Mercury at 1 g | 2,539.7 km (clamped; the gravity floor is 2,382.9 km) |
 | Handover floor, Mars at 1 g | 3,489.5 km (clamped; the gravity floor is 3,322.4 km) |
+
+The geometry seed's anchors (Phase 2 of [Route options](/production/route-options-plan.md)),
+measured in the plain .NET harness at the epoch from the planet's conic parking
+orbit. The test bands are wider than the scatter: the seed is the scan's window
+times 5%, and the floor is the seeded search's own answer.
+
+| Quantity | Value |
+|---|---|
+| Mars parking orbit → Earth coast floor (0.3 g) | 54.32469 days, 97,157.7 m/s, 2.9420 m/s² peak, 9 arcs, 319 km clearance |
+| Neptune parking orbit → Venus coast floor (1 g) | 185.81001 days, 981,499.9 m/s, 9.7000 m/s² peak, 8 arcs, 303 km clearance |
+| Mars → Earth geometry seed | 58.76 days (55.96 d window × 1.05) |
+| Neptune → Venus geometry seed | 198.06 days (188.63 d window × 1.05) |
+| Earth → Saturn next short-way window | 2030-05-14 02:43, JD 2462636.17 (1,276.67 days after the epoch) |
+| Earth → Neptune next short-way window | 2050-07-22 15:58, JD 2470010.17 (8,650.67 days after the epoch) |
+
+The scan itself is pinned on a synthetic two-body geometry by
+`ShortWayWindowScanTests`: the first prograde-short sample is returned, the
+sample before it and every behind sample are rejected, and a near-collinear pair
+is rejected. The routes are pinned by
+`BurnCoastBurnTripPlannerTests.TheGeometrySeedFindsTheNextMarsToEarthWindow`,
+`.TheGeometrySeedFindsTheNextNeptuneToVenusWindow`,
+`.AFarGeometryWindowIsReportedNotPlotted` and
+`.ASuccessfulPlanCarriesNoNextWindow`; the panel wording by
+`FlightReportTests.ARefusedPreviewReportsItsReasonAndTheNextWindow`; and the
+plan's own Mars → Earth plot by
+`FlightExecutionTests.MarsToEarthAtTheEpochFindsTheNextShortWayWindow`.
 
 The scene's frame loop has its own acceptance numbers, measured at 60 fps with
 the suggested initial warp of 10,000×:

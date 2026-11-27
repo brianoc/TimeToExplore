@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using TimeToExplore.Core;
 using TimeToExplore.Simulation;
+using TimeToExplore.UI;
 
 namespace TimeToExplore.Tests.EditMode
 {
@@ -101,6 +104,23 @@ namespace TimeToExplore.Tests.EditMode
             }
 
             return null;
+        }
+
+        /// <summary>The geometry seed's duration in days, read from the scan's
+        /// trace line. The plan does not carry the seed, and the flight time it
+        /// returns is the walk-down's floor.</summary>
+        private static double SeedDays(List<string> trace)
+        {
+            foreach (string line in trace)
+            {
+                Match match = Regex.Match(line, @"geometry window .* seed ([\d.]+) d");
+                if (match.Success)
+                    return double.Parse(match.Groups[1].Value,
+                        CultureInfo.InvariantCulture);
+            }
+
+            Assert.Fail("the geometry scan logged no seed");
+            return double.NaN;
         }
 
         [Category("flight")]
@@ -1146,6 +1166,111 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(plan.SecondBurnSense, Is.EqualTo(SecondBurnSense.Brake));
             Assert.That(trace.Exists(line => line.Contains("second burn accelerates")),
                 Is.False, "the variant is gated on the brake-direction refusal");
+        }
+
+        /// <summary>A feasible plan flies now, so it carries no next window:
+        /// <see cref="NextWindowKind.None"/> and a <c>NaN</c> date.</summary>
+        [Category("flight")]
+        [Test]
+        public void ASuccessfulPlanCarriesNoNextWindow()
+        {
+            TrajectoryPlan plan = _planner.Plan(
+                FlightFixture.ShipAt(_model, "gateway"), "mars");
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.NextWindowKind, Is.EqualTo(NextWindowKind.None));
+            Assert.That(double.IsNaN(plan.NextWindowJulianDate), Is.True);
+            Assert.That(FlightReport.NextWindowNote(plan), Is.Null);
+        }
+
+        /// <summary>
+        /// Mars → Earth's floor search used to exhaust its growth cap at
+        /// 38.84 d with every short arc retrograde, so the route refused even
+        /// though 60 d plots. The refusal now runs the geometry scan, finds the
+        /// next prograde-short arrival date and seeds the ordinary bracket
+        /// there; the walk-down finds the true floor at about 54.3 d and the
+        /// certified plan closes the same chain. The seed is the 55.96 d sample
+        /// times the 5% margin, about 58.8 d.
+        /// </summary>
+        [Category("deep")]
+        [Test]
+        public void TheGeometrySeedFindsTheNextMarsToEarthWindow()
+        {
+            _planner.BurnLevelG = 0.3;
+            var trace = new List<string>();
+            _planner.Trace = trace.Add;
+            TrajectoryPlan plan = _planner.Plan(PlanetDeparture("mars"), "earth");
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(54.3).Within(1.0),
+                "the seeded walk-down reaches the coast floor, not the seed");
+            Assert.That(SeedDays(trace), Is.EqualTo(58.8).Within(1.5),
+                "the seed sits 5% past the scan's 55.96 d window");
+            Assert.That(plan.Arcs.Count, Is.EqualTo(9));
+            Assert.That(plan.SecondBurnSense, Is.EqualTo(SecondBurnSense.Brake));
+            Assert.That(plan.NextWindowKind, Is.EqualTo(NextWindowKind.None),
+                "a plan that plots carries no window");
+            Assert.That(plan.MinimumClearanceM, Is.GreaterThan(0.0));
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// Neptune → Venus at 1 g is the same fault one orbit further out: the
+        /// search's last probe is 181.6 d and the next prograde-short window is
+        /// at 188.6 d, so the 5% seed at about 198 d lets the walk-down find the
+        /// 185.8 d floor. The 0.3 g attempt refuses for the climb, not the
+        /// geometry, so it never scans.
+        /// </summary>
+        [Category("deep")]
+        [Test]
+        public void TheGeometrySeedFindsTheNextNeptuneToVenusWindow()
+        {
+            _planner.BurnLevelG = 1.0;
+            var trace = new List<string>();
+            _planner.Trace = trace.Add;
+            TrajectoryPlan plan = _planner.Plan(PlanetDeparture("neptune"), "venus");
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(185.8).Within(2.0),
+                "the seeded search reaches the measured 186 d window");
+            Assert.That(SeedDays(trace), Is.EqualTo(198.1).Within(3.0),
+                "the seed sits 5% past the scan's 188.6 d window");
+            Assert.That(plan.NextWindowKind, Is.EqualTo(NextWindowKind.None));
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// A window years away is reported, not chased. Earth → Saturn's scan
+        /// finds the next prograde-short arrival at about 1,277 d against a
+        /// growth cap of about 1,072 d, so the original geometry refusal stands
+        /// and carries the date for the HUD. The seeded search would also have
+        /// cost a long build with no plan to show.
+        /// </summary>
+        [Category("deep")]
+        [Test]
+        public void AFarGeometryWindowIsReportedNotPlotted()
+        {
+            _planner.BurnLevelG = 0.3;
+            var trace = new List<string>();
+            _planner.Trace = trace.Add;
+            TrajectoryPlan plan = _planner.Plan(
+                FlightFixture.ShipAt(_model, "gateway"), "saturn");
+
+            TestContext.WriteLine("reason: " + plan.InfeasibleReason);
+            TestContext.WriteLine("next window JD " + plan.NextWindowJulianDate +
+                                  " (" + JulianDate.FormatShort(plan.NextWindowJulianDate) + ")");
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.ShortWayGeometry));
+            Assert.That(plan.NextWindowKind, Is.EqualTo(NextWindowKind.ShortWayGeometry));
+            Assert.That(plan.NextWindowJulianDate,
+                Is.EqualTo(_model.CurrentJulianDate + 1276.7).Within(5.0),
+                "the next prograde-short arrival date");
+            Assert.That(trace.Exists(line => line.Contains("beyond the growth cap")),
+                Is.True, "the window is outside the search's reach");
+            Assert.That(FlightReport.NextWindowNote(plan),
+                Does.StartWith("next short-way window: "));
         }
 
         /// <summary>

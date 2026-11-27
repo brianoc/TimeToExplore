@@ -4,7 +4,7 @@ title: Burn–coast–burn trips
 description: The shipped trip profile that burns hard, coasts fast, and brakes into orbit, built from the four existing arc ingredients.
 tags: [simulation, navigation, trajectory, propulsion, planning]
 status: accepted
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:46:25Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T23:50:00Z }
 ---
 
 # The trip
@@ -764,9 +764,58 @@ The matrix's JSON gains `refusal` and `retryRefusal`, so a refused cell is
 classified without parsing its reason. Phase 1 of [the route-options
 plan](/production/route-options-plan.md) branches on
 `CoastRefusal.BrakeDirection` (see [the second burn may
-accelerate](#the-second-burn-may-accelerate)); the successful short-way
-deceleration path is unchanged, and every plan the default path returns is
-bit-identical.
+accelerate](#the-second-burn-may-accelerate)); Phase 2 branches on
+`ShortWayGeometry` (see [the geometry seed](#the-geometry-seed)). The successful
+short-way deceleration path is unchanged, and every plan the default path returns
+is bit-identical.
+
+# The geometry seed
+
+A short-way geometry refusal is often a **timing** fault, not a route the
+profile cannot fly. The coast's Lambert solve wants the target 0–180° ahead of
+the departure point about the ecliptic pole; when the floor search's last probe
+finds it behind, growing the duration by 20% does not move the target's phase
+into the window any faster than the window arrives. Mars → Earth is the small
+case: every probe to the 38.84 d growth cap is retrograde, while a trip from
+about 54 d onward plots. Earth → Saturn is the large one: the next window is
+years away and chasing it would be a long build with no plan to show.
+
+The refusal path therefore runs one cheap scan, and only for this class:
+
+* `ShortWayWindowScan` samples the target at **64** arrival dates across one
+  target orbital period, starting one sample past the duration the search last
+  asked for. The short arc is prograde when
+  `Dot(Cross(departurePosition, targetPosition), Up) > 0`; a pair within
+  `NearCollinearSine = 1e-3` of collinear is rejected. Each sample is one
+  `ComputeState`; no plan is built.
+* If the first window is inside the search's growth cap, the **same**
+  `SearchFloor` bracket is seeded at the window duration times
+  `GeometrySeedMargin = 1.05`, then grows, walks down, bisects and certifies as
+  it always does. The 5% margin is measured: the crossing alone is not enough
+  (54 d refuses for Mars → Earth, and the 55.96 d sample seeds 58.76 d, whose
+  walk-down finds the 54.32 d floor). The cap is the growth loop's reach from
+  the last requested duration — `max(estimate × 1.2, 1 s) × 1.2¹²` — so a
+  window beyond it is reported rather than chased.
+* If the window is beyond the cap, or the seeded search still refuses, the
+  original refusal is returned unchanged with
+  `TrajectoryPlan.NextWindowJulianDate` and
+  `TrajectoryPlan.NextWindowKind = ShortWayGeometry`. A feasible plan carries
+  `None`. The flight report says **next short-way window: &lt;date&gt;** beside
+  the refusal; it does not promise a plan.
+
+Measured at the epoch in the plain .NET harness, from the planet's conic parking
+orbit:
+
+| Route | Level | Seed | Coast floor | Δv | Arcs | Clearance |
+|---|---:|---:|---:|---:|---:|---:|
+| Mars → Earth | 0.3 g | 58.76 d | 54.32469 d | 97,157.7 m/s | 9 | 319 km |
+| Neptune → Venus | 1 g | 198.06 d | 185.81001 d | 981,499.9 m/s | 8 | 303 km |
+
+Earth → Saturn's next window is **2030-05-14 02:43** (1,276.67 d after the
+epoch), beyond the 1,071.86 d cap, so its geometry refusal stands with the date.
+The matrix flips five cells and leaves every existing plot at its old level and
+floor; the flips, the remaining windows and the cap are in [the geometry
+scan](/technical/planning-performance.md#the-geometry-scan-2026-11-27).
 
 # The second burn may accelerate
 

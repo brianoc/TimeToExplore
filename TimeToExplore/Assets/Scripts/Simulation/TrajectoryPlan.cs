@@ -97,6 +97,27 @@ namespace TimeToExplore.Simulation
             RefusalInfo = info;
         }
 
+        /// <summary>The arrival date of the next prograde-short window when the
+        /// geometry scan found one, or <c>NaN</c>. Only a refused plan carries
+        /// a date: a feasible plan flies now, so it has nothing to wait for.
+        /// The HUD reports it as the next short-way window; it does not promise
+        /// that a plan will exist then.</summary>
+        public double NextWindowJulianDate { get; internal set; } = double.NaN;
+
+        /// <summary>What <see cref="NextWindowJulianDate"/> is, when it is
+        /// present. <see cref="TimeToExplore.Simulation.NextWindowKind.None"/>
+        /// on a feasible plan and on a refusal a later window cannot fix.</summary>
+        public NextWindowKind NextWindowKind { get; internal set; }
+
+        /// <summary>Attach the geometry scan's next window to a refused plan.
+        /// The refusal sentence and class are untouched: the plan still says
+        /// why it cannot fly, and the date sits beside it.</summary>
+        internal void SetNextWindow(double julianDate)
+        {
+            NextWindowJulianDate = julianDate;
+            NextWindowKind = TimeToExplore.Simulation.NextWindowKind.ShortWayGeometry;
+        }
+
         /// <summary>Name the arc that sets the peak when the plan is over the
         /// drive, and the thrust it needs. The planner calls this on every plan
         /// it returns; the build loop reads <see cref="IsFeasible"/> without it

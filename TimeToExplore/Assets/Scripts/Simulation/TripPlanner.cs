@@ -223,6 +223,22 @@ namespace TimeToExplore.Simulation
         private const double FloorToleranceSeconds = 30.0;
         private const double FloorRelativeTolerance = 5e-4;
 
+        /// <summary>Growth steps and factor of the floor search's bracket. The
+        /// loop probes the estimate times the factor, then up to this many more
+        /// steps; together they are the search's reach and the geometry scan's
+        /// cap. The cap is the furthest duration the loop can ask for, so a
+        /// window beyond it is reported rather than seeded.</summary>
+        private const int MaxGrowthSteps = 12;
+        private const double GrowthFactor = 1.2;
+
+        /// <summary>How far past the scan's first prograde-short sample the
+        /// geometry seed sits. The sample is the crossing itself, and the
+        /// measured Mars → Earth case refuses at 54 d and only plots at 60 d, so
+        /// the seed needs a margin rather than the crossing: 5% puts the Earth
+        /// sample at about 60 d. See
+        /// [the geometry scan](/technical/planning-performance.md#the-geometry-scan-2026-11-27).</summary>
+        private const double GeometrySeedMargin = 1.05;
+
         /// <summary>How close the fast, departure-body-only break peak may come
         /// to the drive limit before the break search certifies the probe with
         /// the full gravity field. The departure body dominates the break, but
@@ -607,27 +623,61 @@ namespace TimeToExplore.Simulation
         /// The certificate is the probe search's low end, so its refusal is never
         /// rebuilt, and at most <see cref="MaxFloorCertificates"/> certificates are
         /// spent before the last refusal is reported honestly.
+        ///
+        /// A refusal that is a **short-way geometry** refusal takes one extra
+        /// step: <see cref="ShortWayWindowScan"/> finds the next arrival date
+        /// whose short arc is prograde, and the same floor search is seeded
+        /// there when the date is inside the growth cap. The scan is cheap (one
+        /// ephemeris sample per candidate date, no build), runs only after the
+        /// refusal, and never touches a successful plan. A window beyond the cap,
+        /// or a seeded search that still refuses, keeps the original refusal and
+        /// carries the window as <see cref="TrajectoryPlan.NextWindowJulianDate"/>.
         /// </summary>
         private TrajectoryPlan PlanBurnCoastBurnMinimum(ShipState ship, BodyRuntime target,
             double estimateSeconds)
         {
             FloorSearch fast = SearchFloor(ship, target, estimateSeconds,
                 fast: true, seedLow: 0.0, seedHigh: 0.0);
+            double currentEstimate = fast.LowSeconds > 0.0
+                ? fast.LowSeconds
+                : estimateSeconds;
+            TrajectoryPlan result;
             if (fast.Plan == null)
-                return Reported(fast.LastPlan);
+            {
+                result = Reported(fast.LastPlan);
+            }
+            else
+            {
+                result = CertifyFloor(ship, target, estimateSeconds, fast,
+                    out currentEstimate);
+            }
 
+            return GeometryFallback(ship, target, currentEstimate, result);
+        }
+
+        /// <summary>Certify a floor search's feasible high with the full field,
+        /// and continue above a refused certificate with full-field probes. The
+        /// loop, its retries and its certificate bound are unchanged; the
+        /// geometry seed reuses it rather than growing a second search.
+        /// <paramref name="lastRequestSeconds"/> is the duration the search last
+        /// asked for, which is where the geometry scan starts.</summary>
+        private TrajectoryPlan CertifyFloor(ShipState ship, BodyRuntime target,
+            double estimateSeconds, FloorSearch fast, out double lastRequestSeconds)
+        {
             // The full field is the authority. The fast crossing is normally
             // feasible there, but the near-floor basin is a scatter, so a refused
             // certificate is the search's new low end rather than its answer.
             var tried = new Dictionary<double, BuildResult>();
             double candidate = fast.HighSeconds;
             TrajectoryPlan lastRefusal = null;
+            lastRequestSeconds = candidate;
 
             for (int certificate = 0; certificate < MaxFloorCertificates; certificate++)
             {
                 BuildResult certified = Build(ship, target, candidate);
                 tried[candidate] = certified;
                 lastRefusal = certified.Plan;
+                lastRequestSeconds = candidate;
 
                 bool feasible = IsFeasibleAt(certified.Plan, candidate);
                 Trace?.Invoke($"certify {candidate / SecondsPerDay:F5} d: " +
@@ -657,6 +707,7 @@ namespace TimeToExplore.Simulation
                     BuildResult retried = Build(ship, target, retry);
                     tried[retry] = retried;
                     lastRefusal = retried.Plan;
+                    lastRequestSeconds = retry;
                     bool retryFeasible = IsFeasibleAt(retried.Plan, retry);
                     Trace?.Invoke($"certify retry {retry / SecondsPerDay:F5} d: " +
                                   $"feasible {retryFeasible}, " +
@@ -672,12 +723,109 @@ namespace TimeToExplore.Simulation
                     fast: false, seedLow: candidate, seedHigh: candidate * 1.2,
                     tried, probe: true);
                 if (probe.Plan == null)
+                {
+                    lastRequestSeconds = probe.LowSeconds > 0.0
+                        ? probe.LowSeconds
+                        : candidate;
                     break;
+                }
 
                 candidate = probe.HighSeconds;
             }
 
             return Reported(lastRefusal);
+        }
+
+        /// <summary>The refusal-gated geometry rescue. Only a plan refused with
+        /// <see cref="CoastRefusal.ShortWayGeometry"/> is considered: the scan
+        /// looks for the target's next prograde-short arrival date after the
+        /// duration the search last asked for, and the ordinary floor search is
+        /// seeded there when the date lies inside the growth cap. A plan that
+        /// plots is returned; otherwise the original refusal is returned with
+        /// the window attached. The scan builds nothing, and a successful plan
+        /// never reaches this method.</summary>
+        private TrajectoryPlan GeometryFallback(ShipState ship, BodyRuntime target,
+            double currentEstimateSeconds, TrajectoryPlan refusal)
+        {
+            if (refusal == null || refusal.IsFeasible
+                || refusal.Refusal != CoastRefusal.ShortWayGeometry)
+                return refusal;
+
+            double windowSeconds = NextShortWayWindow(ship, target,
+                currentEstimateSeconds, out double windowJulianDate);
+            if (!(windowSeconds > 0.0) || double.IsNaN(windowJulianDate))
+                return refusal;
+
+            double capSeconds = GrowthCapSeconds(currentEstimateSeconds);
+            double seedSeconds = windowSeconds * GeometrySeedMargin;
+            Trace?.Invoke($"geometry window {windowJulianDate:F5} JD " +
+                          $"({windowSeconds / SecondsPerDay:F5} d), cap " +
+                          $"{capSeconds / SecondsPerDay:F5} d, seed " +
+                          $"{seedSeconds / SecondsPerDay:F5} d");
+
+            if (windowSeconds > capSeconds)
+            {
+                Trace?.Invoke("geometry window is beyond the growth cap; " +
+                              "refusal kept with the date");
+                return WithNextWindow(refusal, windowJulianDate);
+            }
+
+            FloorSearch seeded = SearchFloor(ship, target, currentEstimateSeconds,
+                fast: true, seedLow: 0.0, seedHigh: seedSeconds);
+            if (seeded.Plan != null)
+            {
+                TrajectoryPlan plot = CertifyFloor(ship, target,
+                    currentEstimateSeconds, seeded, out _);
+                if (plot.IsFeasible) return plot;
+            }
+
+            Trace?.Invoke("geometry-seeded search still refuses; " +
+                          "refusal kept with the date");
+            return WithNextWindow(refusal, windowJulianDate);
+        }
+
+        /// <summary>The target's first prograde-short arrival date after the
+        /// current duration estimate, as a flight time in seconds. The target's
+        /// own orbital period is the scan's window; one ephemeris sample per
+        /// candidate date is the whole cost.</summary>
+        private double NextShortWayWindow(ShipState ship, BodyRuntime target,
+            double currentEstimateSeconds, out double windowJulianDate)
+        {
+            windowJulianDate = double.NaN;
+            if (!target.HasOrbit || !(target.Elements.semiMajorAxisM > 0.0))
+                return double.NaN;
+
+            double parentGm = target.Parent?.Gm ?? 0.0;
+            double periodDays = TwoBody.PeriodSeconds(parentGm,
+                target.Elements.semiMajorAxisM) / SecondsPerDay;
+            double firstSample = ship.JulianDate
+                                 + currentEstimateSeconds / SecondsPerDay;
+            Vector3d departurePosition = ship.PositionM;
+
+            if (!ShortWayWindowScan.TryFindFirstProgradeShort(firstSample, periodDays,
+                    julianDate =>
+                    {
+                        _model.ComputeState(target, julianDate,
+                            out Vector3d position, out _);
+                        return position;
+                    }, departurePosition, out windowJulianDate))
+                return double.NaN;
+
+            return (windowJulianDate - ship.JulianDate) * SecondsPerDay;
+        }
+
+        /// <summary>The furthest duration the growth loop can probe: the
+        /// estimate's first step plus <see cref="MaxGrowthSteps"/> more.</summary>
+        private static double GrowthCapSeconds(double estimateSeconds) =>
+            Math.Max(estimateSeconds * GrowthFactor, MinimumArcSeconds)
+            * Math.Pow(GrowthFactor, MaxGrowthSteps);
+
+        /// <summary>Keep the refusal and attach the window beside it.</summary>
+        private static TrajectoryPlan WithNextWindow(TrajectoryPlan refusal,
+            double windowJulianDate)
+        {
+            refusal.SetNextWindow(windowJulianDate);
+            return refusal;
         }
 
         /// <summary>One bracketed search for the floor. <paramref name="fast"/>
@@ -782,7 +930,7 @@ namespace TimeToExplore.Simulation
             }
             else
             {
-                double estimateProbeSeconds = Math.Max(estimateSeconds * 1.2,
+                double estimateProbeSeconds = Math.Max(estimateSeconds * GrowthFactor,
                     MinimumArcSeconds);
                 FloorProbe estimate = Probe(estimateProbeSeconds);
                 if (estimate.Feasible)
@@ -803,7 +951,7 @@ namespace TimeToExplore.Simulation
             // capture chain's own duration: with the arrival entering at the
             // handover floor that is minutes rather than months, so the seed can
             // land well below the profile's real floor.
-            for (int step = 0; step < 12 && highPlan == null; step++)
+            for (int step = 0; step < MaxGrowthSteps && highPlan == null; step++)
             {
                 if (!(lastRequest == low))
                 {
@@ -816,7 +964,7 @@ namespace TimeToExplore.Simulation
                     }
                 }
 
-                double next = seedRejected ? low * 1.002 : low * 1.2;
+                double next = seedRejected ? low * 1.002 : low * GrowthFactor;
                 next = Math.Min(next, low * 3.0);
                 if (!(next > low)) break;
                 seedRejected = false;

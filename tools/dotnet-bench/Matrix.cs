@@ -219,6 +219,8 @@ namespace TimeToExplore.DotnetBench
             cell.windowDays = Finite(attempt.WindowDays);
             cell.reason = attempt.Reason;
             cell.refusal = attempt.Refusal;
+            cell.nextWindowKind = attempt.NextWindowKind;
+            cell.nextWindowJulianDate = attempt.NextWindowJulianDate;
             cell.phases = attempt.Phases;
             cell.buildsCertified = attempt.buildsCertified;
             cell.buildsFastProbe = attempt.buildsFastProbe;
@@ -242,6 +244,8 @@ namespace TimeToExplore.DotnetBench
                 cell.retryWindowDays = Finite(retry.WindowDays);
                 cell.retryReason = retry.Reason;
                 cell.retryRefusal = retry.Refusal;
+                cell.retryNextWindowKind = retry.NextWindowKind;
+                cell.retryNextWindowJulianDate = retry.NextWindowJulianDate;
                 cell.retryPhases = retry.Phases;
                 cell.retryBuildsCertified = retry.buildsCertified;
                 cell.retryBuildsFastProbe = retry.buildsFastProbe;
@@ -289,6 +293,15 @@ namespace TimeToExplore.DotnetBench
                             ? "infeasible"
                             : plan.InfeasibleReason,
                 Refusal = plan == null || plan.IsFeasible ? null : plan.Refusal.ToString(),
+                NextWindowKind = plan == null || plan.IsFeasible
+                    ? null
+                    : plan.NextWindowKind == TimeToExplore.Simulation.NextWindowKind.None
+                        ? null
+                        : plan.NextWindowKind.ToString(),
+                NextWindowJulianDate = plan == null || plan.IsFeasible
+                    || !double.IsFinite(plan.NextWindowJulianDate)
+                    ? (double?)null
+                    : plan.NextWindowJulianDate,
                 Phases = new List<MatrixPhase>()
             };
 
@@ -431,7 +444,7 @@ namespace TimeToExplore.DotnetBench
                 foreach (MatrixCell cell in refusals)
                 {
                     text.AppendLine("* " + cell.fromName + " → " + cell.toName + ": "
-                        + cell.retryReason + ".");
+                        + cell.retryReason + "." + NextWindowNote(cell));
                 }
 
                 text.AppendLine();
@@ -440,8 +453,18 @@ namespace TimeToExplore.DotnetBench
             return text.ToString();
         }
 
-        private static string CellText(MatrixCell cell)
+        /// <summary>The geometry scan's date on a refused cell, for the reader.
+        /// The retry level's plan is the one that decides the cell, so its date
+        /// is preferred; a cell that plots at neither level carries both.</summary>
+        private static string NextWindowNote(MatrixCell cell)
         {
+            double? date = cell.retryNextWindowJulianDate ?? cell.nextWindowJulianDate;
+            if (date.HasValue)
+                return " Next short-way window: " + JulianDate.FormatShort(date.Value) + ".";
+            return string.Empty;
+        }
+
+        private static string CellText(MatrixCell cell)        {
             if (cell.feasible)
                 return cell.plotMs.ToString("F0", CultureInfo.InvariantCulture) + " ms";
             if (cell.retryFeasible == true)
@@ -473,6 +496,8 @@ namespace TimeToExplore.DotnetBench
             internal double WindowDays;
             internal string Reason;
             internal string Refusal;
+            internal string NextWindowKind;
+            internal double? NextWindowJulianDate;
             internal List<MatrixPhase> Phases;
 
             internal int buildsCertified;
@@ -515,6 +540,8 @@ namespace TimeToExplore.DotnetBench
         public double? windowDays { get; set; }
         public string reason { get; set; }
         public string refusal { get; set; }
+        public string nextWindowKind { get; set; }
+        public double? nextWindowJulianDate { get; set; }
         public List<MatrixPhase> phases { get; set; }
         public double? retryLevelG { get; set; }
         public bool? retryFeasible { get; set; }
@@ -523,6 +550,8 @@ namespace TimeToExplore.DotnetBench
         public double? retryWindowDays { get; set; }
         public string retryReason { get; set; }
         public string retryRefusal { get; set; }
+        public string retryNextWindowKind { get; set; }
+        public double? retryNextWindowJulianDate { get; set; }
         public List<MatrixPhase> retryPhases { get; set; }
         public int buildsCertified { get; set; }
         public int buildsFastProbe { get; set; }
