@@ -64,6 +64,7 @@ bundle-relative paths that stay valid when a document moves.
 # Production
 
 * [Roadmap](/production/roadmap.md) — what exists now, what comes next, and the risks.
+* [Route options plan](/production/route-options-plan.md) — the phased plan for refusal-gated transfers, a second burn that can accelerate, a geometry seed, a prograde long-way branch, a time-aware Jupiter departure, and a player route choice.
 
 # Decisions
 
