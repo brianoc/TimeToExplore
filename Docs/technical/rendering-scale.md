@@ -4,7 +4,7 @@ title: Rendering at solar scale
 description: How to draw a 10¹³-metre system with float transforms, one camera, and a few thousand triangles.
 tags: [technical, rendering, scale, floating-origin]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T10:00:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T21:35:24Z }
 ---
 
 # The problem
@@ -363,6 +363,12 @@ depends on the consumer, and the difference matters:
 Colour textures import as sRGB — the Milky Way band does. Data textures must be
 created `linear: true`, which the bright-star map already is; an sRGB import
 would decode its magnitude and position codes as if they were light.
+
+`m_LightsUseLinearIntensity` is on, so a `Light` would read its intensity as
+linear light. The scene has no `Light` components: `BodyLit` computes the
+Lambert term itself from the global `_SunPosition`, and the Sun is an unlit
+disc. The flag therefore changes nothing on screen, and it is set for any light
+added later rather than for the current look.
 
 Bloom and Neutral tonemapping now operate on the values they were written for.
 Their threshold and gains are the numbers to re-tune after a colour-space or

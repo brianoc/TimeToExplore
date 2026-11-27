@@ -93,7 +93,9 @@ stays in the concepts and ADRs.
 
 ## Verification expectations
 
-- Runtime and editor C# must compile against Unity 6.3.
+- Runtime and editor C# must compile against Unity 7 (`7000.0.0a22`), which runs
+  the Editor on CoreCLR with .NET 10 and C# 14. See [the Unity 7
+  upgrade](Docs/technical/unity-7-coreclr.md).
 - Read gameplay input through `Assets/Scripts/Player/PlayerControls.cs` and uGUI
   input through `Assets/Scripts/UI/UiInput.cs`. No other runtime script may call
   `UnityEngine.Input` or name `UnityEngine.InputSystem`; `InputSeamTests` scans
