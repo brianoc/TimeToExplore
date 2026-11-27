@@ -4,7 +4,7 @@ title: Planning performance
 description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, and the slider's prefetched neighbours), the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
 tags: [technical, performance, planning, navigation, async]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:26:08Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:46:25Z }
 ---
 
 # The problem
@@ -1756,3 +1756,40 @@ publishes a prefetched neighbour with no build. `SolarSystemHudTests` and
 `BootstrapSmokeTests` pin the handle's opening position and the start trip
 through the real HUD. `tools/check.sh --changed` passed the fast gates and both
 Unity suites with 0 failed and 0 skipped.
+
+## Step 9: the second burn may accelerate (2026-11-27)
+
+**The search, not the physics.** A coast that arrives slower than the target's
+frame used to refuse with `CoastRefusal.BrakeDirection`. The second burn's
+direction is already a free fixed inertial direction the pin solves, so the
+refusal was a **seed basin**: the pin starts retrograde, and a prograde answer is
+outside the basin that seed opens. The variant starts the same pin along the
+arrival velocity instead and suspends the deceleration test for that one build
+(`TripPlanner.BuildBurnCoastBurn`'s `accelerateSecondBurn`). Nothing else moves:
+the same split, the same climb, the same departure solve, the same tolerances,
+the same 1 km / 1 m/s chain gate, and the same measured clearance, peak and
+delta-v.
+
+**Where it runs.** `PlanAtDuration` only, and only after the default build
+refused with `BrakeDirection`; a feasible variant replaces the refusal, a
+different refusal class never starts it, and the short-coast rescue still follows
+on the conditions it had. `PlanFastest`, `Plan`, the floor search,
+`PlanCoastAtDuration` and the default `Build` are untouched, so the plot matrix
+and every existing anchor are unchanged. The variant takes no pin seed: a seed
+belongs to the deceleration basin.
+
+**Measured**, one warm .NET Release probe each, before and after:
+
+| Probe | Before | After |
+|---|---|---|
+| `Mercury → Venus`, 35 d, 0.3 g | refused `BrakeDirection` | **35.00000 d, 105,152.2 m/s, 2.9420 m/s² peak, 9 arcs, 303 km clearance**, sense `Accelerate` |
+| `Mercury → Earth`, 60 d, 0.3 g | refused `BrakeDirection` | **60.00000 d, 113,396.3 m/s, 2.9420 m/s² peak, 9 arcs, 319 km clearance**, sense `Accelerate` |
+
+Both probes still report the coast build as `BrakeDirection`: the window probe
+is deliberately unchanged, and only the full build takes the variant. The probe
+line now carries the peak, the arc count, the clearance and the second burn's
+sense so a refusal is classified and a plan is characterised in one pass.
+
+**Matrix unchanged.** `tools/dotnet-bench.sh --matrix --runs 1` still reports the
+same 31 plots and 25 refusals, because the matrix plots through `PlanFastest`.
+

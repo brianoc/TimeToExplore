@@ -88,14 +88,15 @@ LINE = re.compile(
     r"class: (\w+), transfer angle (\d+\.\d+ rad|-), "
     r"available (\d+ s|-), climb (\d+ s|-)"
 )
+SENSE = re.compile(r"second burn (Brake|Accelerate)")
 
 
 def number(value: str) -> float:
     return float(value.split()[0])
 
 
-def probe(from_id: str, to_id: str, days: float, level: float) -> list[tuple]:
-    """Run one probe and return its (class, angle, available, climb) lines."""
+def probe_output(from_id: str, to_id: str, days: float, level: float) -> str:
+    """Run one probe and return its whole output."""
     result = subprocess.run(
         [
             "bash",
@@ -113,7 +114,12 @@ def probe(from_id: str, to_id: str, days: float, level: float) -> list[tuple]:
     # A refused probe exits 1; that is its verdict, not a harness error.
     if result.returncode not in (0, 1):
         raise AssertionError(result.stderr)
-    return LINE.findall(result.stdout)
+    return result.stdout
+
+
+def probe(from_id: str, to_id: str, days: float, level: float) -> list[tuple]:
+    """Run one probe and return its (class, angle, available, climb) lines."""
+    return LINE.findall(probe_output(from_id, to_id, days, level))
 
 
 @unittest.skipUnless(shutil.which(DOTNET), "the .NET SDK is not installed")
@@ -151,6 +157,20 @@ class DotnetBenchProbeTests(unittest.TestCase):
         for refusal, angle, available, climb in lines:
             self.assertEqual(refusal, "None")
             self.assertEqual(angle, "-")
+
+    def test_a_brake_direction_refusal_is_closed_by_the_accelerating_variant(self) -> None:
+        """The coast path still refuses; the full build takes the prograde
+        second-burn basin and plots. The sense names which burn was flown."""
+        for to_id, days in (("Venus", 35), ("Earth", 60)):
+            output = probe_output("Mercury", to_id, days, 0.3)
+            lines = LINE.findall(output)
+            self.assertEqual(len(lines), 2, "the coast and full probes both print")
+            self.assertEqual(lines[0][0], "BrakeDirection",
+                             "the coast path still refuses; it is unchanged")
+            self.assertEqual(lines[1][0], "None", "the full build plots")
+            self.assertEqual(SENSE.findall(output), ["Brake", "Accelerate"])
+            self.assertEqual(output.count("feasible True"), 1,
+                             "only the full build plots")
 
 
 if __name__ == "__main__":

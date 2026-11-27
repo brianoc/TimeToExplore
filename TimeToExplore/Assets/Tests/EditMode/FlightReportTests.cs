@@ -309,6 +309,59 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(fuel, Is.Not.EqualTo(FlightReport.FuelLabel(coastFloor)));
         }
 
+        /// <summary>
+        /// The second burn is labelled by its sense. An accelerating plan — the
+        /// one the planner builds automatically after a brake-direction refusal —
+        /// says <b>Second burn</b> in the drive summary and <b>second burn</b> in
+        /// the phase row; a decelerating plan keeps <b>Brake</b> and <b>brake</b>.
+        /// The drive rows are the report's own, so the assertion is the text the
+        /// panel shows.
+        /// </summary>
+        [Test]
+        public void TheSecondBurnIsLabelledByItsSense()
+        {
+            var planner = new TripPlanner(_model, _gravity)
+            {
+                ArrivalStyle = CaptureStyle.Conic,
+                BurnLevelG = 0.3
+            };
+            TrajectoryPlan accelerated = planner.PlanAtDuration(
+                MercuryParkingOrbit(), "venus",
+                35.0 * JulianDate.SecondsPerDay);
+            Assert.That(accelerated.IsFeasible, Is.True, accelerated.InfeasibleReason);
+            Assert.That(accelerated.SecondBurnSense,
+                Is.EqualTo(SecondBurnSense.Accelerate));
+
+            var acceleratedRows = new List<DetailRow>();
+            FlightReport.AddDriveRows(acceleratedRows, accelerated, _model, false);
+            Assert.That(Find(acceleratedRows, "Second burn")?.Value, Does.Contain("km/s"));
+            Assert.That(Find(acceleratedRows, "Brake"), Is.Null,
+                "an accelerating second burn is not a brake");
+
+            PlanArc acceleratedBurn = accelerated.Arcs.First(arc =>
+                arc.IsFiniteBurn && arc.Phase == FlightPhase.Capture);
+            Assert.That(FlightReport.DriveLabel(acceleratedBurn, _model, false,
+                    accelerated.SecondBurnSense),
+                Is.EqualTo("second burn"));
+
+            TrajectoryPlan braked = planner.PlanAtDuration(
+                FlightFixture.ShipAt(_model, "gateway"), "mars",
+                90.0 * JulianDate.SecondsPerDay);
+            Assert.That(braked.IsFeasible, Is.True, braked.InfeasibleReason);
+            Assert.That(braked.SecondBurnSense, Is.EqualTo(SecondBurnSense.Brake));
+
+            var brakedRows = new List<DetailRow>();
+            FlightReport.AddDriveRows(brakedRows, braked, _model, false);
+            Assert.That(Find(brakedRows, "Brake")?.Value, Does.Contain("km/s"));
+            Assert.That(Find(brakedRows, "Second burn"), Is.Null);
+
+            PlanArc brakedBurn = braked.Arcs.First(arc =>
+                arc.IsFiniteBurn && arc.Phase == FlightPhase.Capture);
+            Assert.That(FlightReport.DriveLabel(brakedBurn, _model, false,
+                    braked.SecondBurnSense),
+                Is.EqualTo("brake"));
+        }
+
         [Test]
         public void EveryStatusHasAReadableLabel()
         {
@@ -336,6 +389,26 @@ namespace TimeToExplore.Tests.EditMode
                 Is.EqualTo("T− 2.50 d"));
             Assert.That(FlightReport.FormatCountdown(-5.0), Is.EqualTo("T+ 5 s"));
             Assert.That(FlightReport.FormatCountdown(double.NaN), Is.EqualTo("—"));
+        }
+
+        /// <summary>The plot matrix's departure from Mercury: the conic parking
+        /// orbit a capture parks in, phased prograde to the planet's own flight.
+        /// The accelerating second burn is measured from there.</summary>
+        private ShipState MercuryParkingOrbit()
+        {
+            BodyRuntime body = _model.Get("mercury");
+            _model.ComputeState(body, _epoch,
+                out Vector3d bodyPosition, out Vector3d bodyVelocity);
+            double radius = ParkingOrbit.ConicRadiusM(body);
+            double speed = TwoBody.CircularSpeedMps(body.Gm, radius);
+            Vector3d planeVelocity = bodyVelocity
+                - body.PoleEcliptic * Vector3d.Dot(bodyVelocity, body.PoleEcliptic);
+            Vector3d tangent = planeVelocity.SqrMagnitude > 1.0
+                ? planeVelocity.Normalized
+                : body.EquatorY;
+            Vector3d radial = Vector3d.Cross(tangent, body.PoleEcliptic).Normalized;
+            return new ShipState(_epoch, bodyPosition + radial * radius,
+                bodyVelocity + tangent * speed);
         }
 
         /// <summary>Begin a plan long enough to leave the zero-coast minimum, so

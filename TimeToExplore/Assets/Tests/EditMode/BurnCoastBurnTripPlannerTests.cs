@@ -55,6 +55,27 @@ namespace TimeToExplore.Tests.EditMode
             _planner.PlanAtDuration(FlightFixture.ShipAt(_model, "gateway"), targetId,
                 days * JulianDate.SecondsPerDay);
 
+        /// <summary>The plot matrix's departure from a planet: the conic parking
+        /// orbit a capture parks in, phased prograde to the body's own flight.
+        /// The probes this phase is measured against leave Mercury that way.</summary>
+        private ShipState PlanetDeparture(string bodyId)
+        {
+            BodyRuntime body = _model.Get(bodyId);
+            _model.ComputeState(body, _model.CurrentJulianDate,
+                out Vector3d bodyPosition, out Vector3d bodyVelocity);
+            double radius = ParkingOrbit.ConicRadiusM(body);
+            double speed = TwoBody.CircularSpeedMps(body.Gm, radius);
+            Vector3d planeVelocity = bodyVelocity
+                - body.PoleEcliptic * Vector3d.Dot(bodyVelocity, body.PoleEcliptic);
+            Vector3d tangent = planeVelocity.SqrMagnitude > 1.0
+                ? planeVelocity.Normalized
+                : body.EquatorY;
+            Vector3d radial = Vector3d.Cross(tangent, body.PoleEcliptic).Normalized;
+            return new ShipState(_model.CurrentJulianDate,
+                bodyPosition + radial * radius,
+                bodyVelocity + tangent * speed);
+        }
+
         private static void PrintPlan(TrajectoryPlan plan)
         {
             TestContext.WriteLine(plan.ToString());
@@ -1019,6 +1040,112 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(Math.Round(plan.DeltaVMps / 1000.0, 4),
                 Is.EqualTo(expectedKmPerSecond),
                 "the fixed-duration delta-v anchor is the measured value");
+        }
+
+        /// <summary>
+        /// The deceleration path refused Mercury → Venus at 35 days and
+        /// Mercury → Earth at 60: the coast arrives slower than the target's
+        /// frame, so the crossing needs a second burn that **accelerates**. The
+        /// variant is the same profile with the second burn seeded prograde
+        /// instead of retrograde, and it closes the same 1 km / 1 m/s chain at
+        /// the same level. Measured at the epoch from the planet's conic parking
+        /// orbit, the matrix's departure.
+        /// </summary>
+        [Category("flight")]
+        [TestCase("venus", 35.0, 105.1522)]
+        [TestCase("earth", 60.0, 113.3963)]
+        public void AProgradeSecondBurnClosesTheChain(string targetId, double days,
+            double expectedKmPerSecond)
+        {
+            _planner.BurnLevelG = 0.3;
+            var trace = new List<string>();
+            _planner.Trace = trace.Add;
+            TrajectoryPlan plan = _planner.PlanAtDuration(
+                PlanetDeparture("mercury"), targetId,
+                days * JulianDate.SecondsPerDay);
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.SecondBurnSense, Is.EqualTo(SecondBurnSense.Accelerate));
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(days).Within(1e-3),
+                "the requested time is the plan's time");
+            Assert.That(plan.PeakThrustMps2,
+                Is.LessThanOrEqualTo(_planner.MaxAccelerationMps2 * (1.0 + 1e-6)),
+                "the plan peaks at or under the commanded level");
+            Assert.That(double.IsFinite(plan.MinimumClearanceM), Is.True);
+            Assert.That(plan.MinimumClearanceM, Is.GreaterThan(0.0),
+                "the clearance is measured, not a placeholder");
+            Assert.That(plan.DeltaVMps / 1000.0,
+                Is.EqualTo(expectedKmPerSecond).Within(0.001),
+                "the accelerated plan's delta-v is the measured anchor");
+
+            PlanArc secondBurn = FindArc(plan, FlightPhase.Capture, finiteBurn: true);
+            Assert.That(secondBurn, Is.Not.Null,
+                "the profile still ends on its second fixed burn");
+            Assert.That(((FiniteBurnArc)secondBurn.Path).IsRetrograde, Is.False,
+                "an accelerating second burn agrees with its sense");
+
+            Assert.That(trace.Exists(line =>
+                    line.Contains("second burn accelerates") && line.EndsWith("built")),
+                Is.True, "the variant ran only after the brake-direction refusal");
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// The successful deceleration path is untouched: the existing
+        /// fixed-duration anchors keep their delta-v and their <b>Brake</b> sense,
+        /// and their second burn stays retrograde. The accelerating variant is
+        /// gated on a refusal, so none of these plans can take it.
+        /// </summary>
+        [Category("flight")]
+        [TestCase("mars", 0.3, 90.0, 38.5411)]
+        [TestCase("mercury", 1.0, 8.0, 526.7435)]
+        [TestCase("uranus", 1.0, 35.0, 1951.8556)]
+        [TestCase("uranus", 1.0, 400.0, 178.7042)]
+        public void TheDecelerationPathKeepsItsBrakeAndItsDeltaV(string targetId,
+            double level, double days, double expectedKmPerSecond)
+        {
+            _planner.BurnLevelG = level;
+            TrajectoryPlan plan = PlanTo(targetId, days);
+
+            TestContext.WriteLine($"{targetId} {days} d at {level} g: " +
+                                  $"{plan.DeltaVMps / 1000.0:F4} km/s, " +
+                                  $"{plan.SecondBurnSense}");
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.SecondBurnSense, Is.EqualTo(SecondBurnSense.Brake));
+            Assert.That(plan.DeltaVMps / 1000.0,
+                Is.EqualTo(expectedKmPerSecond).Within(0.005 * expectedKmPerSecond),
+                "the deceleration anchor does not move");
+
+            PlanArc secondBurn = FindArc(plan, FlightPhase.Capture, finiteBurn: true);
+            Assert.That(secondBurn, Is.Not.Null);
+            Assert.That(((FiniteBurnArc)secondBurn.Path).IsRetrograde, Is.True,
+                "a braking second burn stays retrograde");
+        }
+
+        /// <summary>
+        /// The variant is gated on <see cref="CoastRefusal.BrakeDirection"/>
+        /// alone. A geometry refusal never takes it, even though a prograde
+        /// second burn would be built; the coast's own reason stands, and the
+        /// trace shows no accelerated attempt.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void AGeometryRefusalDoesNotTakeTheAcceleratingVariant()
+        {
+            _planner.BurnLevelG = 0.3;
+            var trace = new List<string>();
+            _planner.Trace = trace.Add;
+            TrajectoryPlan plan = _planner.PlanAtDuration(
+                PlanetDeparture("mars"), "earth",
+                54.0 * JulianDate.SecondsPerDay);
+
+            TestContext.WriteLine("reason: " + plan.InfeasibleReason);
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.ShortWayGeometry));
+            Assert.That(plan.SecondBurnSense, Is.EqualTo(SecondBurnSense.Brake));
+            Assert.That(trace.Exists(line => line.Contains("second burn accelerates")),
+                Is.False, "the variant is gated on the brake-direction refusal");
         }
 
         /// <summary>

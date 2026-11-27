@@ -164,12 +164,17 @@ namespace TimeToExplore.DotnetBench
         {
             Console.WriteLine($"  {label,-5} feasible {plan.IsFeasible,-5} "
                 + $"flight {plan.FlightTimeDays:F5} d, "
-                + $"delta-v {plan.DeltaVMps:F1} m/s, {milliseconds:F0} ms");
+                + $"delta-v {plan.DeltaVMps:F1} m/s, "
+                + $"peak {plan.PeakThrustMps2:F4} m/s2, "
+                + $"{plan.Arcs.Count} arcs, "
+                + $"clearance {Clearance(plan.MinimumClearanceM)}, "
+                + $"{milliseconds:F0} ms");
             CoastRefusalInfo refusal = plan.RefusalInfo;
             Console.WriteLine($"        class: {refusal.Refusal}, "
                 + $"transfer angle {Angle(refusal.TransferAngleRad)}, "
                 + $"available {Seconds(refusal.AvailableSeconds)}, "
-                + $"climb {Seconds(refusal.ClimbSeconds)}");
+                + $"climb {Seconds(refusal.ClimbSeconds)}, "
+                + $"second burn {plan.SecondBurnSense}");
             if (!plan.IsFeasible) Console.WriteLine("        reason: " + plan.InfeasibleReason);
         }
 
@@ -181,6 +186,11 @@ namespace TimeToExplore.DotnetBench
         private static string Seconds(double? seconds) =>
             seconds.HasValue
                 ? seconds.Value.ToString("F0", CultureInfo.InvariantCulture) + " s"
+                : "-";
+
+        private static string Clearance(double metres) =>
+            double.IsFinite(metres)
+                ? (metres / 1000.0).ToString("F0", CultureInfo.InvariantCulture) + " km"
                 : "-";
 
         private static string DepartureIdFor(string bodyId) =>

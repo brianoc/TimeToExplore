@@ -219,6 +219,14 @@ namespace TimeToExplore.Simulation
         /// is the split the planner chose, not a caller input.</summary>
         public double DepartureVInfinityMps { get; internal set; } = -1.0;
 
+        /// <summary>Which way the profile's second fixed burn points. Every
+        /// build until the refusal-gated retry brakes, so <see cref="SecondBurnSense.Brake"/>
+        /// is the default; only a plan the planner built after the deceleration
+        /// path refused carries <see cref="SecondBurnSense.Accelerate"/>. The
+        /// flight report labels that burn <b>Second burn</b> instead of
+        /// <b>Brake</b>.</summary>
+        public SecondBurnSense SecondBurnSense { get; internal set; }
+
         public double MinimumClearanceM
         {
             get

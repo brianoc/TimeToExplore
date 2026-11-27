@@ -4,7 +4,7 @@ title: The flight session
 description: How pressing Plot route and Begin flies the ship in the scene, how warp is capped, and what the trajectory line and flight panel show.
 tags: [technical, flight, time-warp, rendering, unity]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T21:20:22Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:46:25Z }
 ---
 
 # What this adds to the orrery
@@ -436,7 +436,11 @@ NOW
 ```
 
 Each phase row ends with what the drive is doing on that leg: `break`,
-`powered`, `prograde burn`, `drive off`, `brake`, or `capture burn`.
+`powered`, `prograde burn`, `drive off`, `brake`, or `capture burn`. A second
+burn that **accelerates** — the automatic variant the planner builds after a
+brake-direction refusal, reported through `TrajectoryPlan.SecondBurnSense` —
+reads `second burn`, and its drive row reads **Second burn** instead of
+**Brake**. A station's terminal burn is `match` and **Match**.
 
 The `Fuel` row is the first-pass readout: the rocket equation at 10,000 km/s
 and the ship's 1,000 t dry mass, as tonnes and a share of the departure mass.

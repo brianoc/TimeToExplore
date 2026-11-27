@@ -4,7 +4,7 @@ title: Burn–coast–burn trips
 description: The shipped trip profile that burns hard, coasts fast, and brakes into orbit, built from the four existing arc ingredients.
 tags: [simulation, navigation, trajectory, propulsion, planning]
 status: accepted
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:26:08Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:46:25Z }
 ---
 
 # The trip
@@ -15,7 +15,10 @@ hold at its hold point. The ship:
 1. breaks out of its parking orbit and climbs ballistically to escape,
 2. burns hard for a while and builds speed,
 3. coasts with the drive off, still travelling fast,
-4. flips and burns hard to slow down,
+4. flips and burns hard to slow down — or, when the coast arrives slower than the
+   target's frame, to **add** speed: the second burn may accelerate, and the
+   variant is automatic ([the second burn may
+   accelerate](#the-second-burn-may-accelerate)),
 5. drops into the target's parking orbit, or matches the station's velocity at
    its hold point.
 
@@ -746,9 +749,13 @@ refusal carries the **available** and **needed climb** seconds. Both are null
 when the family does not measure them.
 
 `tools/dotnet-bench.sh --probe-from … --probe-to … --probe-days … --probe-level …`
-prints the class and the three numbers on their own line beside the reason:
+prints the class, the three numbers and the second burn's sense on its own line
+beside the reason, and a plan's flight time, delta-v, peak, arc count and
+clearance above it:
 
 ```
+  full  feasible True  flight 35.00000 d, delta-v 105152.2 m/s, peak 2.9420 m/s2, 9 arcs, clearance 303 km, 250 ms
+        class: None, transfer angle -, available -, climb -, second burn Accelerate
 class: ShortWayGeometry, transfer angle 0.0998 rad, available -, climb -
 class: Climb, transfer angle -, available 34552610 s, climb 34552610 s
 ```
@@ -756,8 +763,57 @@ class: Climb, transfer angle -, available 34552610 s, climb 34552610 s
 The matrix's JSON gains `refusal` and `retryRefusal`, so a refused cell is
 classified without parsing its reason. Phase 1 of [the route-options
 plan](/production/route-options-plan.md) branches on
-`CoastRefusal.BrakeDirection`; the successful short-way deceleration path is
-unchanged, and every plan this phase returns is bit-identical.
+`CoastRefusal.BrakeDirection` (see [the second burn may
+accelerate](#the-second-burn-may-accelerate)); the successful short-way
+deceleration path is unchanged, and every plan the default path returns is
+bit-identical.
+
+# The second burn may accelerate
+
+A coast can arrive **slower** than the target's frame. That crossing does not
+want a brake; it wants a second burn that adds speed, and the profile used to
+refuse it with `CoastRefusal.BrakeDirection`. The refusal was never about the
+arc type. The second burn already holds a **fixed inertial direction** the pin
+solves, and `FiniteBurnArc` already supports a non-retrograde direction. The
+refusal came from the **seed basin**: the pin starts the burn retrograde, and a
+prograde answer lies outside the basin that seed opens.
+
+The profile therefore has one automatic variant, and it changes two things:
+
+* the pin's **start state**: the second burn is seeded **prograde**, along the
+  arrival velocity, instead of retrograde; and
+* the **deceleration guard**, the pin's test that the settled direction opposes
+  the velocity the burn starts with, is suspended for that one build.
+
+Everything else is the shipped profile. The trip is still burn–coast–burn with
+the short break, the escape conic, the split's departure burn, the Lambert
+coast, the planetocentric approach and the conic or hybrid capture. The variant
+is built full-field, measured, and gated by the same 1 km / 1 m/s chain; its
+clearance, peak and delta-v are the measured ones, and it takes no pin seed,
+because a seed belongs to the deceleration basin.
+
+The variant is **automatic, not a choice**. `PlanAtDuration` runs the default
+build first; only a `BrakeDirection` refusal starts the variant, and only a
+feasible variant replaces the refusal. `PlanFastest`, `Plan`, the floor search,
+the window probes and the default `Build` never build it, so every successful
+plan and every matrix cell is unchanged. It is not a player setting and never a
+route row.
+
+`TrajectoryPlan.SecondBurnSense` carries `Brake` or `Accelerate`. It is measured
+from the direction the pin settled on against the velocity the burn starts with,
+so the fixed direction stays the authority, and the arc's `IsRetrograde` agrees
+with it (`false` when accelerating). The flight report uses it for the words
+only: the drive row says **Second burn** and the phase label says `second burn`
+when it accelerates, and both stay **Brake** / `brake` when it decelerates. A
+station's terminal burn is still **Match**.
+
+Measured at the epoch from Mercury's conic parking orbit at 0.3 g, both refused
+with `BrakeDirection` before this change:
+
+| Crossing | Flight time | Total Δv | Peak | Arcs | Clearance |
+|---|---:|---:|---:|---:|---:|
+| Mercury → Venus, 35 d | 35.00000 d | 105.152 km/s | 2.9420 m/s² | 9 | 303 km |
+| Mercury → Earth, 60 d | 60.00000 d | 113.396 km/s | 2.9420 m/s² | 9 | 319 km |
 
 # The floor after the pin
 

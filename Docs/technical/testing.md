@@ -4,7 +4,7 @@ title: Testing and verification
 description: The automated checks agents and humans run before calling work done.
 tags: [technical, testing, unity, verification]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T19:24:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:46:25Z }
 ---
 
 # One command
@@ -459,10 +459,25 @@ performance](/technical/planning-performance.md#the-runtime-divergence-is-a-prop
 | Mars 300 km → Earth, 60/90/120 d | 73.819 / 47.517 / 34.509 km/s |
 | Mars 300 km → Moon, 60/90/120 d | 75.967 / 47.223 / 33.185 km/s |
 | Fixed-duration anchors | Mars 0.3 g 8 d 817.1658, 18 d 276.0994, 20 d 244.9177, 30 d 154.9093 and 90 d 38.5411; Mercury 1 g 8 d 526.7435 and 16 d 282.7939; Uranus 1 g 35 d 1,951.8556, 60 d 1,110.4293 and 400 d 178.7042 |
+| Mercury → Venus, 35 d at 0.3 g (accelerating second burn) | 105.152 km/s, 2.94 m/s² peak, nine arcs, 303 km clearance, sense `Accelerate`; the coast path still refuses with `BrakeDirection` |
+| Mercury → Earth, 60 d at 0.3 g (accelerating second burn) | 113.396 km/s, 2.94 m/s² peak, nine arcs, 319 km clearance, sense `Accelerate`; the coast path still refuses with `BrakeDirection` |
 | Old sub-floor times | Mercury 1 g 8 d 526.7435, Mars 0.3 g 10 d 567.752 and Uranus 1 g 35 d 1,951.8556 km/s; all buildable since the split |
 | Seam error | 3.2 m and 1.3 × 10⁻³ m/s at the 14.1-day Mercury trip; the Mars 90-day plan's worst seam is 1.1 × 10⁻³ m and 7.7 × 10⁻⁷ m/s; the gate is 1 km and 1 m/s |
 | Arrival error | exact at the reference state (the Mars 90-day flight is 0.0 m and 7.3 × 10⁻⁶ m/s off); the flown 14.1-day Mercury flight arrives 0.03 m and 6.8 × 10⁻⁵ m/s off, inside 10 m / 0.1 m/s |
 | Parabolic time | Barker's branch matches `KeplerPropagator` to 1 m at 2, 10 and 100 periapsis radii; the old branch was √2 too long (17.002 d against 12.022 d at Mars) |
+
+The accelerating second burn has its own fixtures.
+`BurnCoastBurnTripPlannerTests.AProgradeSecondBurnClosesTheChain` pins both
+anchors above, the `Accelerate` sense, the non-retrograde arc, the level-capped
+peak, the measured clearance and the closed chain;
+`TheDecelerationPathKeepsItsBrakeAndItsDeltaV` pins the Mars 90-day, Mercury
+8-day and Uranus 35- and 400-day anchors at their existing delta-v with the
+`Brake` sense; `AGeometryRefusalDoesNotTakeTheAcceleratingVariant` proves the
+gate is `BrakeDirection` alone. `FlightReportTests.TheSecondBurnIsLabelledByItsSense`
+pins the **Second burn** and **Brake** wording.
+`tools/test_dotnet_bench.py` runs the Mercury → Venus and Mercury → Earth probes
+and requires the coast line to refuse while the full line plots `Accelerate`.
+
 
 The **station call** has its own anchors, measured at the epoch at 0.3 g (the
 measured values are in the 2026-11-24 and 2026-11-26 update logs):

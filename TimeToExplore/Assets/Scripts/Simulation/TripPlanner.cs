@@ -964,6 +964,15 @@ namespace TimeToExplore.Simulation
         /// burn-only crossing itself. A Lambert geometry refusal is tried too,
         /// but only a feasible short coast replaces it; otherwise the coast's own
         /// reason stands. See <see cref="BuildShortCoast"/>.
+        ///
+        /// A coast that arrives slower than the target's frame refuses with
+        /// <see cref="CoastRefusal.BrakeDirection"/>: the crossing needs a second
+        /// burn that **accelerates**. That refusal alone retries the build with
+        /// the prograde second-burn basin
+        /// (<see cref="BuildBurnCoastBurn"/>'s
+        /// <c>accelerateSecondBurn</c>), and only a feasible result replaces the
+        /// refusal. No other class takes the variant, and no other entry point
+        /// (the floor search, <see cref="Plan"/>, the window probes) builds it.
         /// </summary>
         public TrajectoryPlan PlanAtDuration(ShipState ship, string targetId,
             double durationSeconds, PinSeed seed = default)
@@ -971,6 +980,23 @@ namespace TimeToExplore.Simulation
             BodyRuntime target = RequireDurationTarget(targetId, durationSeconds);
 
             BuildResult result = Build(ship, target, durationSeconds, seed: seed);
+
+            // The deceleration path refused because the crossing needs an
+            // acceleration: rebuild with the second burn seeded prograde. The
+            // variant is the same profile, so it pays the same certificate; only
+            // a feasible plan replaces the refusal, and every other refusal class
+            // leaves the answer untouched.
+            if (!result.Plan.IsFeasible
+                && result.Plan.Refusal == CoastRefusal.BrakeDirection)
+            {
+                BuildResult accelerated = Build(ship, target, durationSeconds,
+                    accelerateSecondBurn: true);
+                Trace?.Invoke(accelerated.Plan.IsFeasible
+                    ? $"second burn accelerates at {durationSeconds / SecondsPerDay:F5} d: built"
+                    : $"second burn accelerates at {durationSeconds / SecondsPerDay:F5} d: " +
+                      accelerated.Plan.InfeasibleReason);
+                if (accelerated.Plan.IsFeasible) result = accelerated;
+            }
 
             // The coast path cannot fit a duration between the full-blast
             // minimum and its own floor: the break or the departure burn is
@@ -2032,7 +2058,8 @@ namespace TimeToExplore.Simulation
         }
 
         private BuildResult Build(ShipState ship, BodyRuntime target, double totalSeconds,
-            bool fast = false, bool probe = false, PinSeed seed = default)
+            bool fast = false, bool probe = false, PinSeed seed = default,
+            bool accelerateSecondBurn = false)
         {
             if (target.Data.IsStation)
             {
@@ -2060,7 +2087,8 @@ namespace TimeToExplore.Simulation
             double forcedVInfinityMps = ChooseDepartureVInfinityMps(ship, target,
                 totalSeconds);
             return BuildWithRetry(ship, target, totalSeconds, fast, probe, station: false,
-                seed: seed, forcedVInfinityMps: forcedVInfinityMps);
+                seed: seed, forcedVInfinityMps: forcedVInfinityMps,
+                accelerateSecondBurn: accelerateSecondBurn);
         }
 
         /// <summary>
@@ -2078,7 +2106,7 @@ namespace TimeToExplore.Simulation
         /// </summary>
         private BuildResult BuildWithRetry(ShipState ship, BodyRuntime target,
             double totalSeconds, bool fast, bool probe, bool station, PinSeed seed,
-            double forcedVInfinityMps)
+            double forcedVInfinityMps, bool accelerateSecondBurn = false)
         {
             if (seed.IsValid)
             {
@@ -2087,7 +2115,7 @@ namespace TimeToExplore.Simulation
                     ? BuildStationTrip(ship, target, totalSeconds, fast, probe,
                         seedPasses, seed, forcedVInfinityMps)
                     : BuildBurnCoastBurn(ship, target, totalSeconds, fast, probe,
-                        seedPasses, seed, forcedVInfinityMps);
+                        seedPasses, seed, forcedVInfinityMps, accelerateSecondBurn);
                 // A reported build that closed its chain is the answer: a cold
                 // build whose pin plateaus above its own tolerance is accepted on
                 // exactly those terms, and the chain gate is the authority. A
@@ -2106,7 +2134,8 @@ namespace TimeToExplore.Simulation
                 ? BuildStationTrip(ship, target, totalSeconds, fast, probe,
                     forcedVInfinityMps: forcedVInfinityMps)
                 : BuildBurnCoastBurn(ship, target, totalSeconds, fast, probe,
-                    forcedVInfinityMps: forcedVInfinityMps);
+                    forcedVInfinityMps: forcedVInfinityMps,
+                    accelerateSecondBurn: accelerateSecondBurn);
             if (!fast && !probe && !result.Plan.IsFeasible && result.PinStalled)
             {
                 // The near-floor brake/departure fixed point can stop at its
@@ -2122,7 +2151,8 @@ namespace TimeToExplore.Simulation
                     ? BuildStationTrip(ship, target, totalSeconds, fast, probe,
                         RetryOuterPasses, forcedVInfinityMps: forcedVInfinityMps)
                     : BuildBurnCoastBurn(ship, target, totalSeconds, fast, probe,
-                        RetryOuterPasses, forcedVInfinityMps: forcedVInfinityMps);
+                        RetryOuterPasses, forcedVInfinityMps: forcedVInfinityMps,
+                        accelerateSecondBurn: accelerateSecondBurn);
             }
 
             return result;
@@ -2470,12 +2500,22 @@ namespace TimeToExplore.Simulation
         /// the burn begins exactly where the coast ends. The direction opposes the
         /// arrival velocity, which is what makes it a brake; a coast that arrives
         /// slower than the target's frame would need a prograde burn, and that trip
-        /// time is rejected.
+        /// time is rejected — unless the caller asks for the **accelerating**
+        /// variant below.
+        /// <para>
+        /// <paramref name="accelerateSecondBurn"/> is the refusal-gated variant of
+        /// the same profile, not a new arc type. It seeds the second burn
+        /// **prograde**, along the arrival velocity, and suspends the
+        /// deceleration test for its own build. Nothing else changes: the climb,
+        /// the departure solve, the coast, the tolerances, the chain gate and the
+        /// certificate are the ones every plan pays. A caller reaches it only after
+        /// the default build refused with <see cref="CoastRefusal.BrakeDirection"/>.
+        /// </para>
         /// </summary>
         private BuildResult BuildBurnCoastBurn(ShipState ship, BodyRuntime target,
             double totalSeconds, bool fast = false, bool probe = false,
             int outerPassesLimit = DefaultOuterPasses, PinSeed seed = default,
-            double forcedVInfinityMps = -1.0)
+            double forcedVInfinityMps = -1.0, bool accelerateSecondBurn = false)
         {
             PlanMetrics metrics = Metrics;
             PlanBuildQuality quality = fast ? PlanBuildQuality.FastProbe
@@ -2638,15 +2678,20 @@ namespace TimeToExplore.Simulation
             DepartureClimb climb = default;
 
             double brakeSeconds = MinimumArcSeconds;
-            Vector3d brakeDirection = -referenceCruise.Path.VelocityAt(1.0).Normalized;
+            Vector3d arrivalDirection = referenceCruise.Path.VelocityAt(1.0).Normalized;
+            Vector3d brakeDirection = accelerateSecondBurn
+                ? arrivalDirection
+                : -arrivalDirection;
             Vector3d brakeStartPosition = entryPosition;
             Vector3d brakeStartVelocity = entryVelocity;
 
             // A neighbouring build's converged pin starts this one instead of the
             // reference coast's estimate. The escape ray is deliberately not part
             // of the seed: the climb is derived from the time budget on every
-            // pass, and the ray decides which basin the pin settles in.
-            bool seeded = seed.IsValid;
+            // pass, and the ray decides which basin the pin settles in. A seed
+            // belongs to the deceleration path, so the accelerating variant never
+            // takes one: its own seed is the prograde direction above.
+            bool seeded = seed.IsValid && !accelerateSecondBurn;
             if (seeded)
             {
                 burnSeconds = seed.BurnSeconds;
@@ -3025,13 +3070,25 @@ namespace TimeToExplore.Simulation
             coastStartJd = burnStartJd + burnSeconds / SecondsPerDay;
 
             // A brake decelerates. A coast that arrives slower than the target's
-            // frame would need a prograde burn, which this profile does not have.
-            if (Vector3d.Dot(brakeDirection, brakeStartVelocity) >= 0.0)
+            // frame would need a prograde burn, which the default profile does not
+            // have. The accelerating variant suspends this test for its own build
+            // only; every other build keeps it, so no successful plan can move.
+            if (!accelerateSecondBurn
+                && Vector3d.Dot(brakeDirection, brakeStartVelocity) >= 0.0)
             {
                 return InfeasiblePlan(ship, target, totalSeconds,
                     "burn-coast-burn: the coast arrives slower than the target's " +
                     "frame, so the crossing needs an acceleration rather than a brake");
             }
+
+            // Which way the settled second burn points, measured from the fixed
+            // thrust direction the pin chose against the velocity the burn starts
+            // with. The direction is the authority; the sense only names it for
+            // the report and the diagnostics.
+            SecondBurnSense secondBurnSense =
+                Vector3d.Dot(brakeDirection, brakeStartVelocity) >= 0.0
+                    ? SecondBurnSense.Accelerate
+                    : SecondBurnSense.Brake;
 
             // The reported burn integrates at the plan's resolution (512 or
             // ArcSamples), while the solve above integrated its trial burns at
@@ -3126,7 +3183,7 @@ namespace TimeToExplore.Simulation
             FiniteBurnArc brake = FiniteBurnArc.Create(_model, _model.Sun,
                 brakeStartJd, brakeSeconds, brakeStartPosition - sunAtBrakeArc,
                 brakeStartFinalVelocity - sunVelocityAtBrakeArc, acceleration,
-                retrograde: true, samples: brakeSamples,
+                retrograde: secondBurnSense == SecondBurnSense.Brake, samples: brakeSamples,
                 fixedThrustDirection: brakeDirection, gravity: burnGravity);
             long brakeCreateTicks =
                 metrics != null ? PlanMetrics.Timestamp() - brakeCreateStart : 0L;
@@ -3226,6 +3283,7 @@ namespace TimeToExplore.Simulation
                 parkingPosition, parkingVelocity, ship.DryMassKg, ship.PropellantKg);
             var plan = new TrajectoryPlan(target.Id, MaxAccelerationMps2, arcs, ship, arrivalState);
             plan.FiniteBurnAccelerationMps2 = finiteBurnAcceleration;
+            plan.SecondBurnSense = secondBurnSense;
             plan.CaptureEntryRadiusM = chain.EntryRadiusM;
             plan.CaptureInboundSeconds = chain.InboundSeconds;
             if (hasClimb) plan.DepartureVInfinityMps = climb.VInfinityMps;
