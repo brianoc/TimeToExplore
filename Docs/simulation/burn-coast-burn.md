@@ -4,7 +4,7 @@ title: Burn–coast–burn trips
 description: The shipped trip profile that burns hard, coasts fast, and brakes into orbit, built from the four existing arc ingredients.
 tags: [simulation, navigation, trajectory, propulsion, planning]
 status: accepted
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T11:00:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:26:08Z }
 ---
 
 # The trip
@@ -719,6 +719,45 @@ is the previous profile's measurement and was not re-profiled in step 1. The fas
 peak tracks the full-field peak closely because the break is short and the
 departure body dominates; inside the 5% screen the full field decides, which is
 why the near-limit reports are 9.7000 m/s² at 1 g and 2.9467 at 0.3 g.
+
+# The typed refusal
+
+A plan that cannot be built carries two answers: the sentence a person reads and
+a class a search branches on. `TrajectoryPlan.InfeasibleReason` keeps the
+sentence for the HUD and the flight report, unchanged. `TrajectoryPlan.Refusal`
+returns a `CoastRefusal`, and `CoastRefusalInfo` carries the numbers the
+diagnostics print beside it.
+
+| Class | What refused |
+|---|---|
+| `ShortWayGeometry` | the short-way Lambert transfer is not prograde (no transfer short of 180°), or the burn-only/short-coast seam has no geometry |
+| `BrakeDirection` | the coast arrives slower than the target's frame, so the crossing needs an acceleration rather than a brake |
+| `Approach` | the arrival planetocentric leg cannot reach the handover ceiling, or the brake starts past the approach's periapsis |
+| `Climb` | the escape climb or the break does not fit the trip's time, or the escape conic has no ceiling crossing |
+| `Thrust` | an arc needs more thrust than the drive has |
+| `TimeBudget` | the trip time leaves no room for the coast or the climb; a build that could not place its arcs in the requested time |
+| `None` | the plan is feasible |
+
+`CoastRefusalClassifier` is the only code that reads a refusal sentence, so the
+mapping lives in one place and a new branch reads the class instead of the
+prose. A refusal that carries a
+Lambert rejection also carries its **transfer angle** in radians; a climb
+refusal carries the **available** and **needed climb** seconds. Both are null
+when the family does not measure them.
+
+`tools/dotnet-bench.sh --probe-from … --probe-to … --probe-days … --probe-level …`
+prints the class and the three numbers on their own line beside the reason:
+
+```
+class: ShortWayGeometry, transfer angle 0.0998 rad, available -, climb -
+class: Climb, transfer angle -, available 34552610 s, climb 34552610 s
+```
+
+The matrix's JSON gains `refusal` and `retryRefusal`, so a refused cell is
+classified without parsing its reason. Phase 1 of [the route-options
+plan](/production/route-options-plan.md) branches on
+`CoastRefusal.BrakeDirection`; the successful short-way deceleration path is
+unchanged, and every plan this phase returns is bit-identical.
 
 # The floor after the pin
 

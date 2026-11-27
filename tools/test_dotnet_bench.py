@@ -9,7 +9,9 @@ The plot matrix has the same problem with the catalogue's eight planets.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -79,6 +81,76 @@ class DotnetBenchMatrixTests(unittest.TestCase):
         self.assertIn("--matrix", script)
         self.assertIn("--markdown", script)
         self.assertIn("--runs", script)
+
+
+DOTNET = os.environ.get("DOTNET", "dotnet")
+LINE = re.compile(
+    r"class: (\w+), transfer angle (\d+\.\d+ rad|-), "
+    r"available (\d+ s|-), climb (\d+ s|-)"
+)
+
+
+def number(value: str) -> float:
+    return float(value.split()[0])
+
+
+def probe(from_id: str, to_id: str, days: float, level: float) -> list[tuple]:
+    """Run one probe and return its (class, angle, available, climb) lines."""
+    result = subprocess.run(
+        [
+            "bash",
+            str(SCRIPT),
+            "--probe-from", from_id,
+            "--probe-to", to_id,
+            "--probe-days", str(days),
+            "--probe-level", str(level),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
+    )
+    # A refused probe exits 1; that is its verdict, not a harness error.
+    if result.returncode not in (0, 1):
+        raise AssertionError(result.stderr)
+    return LINE.findall(result.stdout)
+
+
+@unittest.skipUnless(shutil.which(DOTNET), "the .NET SDK is not installed")
+class DotnetBenchProbeTests(unittest.TestCase):
+    """The probe prints the typed refusal beside the human sentence."""
+
+    def test_the_script_passes_the_probe_through(self) -> None:
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("--probe-from", script)
+        self.assertIn("--probe-days", script)
+
+    def test_a_geometry_refusal_prints_its_class_and_angle(self) -> None:
+        lines = probe("Mars", "Earth", 54, 0.3)
+        self.assertEqual(len(lines), 2, "the coast and full probes both print")
+        for refusal, angle, available, climb in lines:
+            self.assertEqual(refusal, "ShortWayGeometry")
+            self.assertNotEqual(angle, "-", "the geometry refusal carries its angle")
+            self.assertGreater(number(angle), 0.0)
+            self.assertEqual(available, "-")
+            self.assertEqual(climb, "-")
+
+    def test_a_climb_refusal_prints_its_class_and_times(self) -> None:
+        lines = probe("Jupiter", "Earth", 400, 1.0)
+        self.assertEqual(len(lines), 2)
+        for refusal, angle, available, climb in lines:
+            self.assertEqual(refusal, "Climb")
+            self.assertEqual(angle, "-")
+            self.assertNotEqual(available, "-", "the climb refusal names its time")
+            self.assertNotEqual(climb, "-", "and the time the climb needed")
+            self.assertGreater(number(available), number(climb) * 0.99)
+
+    def test_a_feasible_plan_prints_none(self) -> None:
+        lines = probe("Earth", "Mars", 90, 0.3)
+        self.assertEqual(len(lines), 2)
+        for refusal, angle, available, climb in lines:
+            self.assertEqual(refusal, "None")
+            self.assertEqual(angle, "-")
 
 
 if __name__ == "__main__":

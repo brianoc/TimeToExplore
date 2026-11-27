@@ -1498,10 +1498,13 @@ namespace TimeToExplore.Simulation
                 if (!TryBuildDepartureClimb(ship, departureBody, departureCeiling,
                         Math.Max(climbAvailable, MinimumArcSeconds),
                         ClimbSeedSeconds(climbAvailable), cheap: probe,
-                        out climb, out string climbReason, forcedVInfinityMps))
+                        out climb, out string climbReason,
+                        out double? climbAvailableSeconds, out double? climbNeededSeconds,
+                        forcedVInfinityMps))
                 {
                     return Reported(InfeasiblePlan(ship, target, totalSeconds,
-                        "burn-only: " + climbReason));
+                        "burn-only: " + climbReason, availableSeconds: climbAvailableSeconds,
+                        climbSeconds: climbNeededSeconds));
                 }
 
                 ClimbBurnStart(departureBody, climb, out burnStartPosition,
@@ -1845,10 +1848,12 @@ namespace TimeToExplore.Simulation
                     departureBand.DepartureRadiusM, Math.Max(climbAvailable, MinimumArcSeconds),
                     ClimbSeedSeconds(climbAvailable), cheap: false,
                     out DepartureClimb climb, out string climbReason,
+                    out double? climbAvailableSeconds, out double? climbNeededSeconds,
                     forcedVInfinityMps))
             {
                 return InfeasiblePlan(ship, target, totalSeconds,
-                    "short coast: " + climbReason);
+                    "short coast: " + climbReason, availableSeconds: climbAvailableSeconds,
+                    climbSeconds: climbNeededSeconds);
             }
 
             var geometry = new ShortCoastGeometry(departureBody, target, chain,
@@ -2242,10 +2247,14 @@ namespace TimeToExplore.Simulation
                     if (!TryBuildDepartureClimb(ship, departureBody, departureCeiling,
                             available - MinimumCoastSeconds,
                             ClimbSeedSeconds(available), cheap, out climb,
-                            out string climbReason, forcedVInfinityMps))
+                            out string climbReason,
+                            out double? climbAvailableSeconds,
+                            out double? climbNeededSeconds, forcedVInfinityMps))
                     {
                         return InfeasiblePlan(ship, target, totalSeconds,
-                            "coast: " + climbReason);
+                            "coast: " + climbReason,
+                            availableSeconds: climbAvailableSeconds,
+                            climbSeconds: climbNeededSeconds);
                     }
 
                     escapeSeconds = climb.ClimbSeconds;
@@ -2283,10 +2292,13 @@ namespace TimeToExplore.Simulation
                 double available = totalSeconds - captureSeconds;
                 if (!TryBuildDepartureClimb(ship, departureBody, departureCeiling,
                         available - MinimumCoastSeconds, ClimbSeedSeconds(available),
-                        cheap, out climb, out string climbReason, forcedVInfinityMps))
+                        cheap, out climb, out string climbReason,
+                        out double? climbAvailableSeconds, out double? climbNeededSeconds,
+                        forcedVInfinityMps))
                 {
                     return InfeasiblePlan(ship, target, totalSeconds,
-                        "coast: " + climbReason);
+                        "coast: " + climbReason, availableSeconds: climbAvailableSeconds,
+                        climbSeconds: climbNeededSeconds);
                 }
 
                 escapeSeconds = climb.ClimbSeconds;
@@ -2312,7 +2324,11 @@ namespace TimeToExplore.Simulation
             LambertSolution coast = LambertSolver.SolveShortWay(
                 exitPosition, entryPosition, cruiseSeconds, _model.Sun.Gm);
             if (!coast.HasSolution)
-                return InfeasiblePlan(ship, target, totalSeconds, CoastReason(coast));
+            {
+                return InfeasiblePlan(ship, target, totalSeconds,
+                    CoastReason(coast, out double? transferAngleRad),
+                    transferAngleRad);
+            }
 
             _model.ComputeState(_model.Sun, escapeEndJd,
                 out Vector3d sunAtEscape, out Vector3d sunVelocityAtEscape);
@@ -2395,11 +2411,18 @@ namespace TimeToExplore.Simulation
         }
 
         /// <summary>Why a Lambert coast is unavailable, with the geometry that
-        /// rejected it. The transfer angle is reported even on a rejection.</summary>
-        private static string CoastReason(LambertSolution coast) =>
-            $"coast: no prograde short-way Lambert transfer at this trip time " +
-            $"(transfer angle {coast.TransferAngleRad * 180.0 / Math.PI:F1} deg); " +
-            $"the coast needs a prograde transfer short of 180 deg";
+        /// rejected it. The transfer angle is reported even on a rejection, and
+        /// handed out beside the sentence for the refusal diagnostics.</summary>
+        private static string CoastReason(LambertSolution coast,
+            out double? transferAngleRad)
+        {
+            transferAngleRad = double.IsFinite(coast.TransferAngleRad)
+                ? coast.TransferAngleRad
+                : (double?)null;
+            return $"coast: no prograde short-way Lambert transfer at this trip time " +
+                   $"(transfer angle {coast.TransferAngleRad * 180.0 / Math.PI:F1} deg); " +
+                   $"the coast needs a prograde transfer short of 180 deg";
+        }
 
         /// <summary>
         /// Build the burn–coast–burn profile: the reference coast of
@@ -2535,8 +2558,11 @@ namespace TimeToExplore.Simulation
                 arrivalRadius, cheap, probe, forcedVInfinityMps);
             if (!string.IsNullOrEmpty(reference.Plan.InfeasibleReason))
             {
+                CoastRefusalInfo referenceInfo = reference.Plan.RefusalInfo;
                 return InfeasiblePlan(ship, target, totalSeconds,
-                    "burn-coast-burn: " + reference.Plan.InfeasibleReason);
+                    "burn-coast-burn: " + reference.Plan.InfeasibleReason,
+                    referenceInfo.TransferAngleRad, referenceInfo.AvailableSeconds,
+                    referenceInfo.ClimbSeconds);
             }
 
             PlanArc referenceCruise = null;
@@ -2791,12 +2817,16 @@ namespace TimeToExplore.Simulation
                     if (!TryBuildDepartureClimb(ship, departureBody,
                             climbCeilingRadius, climbAvailable,
                             ClimbSeedSeconds(climbAvailable), cheap, out climb,
-                            out string climbReason, forcedVInfinityMps))
+                            out string climbReason,
+                            out double? climbAvailableSeconds,
+                            out double? climbNeededSeconds, forcedVInfinityMps))
                     {
                         if (metrics != null)
                             metrics.AddPinLoop(PlanMetrics.Timestamp() - passStart);
                         return StretchedPlan(ship, target, totalSeconds,
-                            "burn-coast-burn: " + climbReason, shortCoastWorthy: true);
+                            "burn-coast-burn: " + climbReason, shortCoastWorthy: true,
+                            availableSeconds: climbAvailableSeconds,
+                            climbSeconds: climbNeededSeconds);
                     }
 
                     breakSeconds = climb.BreakSeconds;
@@ -2921,10 +2951,14 @@ namespace TimeToExplore.Simulation
                     if (!TryBuildDepartureClimb(ship, departureBody,
                             climbCeilingRadius, settleAvailable,
                             ClimbSeedSeconds(settleAvailable), cheap, out climb,
-                            out string climbReason, forcedVInfinityMps))
+                            out string climbReason,
+                            out double? climbAvailableSeconds,
+                            out double? climbNeededSeconds, forcedVInfinityMps))
                     {
                         return StretchedPlan(ship, target, totalSeconds,
-                            "burn-coast-burn: " + climbReason, shortCoastWorthy: true);
+                            "burn-coast-burn: " + climbReason, shortCoastWorthy: true,
+                            availableSeconds: climbAvailableSeconds,
+                            climbSeconds: climbNeededSeconds);
                     }
 
                     breakSeconds = climb.BreakSeconds;
@@ -3044,7 +3078,8 @@ namespace TimeToExplore.Simulation
             if (!coastSolution.HasSolution)
             {
                 return InfeasiblePlan(ship, target, totalSeconds,
-                    CoastReason(coastSolution));
+                    CoastReason(coastSolution, out double? transferAngleRad),
+                    transferAngleRad);
             }
 
             Vector3d coastStartFinalVelocity = coastSolution.DepartureVelocityMps;
@@ -3371,10 +3406,14 @@ namespace TimeToExplore.Simulation
                     if (!TryBuildDepartureClimb(ship, departureBody,
                             climbCeilingRadius, climbAvailable,
                             ClimbSeedSeconds(climbAvailable), cheap, out climb,
-                            out string climbReason, forcedVInfinityMps))
+                            out string climbReason,
+                            out double? climbAvailableSeconds,
+                            out double? climbNeededSeconds, forcedVInfinityMps))
                     {
                         return StretchedPlan(ship, station, totalSeconds,
-                            "station: " + climbReason);
+                            "station: " + climbReason,
+                            availableSeconds: climbAvailableSeconds,
+                            climbSeconds: climbNeededSeconds);
                     }
 
                     burnStartJd = climb.BurnStartJulianDate;
@@ -3509,10 +3548,14 @@ namespace TimeToExplore.Simulation
                     if (!TryBuildDepartureClimb(ship, departureBody,
                             climbCeilingRadius, settleAvailable,
                             ClimbSeedSeconds(settleAvailable), cheap, out climb,
-                            out string climbReason, forcedVInfinityMps))
+                            out string climbReason,
+                            out double? climbAvailableSeconds,
+                            out double? climbNeededSeconds, forcedVInfinityMps))
                     {
                         return StretchedPlan(ship, station, totalSeconds,
-                            "station: " + climbReason);
+                            "station: " + climbReason,
+                            availableSeconds: climbAvailableSeconds,
+                            climbSeconds: climbNeededSeconds);
                     }
 
                     burnStartJd = climb.BurnStartJulianDate;
@@ -3592,7 +3635,8 @@ namespace TimeToExplore.Simulation
             if (!coastSolution.HasSolution)
             {
                 return InfeasiblePlan(ship, station, totalSeconds,
-                    CoastReason(coastSolution));
+                    CoastReason(coastSolution, out double? transferAngleRad),
+                    transferAngleRad);
             }
 
             if (!TryCorrectCoastDeparture(_model.Sun,
@@ -4458,7 +4502,7 @@ namespace TimeToExplore.Simulation
                 if (!_planner.TryBuildDepartureClimb(_ship, _departureBody,
                         _departureBand.DepartureRadiusM, available,
                         ClimbSeedSeconds(available), cheap: true,
-                        out DepartureClimb climb, out _, vInfinityMps,
+                        out DepartureClimb climb, out _, out _, out _, vInfinityMps,
                         rankOnly: true))
                     return double.PositiveInfinity;
 
@@ -4669,10 +4713,13 @@ namespace TimeToExplore.Simulation
         private bool TryBuildDepartureClimb(ShipState ship, BodyRuntime body,
             double ceilingRadiusM, double availableSeconds, double seedBreakSeconds,
             bool cheap, out DepartureClimb climb, out string reason,
+            out double? availableReportedSeconds, out double? climbReportedSeconds,
             double forcedVInfinityMps = -1.0, bool rankOnly = false)
         {
             climb = default;
             reason = null;
+            availableReportedSeconds = availableSeconds;
+            climbReportedSeconds = null;
 
             if (!TryDepartureBasis(ship, body, out Vector3d radial, out Vector3d tangent,
                     out Vector3d normal, out double radius, out double angularRate))
@@ -4753,6 +4800,7 @@ namespace TimeToExplore.Simulation
                              $"needs {(breakSeconds + escapeSeconds) / SecondsPerDay:F5} d " +
                              $"at the {FixedBurnAccelerationMps2:F3} m/s² level, and the " +
                              $"trip leaves {availableSeconds / SecondsPerDay:F5} d";
+                    climbReportedSeconds = breakSeconds + escapeSeconds;
                     return false;
                 }
             }
@@ -4777,6 +4825,7 @@ namespace TimeToExplore.Simulation
                               $"{FixedBurnAccelerationMps2:F3} m/s² level"
                             : $"the trip time leaves no room for the break and the " +
                               $"escape climb at the {FixedBurnAccelerationMps2:F3} m/s² level";
+                        climbReportedSeconds = breakSeconds;
                         return false;
                     }
 
@@ -4787,6 +4836,7 @@ namespace TimeToExplore.Simulation
                         reason = $"the trip leaves {target / SecondsPerDay:F5} d for the " +
                                  $"escape climb from {body.Name}, which needs a hyperbolic " +
                                  "excess speed beyond the break's range";
+                        availableReportedSeconds = target;
                         return false;
                     }
 
@@ -4803,6 +4853,7 @@ namespace TimeToExplore.Simulation
                              $"{(breakSeconds + escapeSeconds) / SecondsPerDay:F5} d at " +
                              $"the {FixedBurnAccelerationMps2:F3} m/s² level, and the trip " +
                              $"leaves {availableSeconds / SecondsPerDay:F5} d";
+                    climbReportedSeconds = breakSeconds + escapeSeconds;
                     return false;
                 }
 
@@ -6509,24 +6560,27 @@ namespace TimeToExplore.Simulation
         /// as a geometry failure.</summary>
         private BuildResult StretchedPlan(ShipState ship, BodyRuntime target,
             double totalSeconds, string reason, bool pinStalled = false,
-            bool shortCoastWorthy = false)
+            bool shortCoastWorthy = false, double? transferAngleRad = null,
+            double? availableSeconds = null, double? climbSeconds = null)
         {
-            BuildResult result = InfeasiblePlan(ship, target, totalSeconds, reason);
+            BuildResult result = InfeasiblePlan(ship, target, totalSeconds, reason,
+                transferAngleRad, availableSeconds, climbSeconds);
             return new BuildResult(result.Plan, Math.Max(totalSeconds * 1.5,
                 totalSeconds + MinimumCoastSeconds), pinStalled, shortCoastWorthy);
         }
 
         private BuildResult InfeasiblePlan(ShipState ship, BodyRuntime target,
-            double totalSeconds, string reason)
+            double totalSeconds, string reason, double? transferAngleRad = null,
+            double? availableSeconds = null, double? climbSeconds = null)
         {
             double end = ship.JulianDate + MinimumArcSeconds / SecondsPerDay;
             PlanArc dummy = MakeArc(FlightPhase.Capture, target.Id, ship.JulianDate, end,
                 ship.PositionM, ship.VelocityMps, ship.PositionM, ship.VelocityMps);
             var plan = new TrajectoryPlan(target.Id, MaxAccelerationMps2,
-                new List<PlanArc> { dummy }, ship, ship)
-            {
-                InfeasibleReason = reason
-            };
+                new List<PlanArc> { dummy }, ship, ship);
+            plan.SetRefusal(reason, new CoastRefusalInfo(
+                CoastRefusalClassifier.Classify(reason), transferAngleRad,
+                availableSeconds, climbSeconds));
             return new BuildResult(plan, totalSeconds);
         }
 
@@ -7008,6 +7062,14 @@ namespace TimeToExplore.Simulation
             /// build, and also tries that build on a Lambert geometry refusal;
             /// only a feasible short coast replaces either answer.</summary>
             public bool ShortCoastWorthy { get; }
+
+            /// <summary>The refusal class and its diagnostics, read from the
+            /// plan the builder returned. <see cref="CoastRefusal.None"/> on a
+            /// plan that built.</summary>
+            public CoastRefusalInfo RefusalInfo =>
+                Plan == null ? default : Plan.RefusalInfo;
+
+            public CoastRefusal Refusal => RefusalInfo.Refusal;
         }
 
         /// <summary>A floor search's bracket: the last rejected request, the

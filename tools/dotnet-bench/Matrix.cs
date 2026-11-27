@@ -129,19 +129,30 @@ namespace TimeToExplore.DotnetBench
                 ArrivalStyle = CaptureStyle.Conic,
                 BurnLevelG = levelG
             };
-            ShipState departure = DepartureState(model, DepartureIdFor(fromId),
+
+            // Names are accepted in either case, so the command line can spell a
+            // planet the way the game shows it.
+            BodyRuntime fromBody = model.Get(fromId.Trim().ToLowerInvariant())
+                ?? throw new ArgumentException($"No body '{fromId}'.");
+            BodyRuntime toBody = model.Get(toId.Trim().ToLowerInvariant())
+                ?? throw new ArgumentException($"No body '{toId}'.");
+            string fromKey = fromBody.Id;
+            string toKey = toBody.Id;
+
+            ShipState departure = DepartureState(model, DepartureIdFor(fromKey),
                 EpochJulianDate);
 
             double seconds = days * JulianDate.SecondsPerDay;
-            Console.WriteLine($"{fromId} → {toId}, {days:F2} d at {levelG:0.###} g");
+            Console.WriteLine($"{fromBody.Name} → {toBody.Name}, {days:F2} d at "
+                + $"{levelG:0.###} g");
             long started = Stopwatch.GetTimestamp();
-            TrajectoryPlan coast = planner.PlanCoastAtDuration(departure, toId, seconds);
+            TrajectoryPlan coast = planner.PlanCoastAtDuration(departure, toKey, seconds);
             double coastMs =
                 (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
             Print("coast", coast, coastMs);
 
             started = Stopwatch.GetTimestamp();
-            TrajectoryPlan full = planner.PlanAtDuration(departure, toId, seconds);
+            TrajectoryPlan full = planner.PlanAtDuration(departure, toKey, seconds);
             double fullMs =
                 (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
             Print("full", full, fullMs);
@@ -154,8 +165,23 @@ namespace TimeToExplore.DotnetBench
             Console.WriteLine($"  {label,-5} feasible {plan.IsFeasible,-5} "
                 + $"flight {plan.FlightTimeDays:F5} d, "
                 + $"delta-v {plan.DeltaVMps:F1} m/s, {milliseconds:F0} ms");
+            CoastRefusalInfo refusal = plan.RefusalInfo;
+            Console.WriteLine($"        class: {refusal.Refusal}, "
+                + $"transfer angle {Angle(refusal.TransferAngleRad)}, "
+                + $"available {Seconds(refusal.AvailableSeconds)}, "
+                + $"climb {Seconds(refusal.ClimbSeconds)}");
             if (!plan.IsFeasible) Console.WriteLine("        reason: " + plan.InfeasibleReason);
         }
+
+        private static string Angle(double? radians) =>
+            radians.HasValue
+                ? radians.Value.ToString("F4", CultureInfo.InvariantCulture) + " rad"
+                : "-";
+
+        private static string Seconds(double? seconds) =>
+            seconds.HasValue
+                ? seconds.Value.ToString("F0", CultureInfo.InvariantCulture) + " s"
+                : "-";
 
         private static string DepartureIdFor(string bodyId) =>
             string.Equals(bodyId, "earth", StringComparison.Ordinal) ? "gateway" : bodyId;
@@ -182,6 +208,7 @@ namespace TimeToExplore.DotnetBench
             cell.floorDays = Finite(attempt.FloorDays);
             cell.windowDays = Finite(attempt.WindowDays);
             cell.reason = attempt.Reason;
+            cell.refusal = attempt.Refusal;
             cell.phases = attempt.Phases;
             cell.buildsCertified = attempt.buildsCertified;
             cell.buildsFastProbe = attempt.buildsFastProbe;
@@ -204,6 +231,7 @@ namespace TimeToExplore.DotnetBench
                 cell.retryFloorDays = Finite(retry.FloorDays);
                 cell.retryWindowDays = Finite(retry.WindowDays);
                 cell.retryReason = retry.Reason;
+                cell.retryRefusal = retry.Refusal;
                 cell.retryPhases = retry.Phases;
                 cell.retryBuildsCertified = retry.buildsCertified;
                 cell.retryBuildsFastProbe = retry.buildsFastProbe;
@@ -250,6 +278,7 @@ namespace TimeToExplore.DotnetBench
                         : string.IsNullOrEmpty(plan.InfeasibleReason)
                             ? "infeasible"
                             : plan.InfeasibleReason,
+                Refusal = plan == null || plan.IsFeasible ? null : plan.Refusal.ToString(),
                 Phases = new List<MatrixPhase>()
             };
 
@@ -433,6 +462,7 @@ namespace TimeToExplore.DotnetBench
             internal double FloorDays;
             internal double WindowDays;
             internal string Reason;
+            internal string Refusal;
             internal List<MatrixPhase> Phases;
 
             internal int buildsCertified;
@@ -474,6 +504,7 @@ namespace TimeToExplore.DotnetBench
         public double? floorDays { get; set; }
         public double? windowDays { get; set; }
         public string reason { get; set; }
+        public string refusal { get; set; }
         public List<MatrixPhase> phases { get; set; }
         public double? retryLevelG { get; set; }
         public bool? retryFeasible { get; set; }
@@ -481,6 +512,7 @@ namespace TimeToExplore.DotnetBench
         public double? retryFloorDays { get; set; }
         public double? retryWindowDays { get; set; }
         public string retryReason { get; set; }
+        public string retryRefusal { get; set; }
         public List<MatrixPhase> retryPhases { get; set; }
         public int buildsCertified { get; set; }
         public int buildsFastProbe { get; set; }

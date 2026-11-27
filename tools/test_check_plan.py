@@ -45,6 +45,10 @@ class PlanFilesTests(unittest.TestCase):
         files = ["TimeToExplore/Assets/Scripts/Core/TimeToExplore.Core.asmdef"]
         self.assertEqual(check_plan.plan_files(files, ROOT), {"core"})
 
+    def test_unity_metadata_is_not_a_source_change(self):
+        files = ["TimeToExplore/Assets/Tests/EditMode/RouteTests.cs.meta"]
+        self.assertEqual(check_plan.plan_files(files, ROOT), set())
+
     def test_unity_rewritten_asset_is_not_a_source_change(self):
         files = ["TimeToExplore/Assets/UniversalRenderPipelineGlobalSettings.asset"]
         self.assertEqual(check_plan.plan_files(files, ROOT), set())

@@ -81,6 +81,22 @@ namespace TimeToExplore.Simulation
         /// and the peak it requires.</summary>
         public string InfeasibleReason { get; internal set; }
 
+        /// <summary>The refusal family beside the sentence: what a search
+        /// branches on. <see cref="CoastRefusal.None"/> on a feasible plan.
+        /// The sentence stays the text the HUD and the flight report show.</summary>
+        public CoastRefusal Refusal => RefusalInfo.Refusal;
+
+        /// <summary>The refusal class and the numbers the probe prints for it.
+        /// <c>default</c> is <see cref="CoastRefusal.None"/> with no numbers,
+        /// which is what a feasible plan carries.</summary>
+        public CoastRefusalInfo RefusalInfo { get; internal set; }
+
+        internal void SetRefusal(string reason, CoastRefusalInfo info)
+        {
+            InfeasibleReason = reason;
+            RefusalInfo = info;
+        }
+
         /// <summary>Name the arc that sets the peak when the plan is over the
         /// drive, and the thrust it needs. The planner calls this on every plan
         /// it returns; the build loop reads <see cref="IsFeasible"/> without it
@@ -94,11 +110,13 @@ namespace TimeToExplore.Simulation
             foreach (PlanArc arc in _arcs)
                 if (worst == null || arc.PeakThrustMps2 > worst.PeakThrustMps2) worst = arc;
 
-            InfeasibleReason = worst == null
+            string reason = worst == null
                 ? $"the plan peaks at {PeakThrustMps2:F1} m/s², above the " +
                   $"{MaxAccelerationMps2:F1} m/s² drive"
                 : $"{ArcLabel(worst)} needs {worst.PeakThrustMps2:F1} m/s², above the " +
                   $"{MaxAccelerationMps2:F1} m/s² drive";
+            SetRefusal(reason,
+                new CoastRefusalInfo(CoastRefusalClassifier.Classify(reason)));
         }
 
         /// <summary>A short name for the arc in a rejection message: the same

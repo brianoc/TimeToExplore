@@ -4,7 +4,7 @@ title: Planning performance
 description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, and the slider's prefetched neighbours), the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
 tags: [technical, performance, planning, navigation, async]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T21:20:22Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T22:26:08Z }
 ---
 
 # The problem
@@ -1637,7 +1637,12 @@ phase prograde to the planet's own flight. The level is the player's **0.3 g**
 default, and a refusal is retried at **1 g**, the level the existing reverses
 already use where 0.3 g cannot lift out of the well. Each cell is the median of
 three after one untimed call. The JSON keeps every cell's floor, window, refusal
-reason, `PlanMetrics` phase split, build counts and pin passes.
+reason, **refusal class**, `PlanMetrics` phase split, build counts and pin
+passes. The class is the typed `CoastRefusal` the plan carries beside its
+sentence ([Burn–coast–burn trips](/simulation/burn-coast-burn.md#the-typed-refusal)),
+so the 25 refusals can be read and branched on without parsing prose; the
+`--probe` line prints the same class with the Lambert transfer angle and the
+climb's available and needed seconds.
 
 Recorded **2026-11-27 18:56 UTC**, plain .NET 10.0.14 Release on the M4 Max,
 median of three. Milliseconds; `*` is a 1 g plot after the 0.3 g attempt

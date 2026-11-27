@@ -90,6 +90,10 @@ def plan_files(files, root: str = ".", read_categories=_read_categories) -> set[
             continue
         if path.startswith(FAST_PREFIXES):
             continue
+        if path.endswith(".meta"):
+            # Unity's metadata for the asset beside it; the asset carries the
+            # change and its category, and a new fixture's meta has no attribute.
+            continue
         if path.endswith(".asmdef"):
             categories.add("core")
             continue

@@ -10,13 +10,17 @@
 #   tools/dotnet-bench.sh -c Debug --out build/dotnet-bench-debug.json
 #   tools/dotnet-bench.sh --micro
 #   tools/dotnet-bench.sh --matrix
+#   tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth --probe-days 400 \
+#       --probe-level 1
 #
 # The configuration defaults to Release. Debug builds the same sources with
 # optimisation disabled, to compare against the Editor's debug-built
 # assemblies. --micro runs the small numeric probe instead of the routes.
 # --matrix plots every major planet from every other one and writes
 # build/plot-matrix.json and build/plot-matrix.md; --runs sets the measured
-# repeats (default 3) and --markdown sets the table path.
+# repeats (default 3) and --markdown sets the table path. --probe builds one
+# fixed-duration coast and full plan and prints their refusal class and
+# diagnostics.
 #
 # Environment overrides:
 #   DOTNET          dotnet executable (default: dotnet)
@@ -35,6 +39,7 @@ MARKDOWN="build/plot-matrix.md"
 CONFIG="Release"
 MODE=""
 RUNS="3"
+PROBE_ARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --out)
@@ -57,6 +62,11 @@ while [[ $# -gt 0 ]]; do
         --micro|--matrix)
             MODE="$1"
             shift
+            ;;
+        --probe-from|--probe-to|--probe-days|--probe-level)
+            MODE="--probe"
+            PROBE_ARGS+=("$1" "${2:?$1 needs a value}")
+            shift 2
             ;;
         -h|--help)
             sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
@@ -85,12 +95,17 @@ if [[ "$MODE" == "--micro" ]]; then
 elif [[ "$MODE" == "--matrix" ]]; then
     "$DOTNET" run --project tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" \
         --no-build -- --matrix --out "$OUT" --markdown "$MARKDOWN" --runs "$RUNS"
+elif [[ "$MODE" == "--probe" ]]; then
+    "$DOTNET" run --project tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" \
+        --no-build -- "${PROBE_ARGS[@]}"
 else
     "$DOTNET" run --project tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" \
         --no-build -- --out "$OUT"
 fi
 
-printf '\nRun JSON: %s\n' "$OUT"
+if [[ "$MODE" != "--probe" ]]; then
+    printf '\nRun JSON: %s\n' "$OUT"
+fi
 if [[ "$MODE" == "--matrix" ]]; then
     printf 'Table: %s\n' "$MARKDOWN"
 fi
