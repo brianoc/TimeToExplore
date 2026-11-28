@@ -70,6 +70,7 @@ bundle-relative paths that stay valid when a document moves.
 
 * [Roadmap](/production/roadmap.md) — what exists now, what comes next, and the risks.
 * [Route options plan](/production/route-options-plan.md) — the phased plan for refusal-gated transfers, a second burn that can accelerate, a geometry seed, a prograde long-way branch, a time-aware Jupiter departure, and a player route choice.
+* [Spiral departure and the powered route](/production/spiral-route-plan.md) — the phased plan for the prograde spiral departure, the brachistochrone-with-coast row, and the table of flight times and delta-v against today's plans.
 
 # Decisions
 

@@ -1,19 +1,36 @@
 # Handoff
 
-**No active handoff (2026-11-28).** The route options plan is merged to `main`
-locally and not pushed, waiting for the person's test. It adds typed coast
-refusals, an accelerating second burn, the short-way window seed and
-next-window report, the powered giant-planet climb, and the fastest / cheapest
-/ next-window route list. The long-way branch was measured and rejected at the
-0.05 AU solar floor.
+**Active plan: spiral departure and the powered route (2026-11-28).** The plan
+is [Spiral departure and the powered route](Docs/production/spiral-route-plan.md),
+merged to `main` locally. Start the caretaker from `main` at Phase 0.
 
-Verification: on the branch, a bare `tools/check.sh` passed, the `--matrix
---runs 3` run reports **39 plots / 17 refusals** with every earlier plot
-unchanged, and `tools/bench.sh` shows no plot regression beyond the
-instrument's noise. On the merged tree, the flight, deep, presentation, smoke
-and playmode suites passed with 0 failed and 0 skipped, and `tools/check.sh
---fast` is clean.
+## Done
 
-Start from [the plan](Docs/production/route-options-plan.md),
-[the design bundle](Docs/index.md), and
-[the working agreement](Docs/working-agreement.md).
+- The plan, its front-loaded decisions, the index link and the log entry are on
+  `main`.
+- No code from the plan has started.
+
+## Next
+
+**Phase 0 — the comparison instrument.** No production change. Add the
+`--powered` compare mode, write `build/powered-comparison.{json,md}`, and pin
+the anchors. Then Phase 1 (the spiral departure), Phase 2 (the powered row),
+Phase 3 (the sprint, optional), Phase 4 (the table and the docs).
+
+## Verify
+
+- Fast: `PYTHON=/Users/brian.oconnor/Personal/TimeToExplore/.venv/bin/python tools/check.sh --fast`
+- Planner: `PYTHON=… tools/check.sh --changed --deep` (about 13 minutes).
+- Matrix: `tools/dotnet-bench.sh --matrix --runs 1`; the before record is
+  **39 plots / 17 refusals**.
+- Comparison: `tools/dotnet-bench.sh --powered` (Phase 0 onward).
+
+## Traps
+
+- The spiral stops on an energy, not a radius; the conic starts from that state.
+- The 34 d SOI coast means the heliocentric leg starts at the exit, not the
+  burn. Phase 1 keeps the existing departure date and measures the error.
+- The three Jupiter cells the powered climb opened are re-baselined on
+  purpose, and their published level may move to 0.3 g; every matrix cell
+  outside the Jupiter row must not move, and the Jupiter 0.3 g cells may flip.
+- A fourth route row changes the panel height and the layout tests.
