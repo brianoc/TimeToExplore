@@ -49,6 +49,7 @@ bundle-relative paths that stay valid when a document moves.
 # Technical
 
 * [Architecture](/technical/architecture.md) — how the Unity prototype is structured, from catalogue load to render frame.
+* [Ship parts](/technical/ship-parts.md) — the procedural truss, cargo crate, tank, and drive kit, its UVs and generated textures, the preview scene, and the review captures.
 * [Input](/technical/input.md) — the input map, the Input System seam and uGUI input module, why Active Input Handling is New only, and the mouse and wheel rules.
 * [The flight session](/technical/flight-session.md) — plot a route, press Begin, watch the ship fly: ship ownership, the warp cap, the trajectory line, and the flight panel.
 * [Planning performance](/technical/planning-performance.md) — the two-tier model: a fast search-only gravity field in front of the unchanged full-field plan and flight, the 5% thrust screen, the floor and retimed-plan caches, and the latest-wins background planner (retimes and route plans).

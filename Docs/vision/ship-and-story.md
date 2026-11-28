@@ -4,7 +4,7 @@ title: Ship and story
 description: High-level direction — a rags-to-riches story with ship upgrades, a cheap thrown-together ship, and a starting system around Saturn.
 tags: [vision, story, ship, progression]
 status: draft
-generated: { by: opencode, at: 2026-11-28T00:00:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:00:00Z }
 ---
 
 # Ship and story
@@ -12,7 +12,8 @@ generated: { by: opencode, at: 2026-11-28T00:00:00Z }
 A short, high-level direction. No numbers. It sits on top of the
 [game vision](/vision/game-vision.md) and breaks no
 [design pillar](/vision/design-pillars.md); it adds story and ship progression.
-Nothing here is implemented yet.
+The story and upgrade systems are not implemented yet. The first ship-part
+meshes exist as a procedural kit for review: [Ship parts](/technical/ship-parts.md).
 
 ## Story: rags to riches
 

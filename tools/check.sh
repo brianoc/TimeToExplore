@@ -201,6 +201,13 @@ echo "Bright-star catalogue is byte-identical to a fresh generation."
 step "Planet icon sprites"
 "$PYTHON" tools/generate_planet_icons.py --check || fail "planet icon generator"
 
+# 5d. Ship textures ---------------------------------------------------------
+step "Ship texture reproducibility"
+"$PYTHON" tools/generate_ship_textures.py --check \
+    --out TimeToExplore/Assets/Resources/Ship \
+    || fail "ship texture output is not reproducible"
+echo "Ship textures match the committed set (1024x1024)."
+
 # 6. Tooling tests ----------------------------------------------------------
 step "Tooling tests"
 "$PYTHON" -m unittest discover -s tools -p 'test_*.py' -q || fail "tooling tests"

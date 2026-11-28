@@ -24,6 +24,8 @@ or a short video when motion or interaction is what changed, in the chat.
   `TimeToExplore/Assets/Resources/solar_system.json`.
 - `tools/generate_skybox.py` regenerates the Milky Way skybox texture at
   `TimeToExplore/Assets/Resources/Sky/milky_way.png`.
+- `tools/generate_ship_textures.py` regenerates the ship hull and nozzle albedo
+  and normal maps at `TimeToExplore/Assets/Resources/Ship/`.
 - `tools/validate_okf.py` checks the design bundle.
 
 ## Documentation is part of done

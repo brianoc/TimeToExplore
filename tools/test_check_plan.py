@@ -89,12 +89,32 @@ class TestFileTests(unittest.TestCase):
             handle.write(body)
         return relative
 
+    def test_editor_asset_meta_alone_needs_no_unity_run(self):
+        files = [
+            "TimeToExplore/Assets/Tests/EditMode/ShipPartsTests.cs.meta",
+            "TimeToExplore/Assets/Scripts/Rendering/ShipParts.cs.meta",
+        ]
+        self.assertEqual(check_plan.plan_files(files, ROOT), set())
+
     def test_editmode_fixture_reads_its_category(self):
         name = self.write(
             "TimeToExplore/Assets/Tests/EditMode/RouteTests.cs",
             '[TestFixture]\n[Category("deep")]\npublic class RouteTests {}\n',
         )
         self.assertEqual(check_plan.plan_files([name], self.root), {"deep"})
+
+    def test_editmode_meta_and_source_read_the_source_category(self):
+        name = self.write(
+            "TimeToExplore/Assets/Tests/EditMode/RouteTests.cs",
+            '[Category("deep")]\npublic class RouteTests {}\n',
+        )
+        meta = self.write(
+            "TimeToExplore/Assets/Tests/EditMode/RouteTests.cs.meta",
+            "fileFormatVersion: 2\n",
+        )
+        self.assertEqual(
+            check_plan.plan_files([name, meta], self.root), {"deep"}
+        )
 
     def test_editmode_fixture_needs_a_category(self):
         name = self.write(
