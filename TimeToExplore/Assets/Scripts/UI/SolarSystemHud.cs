@@ -71,6 +71,7 @@ namespace TimeToExplore.UI
         private const int MaxLegendRows = 6;
         private const int MaxTradeRows = 6;
         private const int InitialLabelPool = 24;
+        private const int InitialIconPool = 12;
 
         /// <summary>Distinct trips the time slider offers. The handle is an
         /// integer step from 0 to <c>TimeSliderSteps - 1</c>, mapped onto the
@@ -201,6 +202,11 @@ namespace TimeToExplore.UI
 
         private readonly List<LabelView> _labels = new List<LabelView>();
         private int _labelCursor;
+        private readonly List<IconView> _icons = new List<IconView>();
+        private readonly Dictionary<string, Sprite> _iconSprites =
+            new Dictionary<string, Sprite>();
+        private Sprite _iconRing;
+        private int _iconCursor;
         private GameObject _crosshair;
 
         private bool _detailsOpen;
@@ -1201,8 +1207,9 @@ namespace TimeToExplore.UI
         private void RefreshOverlay()
         {
             _labelCursor = 0;
+            _iconCursor = 0;
 
-            if (_owner.ShowLabels) DrawBodyLabels();
+            if (_owner.ShowLabels) DrawBodyMarkers();
             DrawHover();
             DrawTrajectoryLabels();
 
@@ -1214,15 +1221,32 @@ namespace TimeToExplore.UI
                 if (label.activeSelf) label.SetActive(false);
             }
 
+            for (int i = _iconCursor; i < _icons.Count; i++)
+            {
+                GameObject icon = _icons[i].Root.gameObject;
+                if (icon.activeSelf) icon.SetActive(false);
+            }
+
             if (!_crosshair.activeSelf) _crosshair.SetActive(true);
         }
 
-        private void DrawBodyLabels()
+        private void DrawBodyMarkers()
         {
             Camera camera = _owner.ViewCamera;
             if (camera == null || _owner.Renderer == null) return;
 
             Vector3d shipPosition = _owner.ShipPositionM;
+
+            // The same projection the marker aid uses: a radius in render units
+            // at the camera's distance, in screen pixels. One focal term serves
+            // every body and keeps the icon clear of the drawn disc at any zoom.
+            // The viewport comes from the camera rather than Screen, so the
+            // markers also land correctly when the camera renders into a
+            // RenderTexture, as the line widths already do.
+            int viewWidth = camera.pixelWidth;
+            int viewHeight = camera.pixelHeight;
+            float focalPixels = viewHeight * 0.5f /
+                Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad);
 
             foreach (BodyView view in _owner.Renderer.Views)
             {
@@ -1233,13 +1257,90 @@ namespace TimeToExplore.UI
 
                 Vector3 screen = camera.WorldToScreenPoint(view.transform.position);
                 if (screen.z <= 0f) continue;
-                if (screen.x < -40f || screen.x > Screen.width + 40f ||
-                    screen.y < -40f || screen.y > Screen.height + 40f) continue;
+                if (screen.x < -40f || screen.x > viewWidth + 40f ||
+                    screen.y < -40f || screen.y > viewHeight + 40f) continue;
 
+                Vector2 at = new Vector2(screen.x, screen.y);
                 string text = body.Name + "   " + FormatDistance(distance);
-                PlaceLabel(text, selected ? SelectedLabelColour : LabelColour,
-                    new Vector2(screen.x, screen.y), 9f, 9f);
+                Color colour = selected ? SelectedLabelColour : LabelColour;
+
+                if (DrawBodyIcon(view, camera, at, focalPixels, viewWidth, viewHeight,
+                        selected, out Vector2 iconCentre, out float iconScale))
+                {
+                    // The name sits to the right of the medallion, centred on it,
+                    // so the icon owns the space above the planet and the label
+                    // never covers the art.
+                    PlaceLabel(text, colour, iconCentre,
+                        BodyIcons.SizePixels * iconScale * 0.5f + 7f, 9f);
+                }
+                else
+                {
+                    PlaceLabel(text, colour, at, 9f, 9f);
+                }
             }
+        }
+
+        /// <summary>
+        /// Draw a body's medallion and return its screen centre and scale. False
+        /// when the icon layer is unavailable or the body has no disc sprite, so
+        /// the caller falls back to the plain text label and never loses the
+        /// name to a missing asset.
+        /// </summary>
+        private bool DrawBodyIcon(BodyView view, Camera camera, Vector2 bodyScreen,
+            float focalPixels, int viewWidth, int viewHeight, bool selected,
+            out Vector2 centre, out float scale)
+        {
+            centre = bodyScreen;
+            scale = selected ? BodyIcons.SelectedScale : 1f;
+
+            if (_iconRing == null || _iconCursor >= _icons.Count) return false;
+            Sprite disc = LoadIconSprite(view.Body);
+            if (disc == null) return false;
+
+            float cameraDistance = (view.transform.position - camera.transform.position).magnitude;
+            float radiusPixels = cameraDistance > 1e-4f
+                ? view.VisualRadiusUnits / cameraDistance * focalPixels
+                : 0f;
+
+            centre = BodyIcons.Clamp(
+                BodyIcons.Center(bodyScreen, Mathf.Max(0f, radiusPixels), scale),
+                scale, viewWidth, viewHeight, 4f);
+
+            IconView icon = _icons[_iconCursor++];
+            if (!icon.Root.gameObject.activeSelf) icon.Root.gameObject.SetActive(true);
+
+            float canvasScale = _canvas != null && _canvas.scaleFactor > 0f
+                ? _canvas.scaleFactor
+                : 1f;
+
+            // The children keep their authored 36 px and the root scales, so the
+            // ring and the disc cannot disagree about size.
+            icon.Root.localScale = Vector3.one * scale;
+            icon.Root.anchoredPosition = centre / canvasScale;
+            if (icon.Disc.sprite != disc) icon.Disc.sprite = disc;
+            return true;
+        }
+
+        /// <summary>
+        /// The disc sprite for a body, loaded once and cached. A missing sprite
+        /// warns once per body and falls back to the text label.
+        /// </summary>
+        private Sprite LoadIconSprite(BodyRuntime body)
+        {
+            string key = BodyIcons.DiscResource(body);
+            if (string.IsNullOrEmpty(key)) return null;
+            if (_iconSprites.TryGetValue(key, out Sprite cached)) return cached;
+
+            Sprite sprite = Resources.Load<Sprite>(key);
+            if (sprite == null)
+            {
+                Debug.LogWarning(
+                    $"No planet icon sprite at Resources/{key}; '{body.Id}' falls back " +
+                    "to a text label. Run tools/generate_planet_icons.py.", this);
+            }
+
+            _iconSprites[key] = sprite;
+            return sprite;
         }
 
         private void DrawTrajectoryLabels()
@@ -1365,6 +1466,19 @@ namespace TimeToExplore.UI
             BuildFlightPanel();
             BuildLegendPanel();
             BuildTradePanel();
+
+            _iconRing = Resources.Load<Sprite>(BodyIcons.RingResource);
+            if (_iconRing == null)
+            {
+                Debug.LogWarning(
+                    $"No planet icon ring at Resources/{BodyIcons.RingResource}; " +
+                    "body labels stay text only. Run tools/generate_planet_icons.py.", this);
+            }
+            else
+            {
+                for (int i = 0; i < InitialIconPool; i++)
+                    _icons.Add(CreateIcon(_overlay, "Icon" + i));
+            }
 
             for (int i = 0; i < InitialLabelPool; i++)
                 _labels.Add(CreateLabel(_overlay, "Label" + i));
@@ -1958,6 +2072,33 @@ namespace TimeToExplore.UI
             };
         }
 
+        /// <summary>
+        /// One medallion: a per-body disc under the shared gold ring. The two
+        /// sprites are separate images so the ring is literally the same asset
+        /// on every icon, not nine copies of one drawing.
+        /// </summary>
+        private IconView CreateIcon(Transform parent, string name)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+
+            RectTransform rect = (RectTransform)go.transform;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.zero;
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = Vector2.zero;
+            rect.sizeDelta = new Vector2(BodyIcons.SizePixels, BodyIcons.SizePixels);
+
+            Image disc = CreateImage(rect, "Disc", Color.white,
+                new Vector2(BodyIcons.SizePixels, BodyIcons.SizePixels));
+            Image ring = CreateImage(rect, "Ring", Color.white,
+                new Vector2(BodyIcons.SizePixels, BodyIcons.SizePixels));
+            ring.sprite = _iconRing;
+
+            go.SetActive(false);
+            return new IconView { Root = rect, Disc = disc, Ring = ring };
+        }
+
         private LabelView CreateLabel(Transform parent, string name)
         {
             Text text = CreateText(parent, name, "", 11, Color.white, FontStyle.Normal,
@@ -2068,6 +2209,13 @@ namespace TimeToExplore.UI
         {
             public Text Text;
             public RectTransform Rect;
+        }
+
+        private sealed class IconView
+        {
+            public RectTransform Root;
+            public Image Disc;
+            public Image Ring;
         }
 
         private sealed class LegendRow

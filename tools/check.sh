@@ -197,6 +197,10 @@ if ! cmp -s "$STARS" TimeToExplore/Assets/Resources/Sky/bright_stars.json; then
 fi
 echo "Bright-star catalogue is byte-identical to a fresh generation."
 
+# 5c. Planet icons ----------------------------------------------------------
+step "Planet icon sprites"
+"$PYTHON" tools/generate_planet_icons.py --check || fail "planet icon generator"
+
 # 6. Tooling tests ----------------------------------------------------------
 step "Tooling tests"
 "$PYTHON" -m unittest discover -s tools -p 'test_*.py' -q || fail "tooling tests"
