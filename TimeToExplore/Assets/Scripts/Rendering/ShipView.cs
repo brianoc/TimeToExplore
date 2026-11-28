@@ -15,8 +15,10 @@ namespace TimeToExplore.Rendering
     /// the commanded acceleration. The capsule already turns with the thrust,
     /// but an arrow makes the direction readable against the route and the
     /// ship's actual velocity, which can point somewhere else during a brake.
-    /// The arrow is a fixed apparent length: it says "thrusting this way", not
-    /// "thrusting this hard". It is hidden whenever the drive is off.
+    /// Its length is the full apparent length — 52 px in the orrery, grown
+    /// with the marker in the flight view — scaled by the throttle, so a
+    /// partial burn reads as a shorter arrow and the third-body trim on a
+    /// coast shrinks to nothing. It is hidden whenever the drive is off.
     ///
     /// This is a marker, not the ship model. The ship is a point with a state;
     /// the art pass replaces the capsule.
@@ -38,11 +40,14 @@ namespace TimeToExplore.Rendering
         /// its 10 px orrery size.</summary>
         public const float CloseMarkerDistanceUnits = 0.1f;
 
-        /// <summary>Apparent length of the thrust arrow, in pixels.</summary>
+        /// <summary>Apparent length of the thrust arrow at full throttle, in
+        /// pixels.</summary>
         public const float ArrowPixels = 52f;
 
         /// <summary>How far the arrow's tail sits from the ship centre, as a
-        /// fraction of its length, so the arrow clears the marker.</summary>
+        /// fraction of its drawn length. The capsule's own half-height is the
+        /// floor, so a short arrow starts at the marker's edge rather than
+        /// inside it.</summary>
         public const float ArrowStandoffFraction = 0.12f;
 
         /// <summary>Thrust below this acceleration is treated as off. It is the
@@ -70,6 +75,13 @@ namespace TimeToExplore.Rendering
 
         /// <summary>The arrow's render-space length, for tests and diagnostics.</summary>
         public float ThrustArrowLength => _arrow != null ? _arrow.lossyScale.z : 0f;
+
+        /// <summary>The arrow's tail distance from the ship centre, for tests.</summary>
+        public float ThrustArrowStandoff => _arrow != null ? _arrow.localPosition.magnitude : 0f;
+
+        /// <summary>The throttle the arrow was last scaled by, 0..1: the
+        /// commanded acceleration as a fraction of the drive.</summary>
+        public float ThrustArrowFraction { get; private set; }
 
         public void Initialise()
         {
@@ -223,7 +235,8 @@ namespace TimeToExplore.Rendering
         /// </summary>
         public void SetFlightView(bool flightView) => _flightView = flightView;
 
-        public void Refresh(Camera camera, ThrustCommand thrust, Vector3d velocityMps)
+        public void Refresh(Camera camera, ThrustCommand thrust, Vector3d velocityMps,
+            double throttle)
         {
             if (_visual == null || camera == null) return;
 
@@ -240,6 +253,9 @@ namespace TimeToExplore.Rendering
             _visual.localScale = new Vector3(size * 0.35f, size * 0.5f, size * 0.35f);
 
             _thrusting = thrust.MagnitudeMps2 > MinimumThrustMps2;
+            ThrustArrowFraction = _thrusting && throttle > 0.0
+                ? Mathf.Clamp01((float)throttle)
+                : 0f;
 
             Vector3d forward = _thrusting ? thrust.Direction : velocityMps;
             if (forward.SqrMagnitude < 1e-12) return;
@@ -247,7 +263,8 @@ namespace TimeToExplore.Rendering
             Vector3 direction = forward.Normalized.ToUnity();
             _visual.localRotation = Quaternion.FromToRotation(Vector3.up, direction);
 
-            RefreshArrow(camera, direction, distance, pixels);
+            RefreshArrow(camera, direction, distance, pixels, size * 0.5f,
+                ThrustArrowFraction);
         }
 
         /// <summary>The marker's current up axis, for tests: the capsule's long
@@ -255,11 +272,11 @@ namespace TimeToExplore.Rendering
         public Vector3 MarkerDirection => _visual != null ? _visual.up : Vector3.zero;
 
         private void RefreshArrow(Camera camera, Vector3 direction, float distance,
-            float markerPixels)
+            float markerPixels, float markerHalfHeight, float throttleFraction)
         {
             if (_arrow == null) return;
 
-            bool visible = _globallyVisible && _thrusting;
+            bool visible = _globallyVisible && _thrusting && throttleFraction > 0f;
             _arrow.gameObject.SetActive(visible);
             if (!visible) return;
 
@@ -267,16 +284,25 @@ namespace TimeToExplore.Rendering
             // marker uses. The length is the arrow's full extent in render units;
             // the mesh is one unit long, so the scale is that length. It keeps
             // its orrery length, but grows with the marker so it does not hide
-            // behind the ship in a close chase view.
+            // behind the ship in a close chase view. The throttle then scales
+            // the whole thing: the arrow is a magnitude gauge as well as a
+            // direction, and a coast's third-body trim is a fraction of a pixel.
             float viewportHeight = camera != null && camera.pixelHeight > 0
                 ? camera.pixelHeight
                 : Screen.height;
-            float arrowPixels = Mathf.Max(ArrowPixels, markerPixels * 1.8f);
-            float length = LineWidth.WorldWidth(distance, camera != null ? camera.fieldOfView : 60f,
-                viewportHeight, arrowPixels);
-            length = Mathf.Max(length, 1e-7f);
+            float fieldOfView = camera != null ? camera.fieldOfView : 60f;
+            float fullPixels = Mathf.Max(ArrowPixels, markerPixels * 1.8f);
+            float arrowPixels = fullPixels * throttleFraction;
+            float length = Mathf.Max(LineWidth.WorldWidth(distance, fieldOfView,
+                viewportHeight, arrowPixels), 1e-7f);
 
-            _arrow.localPosition = direction * (length * ArrowStandoffFraction);
+            // The tail clears the marker using the full-length standoff; the
+            // capsule's own half-height is the floor. It wins at every throttle
+            // once the marker has grown, and below about 70% with the small
+            // orrery marker.
+            float standoff = Mathf.Max(length * ArrowStandoffFraction, markerHalfHeight);
+
+            _arrow.localPosition = direction * standoff;
             _arrow.localRotation = LookAlong(direction);
             _arrow.localScale = Vector3.one * length;
         }
@@ -294,7 +320,8 @@ namespace TimeToExplore.Rendering
         {
             _globallyVisible = visible;
             if (_renderer != null) _renderer.enabled = visible;
-            if (_arrow != null) _arrow.gameObject.SetActive(visible && _thrusting);
+            if (_arrow != null)
+                _arrow.gameObject.SetActive(visible && _thrusting && ThrustArrowFraction > 0f);
         }
     }
 }

@@ -42,13 +42,13 @@ namespace TimeToExplore.Tests.EditMode
             var velocity = new Vector3d(1.0, 0.0, 0.0);
 
             _ship.SetFlightView(true);
-            _ship.Refresh(_camera, ThrustCommand.None, velocity);
+            _ship.Refresh(_camera, ThrustCommand.None, velocity, 0.0);
             Assert.That(_ship.CurrentMarkerPixels,
                 Is.EqualTo(ShipView.CloseMarkerPixels),
                 "the chase keeps its subject even when pulled back");
 
             _ship.SetFlightView(false);
-            _ship.Refresh(_camera, ThrustCommand.None, velocity);
+            _ship.Refresh(_camera, ThrustCommand.None, velocity, 0.0);
             Assert.That(_ship.CurrentMarkerPixels, Is.EqualTo(ShipView.MarkerPixels),
                 "the ordinary orrery view returns to the small marker");
         }
@@ -57,7 +57,7 @@ namespace TimeToExplore.Tests.EditMode
         public void TheMarkerPointsAlongTheDirectionOfTravel()
         {
             var velocity = new Vector3d(1.0, 2.0, -3.0).Normalized;
-            _ship.Refresh(_camera, ThrustCommand.None, velocity);
+            _ship.Refresh(_camera, ThrustCommand.None, velocity, 0.0);
 
             Assert.That(Vector3.Dot(_ship.MarkerDirection, velocity.ToUnity()),
                 Is.GreaterThan(0.999f),
@@ -84,7 +84,7 @@ namespace TimeToExplore.Tests.EditMode
             var thrust = new Vector3d(0.0, 0.0, 1.0);
             var velocity = new Vector3d(0.0, 1.0, 0.0);
 
-            _ship.Refresh(_camera, new ThrustCommand(thrust), velocity);
+            _ship.Refresh(_camera, new ThrustCommand(thrust), velocity, 1.0);
 
             Assert.That(_ship.ThrustArrowVisible, Is.True);
             Assert.That(Vector3.Dot(_ship.ThrustArrowDirection, thrust.Normalized.ToUnity()),
@@ -96,7 +96,7 @@ namespace TimeToExplore.Tests.EditMode
         [Test]
         public void TheArrowHidesWhenTheDriveIsOff()
         {
-            _ship.Refresh(_camera, ThrustCommand.None, new Vector3d(0.0, 1.0, 0.0));
+            _ship.Refresh(_camera, ThrustCommand.None, new Vector3d(0.0, 1.0, 0.0), 0.0);
 
             Assert.That(_ship.ThrustArrowVisible, Is.False);
         }
@@ -106,22 +106,39 @@ namespace TimeToExplore.Tests.EditMode
         {
             var tiny = new Vector3d(ShipView.MinimumThrustMps2 * 0.9, 0.0, 0.0);
 
-            _ship.Refresh(_camera, new ThrustCommand(tiny), Vector3d.Zero);
+            _ship.Refresh(_camera, new ThrustCommand(tiny), Vector3d.Zero, 1.0);
 
             Assert.That(_ship.ThrustArrowVisible, Is.False);
         }
 
         [Test]
-        public void TheArrowKeepsAFixedApparentLength()
+        public void AThrustWithNoThrottleDoesNotDrawTheArrow()
+        {
+            var thrust = new ThrustCommand(new Vector3d(1.0, 0.0, 0.0));
+
+            _ship.Refresh(_camera, thrust, Vector3d.Zero, 0.0);
+
+            Assert.That(_ship.ThrustArrowVisible, Is.False,
+                "a command with no drive share draws nothing");
+            Assert.That(_ship.ThrustArrowFraction, Is.Zero);
+
+            _ship.Refresh(_camera, thrust, Vector3d.Zero, double.NaN);
+            Assert.That(_ship.ThrustArrowVisible, Is.False,
+                "a malformed drive share draws nothing");
+            Assert.That(_ship.ThrustArrowFraction, Is.Zero);
+        }
+
+        [Test]
+        public void TheArrowKeepsAFixedApparentLengthAtFullThrottle()
         {
             var thrust = new ThrustCommand(new Vector3d(1.0, 0.0, 0.0));
 
             _cameraObject.transform.position = new Vector3(0f, 0f, 5f);
-            _ship.Refresh(_camera, thrust, Vector3d.Zero);
+            _ship.Refresh(_camera, thrust, Vector3d.Zero, 1.0);
             float near = _ship.ThrustArrowLength;
 
             _cameraObject.transform.position = new Vector3(0f, 0f, 10f);
-            _ship.Refresh(_camera, thrust, Vector3d.Zero);
+            _ship.Refresh(_camera, thrust, Vector3d.Zero, 1.0);
             float far = _ship.ThrustArrowLength;
 
             Assert.That(near, Is.GreaterThan(0f));
@@ -130,10 +147,68 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         [Test]
+        public void TheArrowLengthFollowsTheThrottle()
+        {
+            var thrust = new ThrustCommand(new Vector3d(1.0, 0.0, 0.0));
+
+            _ship.Refresh(_camera, thrust, Vector3d.Zero, 1.0);
+            float full = _ship.ThrustArrowLength;
+
+            _ship.Refresh(_camera, thrust, Vector3d.Zero, 0.3);
+            Assert.That(_ship.ThrustArrowFraction, Is.EqualTo(0.3f).Within(1e-5f));
+            Assert.That(_ship.ThrustArrowLength, Is.EqualTo(full * 0.3f).Within(full * 1e-3f),
+                "a 30% departure break draws a 30% arrow");
+
+            _ship.Refresh(_camera, thrust, Vector3d.Zero, 0.75);
+            Assert.That(_ship.ThrustArrowLength, Is.EqualTo(full * 0.75f).Within(full * 1e-3f),
+                "the arrow is a fraction of the command, not a fixed length");
+        }
+
+        [Test]
+        public void TheCoastTrimShrinksTheArrowBelowAPixel()
+        {
+            // A Mars coast's third-body trim measures about 0.01 m/s² on a
+            // 9.7 m/s² drive. The arrow stays active above the threshold, but
+            // the throttle-scaled length is a fraction of a pixel.
+            const double trimMps2 = 0.01;
+            const double driveMps2 = 9.7;
+            var thrust = new ThrustCommand(new Vector3d(trimMps2, 0.0, 0.0));
+
+            _ship.Refresh(_camera, thrust, Vector3d.Zero, trimMps2 / driveMps2);
+
+            Assert.That(_ship.ThrustArrowVisible, Is.True);
+            Assert.That(_ship.ThrustArrowFraction, Is.LessThan(0.002f));
+            float viewportHeight = _camera.pixelHeight > 0 ? _camera.pixelHeight : Screen.height;
+            float pixels = LineWidth.PixelsAt(_ship.ThrustArrowLength, 5f,
+                _camera.fieldOfView, Mathf.Max(1f, viewportHeight));
+            Assert.That(pixels, Is.LessThan(0.2f),
+                "the coast trim no longer draws a full-length arrow");
+        }
+
+        [Test]
+        public void APartialArrowStartsAtTheCapsuleEdge()
+        {
+            var thrust = new ThrustCommand(new Vector3d(1.0, 0.0, 0.0));
+            _ship.SetFlightView(true);
+            _cameraObject.transform.position = new Vector3(0f, 0f, 0.02f);
+
+            _ship.Refresh(_camera, thrust, Vector3d.Zero, 0.3);
+
+            float length = _ship.ThrustArrowLength;
+            Assert.That(_ship.ThrustArrowStandoff, Is.GreaterThan(
+                    length * ShipView.ArrowStandoffFraction),
+                "a short arrow starts at the capsule's edge, not inside it");
+
+            Assert.That(_ship.ThrustArrowStandoff,
+                Is.EqualTo(_ship.MarkerScaleUnits).Within(_ship.MarkerScaleUnits * 1e-3f),
+                "the tail sits on the marker's own half-height");
+        }
+
+        [Test]
         public void TheArrowReturnsWhenTheShipIsVisibleAgain()
         {
             var thrust = new ThrustCommand(new Vector3d(1.0, 0.0, 0.0));
-            _ship.Refresh(_camera, thrust, Vector3d.Zero);
+            _ship.Refresh(_camera, thrust, Vector3d.Zero, 1.0);
             Assert.That(_ship.ThrustArrowVisible, Is.True);
 
             _ship.SetVisible(false);

@@ -109,9 +109,10 @@ A fraction. Distinguish it from a **burn level**, which is absolute: 0.3 g is
 2.94 m/s².
 
 **Thrust vector** — the bright-green arrow at the ship marker that shows the
-*commanded acceleration's direction*. Its apparent length is fixed, so it is
-not a magnitude gauge; the throttle and the HUD carry that. It is hidden when
-the drive is off. See
+*commanded acceleration's direction and relative magnitude*. Its apparent
+length is the 52 px orrery length, grown with the marker in the flight view,
+scaled by the throttle, so a coast's third-body trim is a fraction of a pixel
+and a partial break draws a short arrow. It is hidden when the drive is off. See
 [Rendering at solar scale](/technical/rendering-scale.md#the-ship-marker-and-thrust-vector).
 
 **Burn** — an interval with the drive on. Qualify it: **impulsive**, **finite**,
