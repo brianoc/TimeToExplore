@@ -4,7 +4,7 @@ title: Burn–coast–burn trips
 description: The shipped trip profile that burns hard, coasts fast, and brakes into orbit, built from the four existing arc ingredients.
 tags: [simulation, navigation, trajectory, propulsion, planning]
 status: accepted
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:43:18Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
 ---
 
 # The trip
@@ -761,6 +761,38 @@ What shipped is narrower and preserves every plan:
 
 The `CoastRefusal` is **`Thrust`**, not `Climb`: the trip has time for the climb;
 the drive cannot fly the break.
+
+# The powered climb (2026-11-28)
+
+A giant planet is the one departure the ballistic model cannot fly. Jupiter's
+conic parking orbit sits at **80,400 km** in **19.6 m/s²** of gravity against a
+**9.7 m/s²** drive, so no quintic break can bring its peak under the level. The
+second departure model replaces the break and the escape conic with **one finite
+burn**: prograde along the instantaneous velocity, at the commanded level,
+integrated through the summed field from the parking state to the handover
+ceiling (`1.02 × SOI`). The burn's duration is its radius crossing. Its end state
+is the departure burn's start state, exactly as the conic's ceiling state is on
+the ballistic path; the departure burn, the coast, the approach, the brake and
+the capture are the ones the profile always flies.
+
+The climb is **refusal-gated**: it runs only after the ballistic build refuses
+for want of thrust, only when the drive is weaker than the local gravity at the
+parking radius, and only at 1 g or above. Every body the break can lift keeps the
+shipped departure. The arc is a `FiniteBurnArc` under the new
+`FlightPhase.Climb`, so the legend draws it as a fixed burn, the flight report
+adds a **Powered climb** row, and the autopilot flies it with no new path.
+Because a finite burn's measured peak is its commanded acceleration, the
+climb's peak is the level by construction.
+
+Measured at the epoch from Jupiter's conic parking orbit at 1 g, `Jupiter →
+Earth` at 200 d plots **200.00000 d, 1,936,522.2 m/s, 9.7000 m/s² peak, 8 arcs,
+319 km**, with the climb at **98,986.4 s (1.1457 d)**. Before the change the same
+probe refused `Thrust` with the bounded break. The 400 d probe still refuses on
+the short-way transfer angle (49.4°), not on the departure. The matrix goes from
+**36 plots / 20 refusals** to **39 / 17**; the three cells that flip are Jupiter's
+1 g retries, and no other cell moves. The model, its gates and its limits are in
+[The powered climb](/simulation/powered-climb.md); the decision is
+[ADR-028](/decisions/adr-028-powered-climb.md).
 
 # The typed refusal
 

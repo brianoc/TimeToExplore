@@ -142,10 +142,11 @@ class DotnetBenchProbeTests(unittest.TestCase):
             self.assertEqual(climb, "-")
 
     def test_a_jupiter_departure_refuses_on_the_break_not_the_trip_cap(self) -> None:
-        """The conic parking orbit sits inside the drive's gravity ceiling, so
+        """At 0.3 g the powered climb's level gate keeps the ballistic departure,
+        and the conic parking orbit sits inside the drive's gravity ceiling, so
         the break never falls below the commanded level. The refusal names a
         break inside the parking orbit, not the whole trip."""
-        output = probe_output("Jupiter", "Earth", 400, 1.0)
+        output = probe_output("Jupiter", "Earth", 200, 0.3)
         lines = LINE.findall(output)
         self.assertEqual(len(lines), 2)
         for refusal, angle, available, climb in lines:
@@ -153,9 +154,24 @@ class DotnetBenchProbeTests(unittest.TestCase):
             self.assertEqual(angle, "-")
             self.assertNotEqual(available, "-", "the refusal names its time")
             self.assertNotEqual(climb, "-", "and the time the climb needed")
-        self.assertEqual(output.count("stays above the 9.700 m/s² drive"), 2)
+        self.assertEqual(output.count("stays above the 2.942 m/s² drive"), 2)
         self.assertEqual(output.count("of Jupiter's parking orbit"), 2)
         self.assertNotIn("break alone needs", output)
+
+    def test_a_jupiter_departure_plots_at_one_g(self) -> None:
+        """The powered climb's exit measurement: at 1 g the second departure
+        model flies one finite burn through the sphere of influence and both the
+        coast and full probes plot."""
+        output = probe_output("Jupiter", "Earth", 200, 1.0)
+        lines = LINE.findall(output)
+        self.assertEqual(len(lines), 2, "the coast and full probes both print")
+        for refusal, angle, available, climb in lines:
+            self.assertEqual(refusal, "None")
+            self.assertEqual(angle, "-")
+            self.assertEqual(available, "-")
+            self.assertEqual(climb, "-")
+        self.assertEqual(output.count("feasible True"), 2)
+        self.assertNotIn("stays above", output)
 
     def test_a_feasible_plan_prints_none(self) -> None:
         lines = probe("Earth", "Mars", 90, 0.3)

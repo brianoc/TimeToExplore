@@ -150,6 +150,7 @@ namespace TimeToExplore.Simulation
                 {
                     case FlightPhase.Cruise: return "the departure burn";
                     case FlightPhase.Capture: return "the brake";
+                    case FlightPhase.Climb: return "the powered climb";
                     default: return "the capture burn";
                 }
             }

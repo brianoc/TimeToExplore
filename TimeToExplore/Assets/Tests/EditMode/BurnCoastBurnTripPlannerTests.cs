@@ -1242,20 +1242,20 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         /// <summary>
-        /// Jupiter's departure cannot break out of the conic parking orbit at
-        /// 1 g: the orbit sits at 80,400 km where the body's gravity is about
-        /// 19.6 m/s², twice the drive. The break solve therefore never crosses
-        /// the commanded level, and the refusal must say so with a break below
-        /// the parking period rather than the whole trip. The 16 km/s split cap
-        /// is not the fault here: at 200 d it already fits the escape conic, and
-        /// a larger excess raises the break's speed change. A powered spiral
-        /// out of the well is the fallback the plan reserves for this case.
+        /// The ballistic departure still refuses at Jupiter: the conic parking
+        /// orbit at 80,400 km sits in about 19.6 m/s² of gravity, twice the 1 g
+        /// drive, so the break solve never crosses the commanded level. With the
+        /// powered climb switched off, the refusal is the honest
+        /// <see cref="CoastRefusal.Thrust"/> with a break bounded below the
+        /// parking period rather than the whole trip. That is the path the
+        /// powered climb sits beside, unchanged.
         /// </summary>
         [Category("flight")]
         [Test]
-        public void AJupiterDepartureRefusesOnTheBreakWithinHalfAParkingOrbit()
+        public void TheBallisticDepartureStillRefusesAtJupiter()
         {
             _planner.BurnLevelG = 1.0;
+            _planner.UsePoweredClimb = false;
             BodyRuntime jupiter = _model.Get("jupiter");
             TrajectoryPlan plan = _planner.PlanAtDuration(PlanetDeparture("jupiter"),
                 "earth", 200.0 * JulianDate.SecondsPerDay);
@@ -1279,6 +1279,138 @@ namespace TimeToExplore.Tests.EditMode
                 "the refusal reports a break inside the parking orbit, not the trip");
             Assert.That(breakDays, Is.EqualTo(0.5 * periodDays).Within(1e-3),
                 "the reported break is half the ship's parking period");
+        }
+
+        /// <summary>
+        /// The powered climb plots a Jupiter departure at 1 g. The conic parking
+        /// orbit sits in twice the drive's gravity, so the break solve refuses;
+        /// the second departure model replaces the break and the escape conic
+        /// with one finite burn through the sphere of influence. The plan is
+        /// certified full-field, measured, and gated by the same 1 km / 1 m/s
+        /// chain. Measured at the epoch, 200 d, conic capture.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void AJupiterDepartureAtOneGPlotsACertifiedPoweredClimb()
+        {
+            _planner.BurnLevelG = 1.0;
+            BodyRuntime jupiter = _model.Get("jupiter");
+            TrajectoryPlan plan = _planner.PlanAtDuration(PlanetDeparture("jupiter"),
+                "earth", 200.0 * JulianDate.SecondsPerDay);
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(plan.FlightTimeSeconds,
+                Is.EqualTo(200.0 * JulianDate.SecondsPerDay).Within(1.0),
+                "the requested time is the plan's time");
+
+            PlanArc climb = FindArc(plan, FlightPhase.Climb, finiteBurn: true);
+            Assert.That(climb, Is.Not.Null, "the powered climb is one finite burn");
+            Assert.That(plan.ArcForPhase(FlightPhase.Escape), Is.Null,
+                "the ballistic escape conic is replaced");
+            Assert.That(plan.ArcForPhase(FlightPhase.Departure), Is.Null,
+                "and the quintic break is replaced");
+            Assert.That(((FiniteBurnArc)climb.Path).IsRetrograde, Is.False,
+                "the climb holds the velocity direction");
+
+            double level = _planner.FixedBurnAccelerationMps2;
+            Assert.That(climb.PeakThrustMps2, Is.EqualTo(level).Within(1e-6),
+                "the climb's peak is the commanded level by construction");
+            Assert.That(climb.DeltaVMps,
+                Is.EqualTo(level * climb.DurationSeconds)
+                    .Within(1e-6 * level * climb.DurationSeconds),
+                "a finite burn spends a × T");
+
+            _model.ComputeState(jupiter, climb.EndJulianDate,
+                out Vector3d jupiterAtEnd, out _);
+            double endRadius = Vector3d.Distance(climb.Path.PositionAt(1.0), jupiterAtEnd);
+            double ceiling = HandoverBand.For(jupiter, level).DepartureRadiusM;
+            TestContext.WriteLine($"climb {climb.DurationSeconds / JulianDate.SecondsPerDay:F5} d, " +
+                                  $"end radius {endRadius / 1000.0:F0} km, " +
+                                  $"ceiling {ceiling / 1000.0:F0} km");
+            Assert.That(endRadius, Is.GreaterThanOrEqualTo(ceiling * (1.0 - 1e-9)),
+                "the burn reaches the departure handover ceiling");
+            Assert.That(endRadius, Is.LessThanOrEqualTo(ceiling * 1.002),
+                "and stops there, not far outside it");
+
+            Assert.That(plan.PeakThrustMps2,
+                Is.LessThanOrEqualTo(level * (1.0 + 1e-6)),
+                "the plan peaks at the commanded level");
+            Assert.That(double.IsFinite(plan.MinimumClearanceM), Is.True);
+            Assert.That(plan.MinimumClearanceM, Is.GreaterThan(0.0));
+
+            Assert.That(FlightReport.PhaseLabel(climb.Phase), Is.EqualTo("Climb"));
+            Assert.That(FlightReport.DriveLabel(climb, _model),
+                Is.EqualTo("powered climb"));
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// The powered climb is a fallback for a well the break cannot lift
+        /// through, not a change to every departure. Mars at 0.3 g sits in about
+        /// 2.8 m/s² of gravity, below the 2.95 m/s² drive, so the planet keeps
+        /// the quintic break and the escape conic. Uranus at 1 g is the same
+        /// case: its well is shallow enough for the shipped break.
+        /// </summary>
+        [Category("flight")]
+        [TestCase("mars", 0.3)]
+        [TestCase("uranus", 1.0)]
+        public void ADriveThatCanLiftKeepsTheBallisticDeparture(string bodyId,
+            double level)
+        {
+            _planner.BurnLevelG = level;
+            TrajectoryPlan plan = _planner.Plan(PlanetDeparture(bodyId), "earth");
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.ArcForPhase(FlightPhase.Climb), Is.Null,
+                "the drive can lift, so there is no powered climb");
+            Assert.That(plan.Arcs[0].Phase, Is.EqualTo(FlightPhase.Departure));
+            Assert.That(plan.Arcs[1].Phase, Is.EqualTo(FlightPhase.Escape));
+        }
+
+        /// <summary>
+        /// A station's departure keeps the shipped climb: Gateway's orbit sits
+        /// in Earth's field far outside the depth any drive needs a powered
+        /// spiral for. The measured Uranus floor is unchanged.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void AStationDepartureKeepsTheBallisticClimb()
+        {
+            _planner.BurnLevelG = 0.3;
+            TrajectoryPlan plan = _planner.Plan(
+                FlightFixture.ShipAt(_model, "gateway"), "uranus");
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.ArcForPhase(FlightPhase.Climb), Is.Null);
+            Assert.That(plan.Arcs[0].Phase, Is.EqualTo(FlightPhase.Departure));
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(37.0054).Within(0.5),
+                "the Uranus 0.3 g floor does not move");
+        }
+
+        /// <summary>
+        /// The powered climb's level gate: Jupiter at 0.3 g still refuses with
+        /// the ballistic <see cref="CoastRefusal.Thrust"/>. The 0.3 g matrix
+        /// reaches the other giant rows with its measured 1 g retry, so offering
+        /// the spiral below 1 g would move those plots; the phase allows Jupiter
+        /// to stay refused at 0.3 g.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void JupiterAtPointThreeGKeepsTheBallisticRefusal()
+        {
+            _planner.BurnLevelG = 0.3;
+            TrajectoryPlan plan = _planner.PlanAtDuration(PlanetDeparture("jupiter"),
+                "earth", 200.0 * JulianDate.SecondsPerDay);
+            TestContext.WriteLine(plan.InfeasibleReason);
+
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.Thrust),
+                plan.InfeasibleReason);
+            Assert.That(plan.ArcForPhase(FlightPhase.Climb), Is.Null);
         }
 
         /// <summary>

@@ -4,7 +4,7 @@ title: "ADR-022: the departure climb split and the 3×-floor trip window"
 description: The escape conic's hyperbolic excess is chosen once per build by a rank-only Lambert cost, on by default; a little excess buys a longer coast and shrinks both fixed burns. The burn-only crossing keeps the minimum-energy climb and is now dominated, and the trip window stays three times the split-aware floor.
 tags: [decision, simulation, navigation, departure, trajectory, performance, window]
 status: accepted
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:43:18Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
 ---
 
 > **Superseded in part: decision 3, and the slider's left end.** The burn-only
@@ -29,6 +29,9 @@ generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:43:18Z }
 > cannot exist. The diagnosis is in [Planning
 > performance](/technical/planning-performance.md#the-jupiter-departure-diagnosed-and-the-grid-is-not-the-lever-2026-11-28)
 > and [Burn–coast–burn](/simulation/burn-coast-burn.md#the-break-cap-and-the-jupiter-diagnosis-2026-11-28).
+> The decision that followed is [ADR-028](/decisions/adr-028-powered-climb.md):
+> a giant-planet departure takes the **powered climb** instead, and the split
+> grid is unchanged.
 
 # Context
 

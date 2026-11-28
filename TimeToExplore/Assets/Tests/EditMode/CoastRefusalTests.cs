@@ -116,6 +116,10 @@ namespace TimeToExplore.Tests.EditMode
         [Test]
         public void AThrustRefusalCarriesItsClassTimesAndSentence()
         {
+            // The powered climb is the second departure model beside the
+            // ballistic one; this fixture pins the ballistic refusal, so it
+            // switches the fallback off.
+            _planner.UsePoweredClimb = false;
             TrajectoryPlan plan = Probe("jupiter", "earth", 400.0, 1.0);
 
             TestContext.WriteLine("reason: " + plan.InfeasibleReason);

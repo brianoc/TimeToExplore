@@ -1,10 +1,10 @@
 ---
 type: Plan
 title: "Route options: refusal-gated transfers and player route choice"
-description: A phased plan to turn refused planet-to-planet plots into classified refusals, a second burn that can accelerate, a geometry-aware floor seed, a prograde long-way branch, a time-aware Jupiter departure, and a small player-facing route choice — all gated on the refusal path so no successful plan or common plot moves.
+description: A phased plan to turn refused planet-to-planet plots into classified refusals, a second burn that can accelerate, a geometry-aware floor seed, a prograde long-way branch, a powered giant-planet departure, and a small player-facing route choice — all gated on the refusal path so no successful plan or common plot moves.
 tags: [plan, planning, navigation, routes, performance, departure, clearance]
 status: ready
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:43:18Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
 ---
 
 # Goal
@@ -268,6 +268,29 @@ sits in 19.6 m/s² against a 9.7 m/s² drive. See [Planning
 performance](/technical/planning-performance.md#the-jupiter-departure-diagnosed-and-the-grid-is-not-the-lever-2026-11-28).
 A powered climb or a drive-ceiling parking orbit is the decision before Phase 5.
 
+### Phase 4b — the powered climb (approved fallback)
+
+The person approved the **powered climb** at the Phase 4 stop. Built as a second
+departure model beside the ballistic one: one finite burn, prograde along the
+instantaneous velocity, integrated through the summed field from the parking
+state to the departure handover ceiling, with its duration the radius crossing
+and its end state starting the existing departure burn. It runs only after the
+ballistic build refuses for want of thrust, only when the drive is weaker than
+the local gravity at the parking radius, and only at **1 g or above**; every
+body the break can lift and every station keeps its shipment. The ballistic
+refusal stands unchanged beside it.
+
+**Outcome (2026-11-28):** met. `Jupiter → Earth` at 1 g, 200 d **plots and
+certifies** — 200.00000 d, 1,936,522.2 m/s, 9.7000 m/s² peak, 8 arcs, 319 km —
+with a 1.1457-day climb to the ceiling. The matrix goes from **36 plots / 20
+refusals** to **39 / 17**; three Jupiter cells flip at their existing 1 g retry
+and no other cell moves. The model is in [The powered
+climb](/simulation/powered-climb.md), the decision in
+[ADR-028](/decisions/adr-028-powered-climb.md), and the measurement in
+[Planning
+performance](/technical/planning-performance.md#the-powered-climb-2026-11-28).
+The drive-ceiling parking orbit was rejected as a separate arrival decision.
+
 ## Phase 5 — route choice
 
 **Goal:** let the player choose between a fast, a cheap, and a next-window route,
@@ -390,10 +413,17 @@ Settled 2026-11-27:
    the clock, and `Begin`; the next window can be shown without being selectable.
 6. **Parallelism:** **sequential first**. Parallel workers are not part of this
    plan.
+7. **The Jupiter departure (Phase 4b, 2026-11-28):** the **powered climb**, a
+   second departure model for a body whose gravity exceeds the drive. It is
+   refusal-gated, limited to 1 g and above, and leaves every other plot in
+   place. The drive-ceiling parking orbit was not taken; it is a separate
+   arrival decision. See [ADR-028](/decisions/adr-028-powered-climb.md).
 
 Still open, and to be settled by measurement or a later decision:
 
 * Whether the powered climb is needed after the grid extension is measured.
+  **Settled 2026-11-28:** the grid cannot fix it and the powered climb is
+  required; see Phase 4b and [ADR-028](/decisions/adr-028-powered-climb.md).
 * The route-list’s exact HUD shape (list, tabs, or a cycle control) and whether
   the cheapest and next-window plans are built eagerly or on selection.
 * The future-departure design (waiting, warp, `Begin`, cache).

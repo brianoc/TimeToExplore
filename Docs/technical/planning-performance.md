@@ -4,7 +4,7 @@ title: Planning performance
 description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, and the slider's prefetched neighbours), the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
 tags: [technical, performance, planning, navigation, async]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:43:18Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
 ---
 
 # The problem
@@ -1933,6 +1933,61 @@ through the sphere of influence) or a parking orbit at the drive's gravity
 ceiling is the next decision; neither belongs in Phase 4, and a powered climb
 needs its own concept and ADR. Phase 5 does not start until that decision is
 made.
+
+## The powered climb (2026-11-28)
+
+Phase 4b of [the route-options plan](/production/route-options-plan.md) built the
+fallback the diagnosis handed on: a **powered climb** for a body whose gravity
+exceeds the drive. It is one finite burn, prograde along the instantaneous
+velocity, integrated through the summed field from the parking state to the
+departure handover ceiling; its duration is the radius crossing, and its end
+state starts the existing departure burn. The model and its gates are in [The
+powered climb](/simulation/powered-climb.md); the decision is
+[ADR-028](/decisions/adr-028-powered-climb.md).
+
+**Selection.** The ballistic build is tried first, exactly as before. The
+powered climb runs only after that build refuses for want of thrust, only when
+the local gravity at the parking radius exceeds the commanded drive, and only at
+**1 g or above**. The level gate is scope: at 0.3 g the spiral would also fly,
+but the 0.3 g matrix reaches Venus, Saturn, Uranus and Neptune with its measured
+1 g retry, and taking the climb there would move those plots. Jupiter stays
+refused at 0.3 g, which the plan allows.
+
+**Probe, 1 g, `Jupiter → Earth`.** One warm .NET Release probe each, before and
+after:
+
+| Probe | Before | After |
+|---|---|---|
+| 200 d | `Thrust`, break bounded to 0.07364 d | **200.00000 d, 1,936,522.2 m/s, 9.7000 m/s² peak, 8 arcs, 319 km** |
+| 400 d | `Thrust`, same bounded break | still refused, on the short-way geometry (49.4°), not the departure |
+
+The climb itself is **98,986.4 s (1.1457 d)** and ends at Jupiter's
+**49,169,399 km** ceiling. The climb's peak is the commanded level by
+construction: the arc is a finite burn, so the plan's measured acceleration
+minus gravity is exactly the 9.7 m/s² thrust, and its spend is exactly `a × T`.
+The solve and the reported arc use the same start, duration, sample count and
+field, so the climb-to-burn seam is structural and the plan closes the same
+1 km / 1 m/s chain as every other plan.
+
+**The matrix.** `tools/dotnet-bench.sh --matrix --runs 1` goes from **36 plots /
+20 refusals** to **39 / 17**. Exactly **three cells flip**, all Jupiter
+departures at the existing **1 g retry**: Jupiter → **Mercury 7.70427 d**,
+**Venus 45.52876 d** and **Earth 85.47083 d** (1.24, 1.33 and 1.45 s). Every
+cell that plotted before keeps its level, floor, delta-v, arc count and
+clearance byte for byte; the **23** Venus, Saturn, Uranus and Neptune 0.3 g cells
+that refused and plotted at 1 g are unchanged because the level gate leaves
+their 0.3 g refusal alone. The Jupiter row's other four cells still refuse:
+**Mars** on the trip time (“the departure burn has no coast”) and **Saturn,
+Uranus and Neptune** on the short-way geometry (120.2°, 72.0° and 132.7°, with
+their next-window dates now reported). Those four sentences change because the
+departure no longer blocks them, not because another route moved. No refusal
+sentence outside the Jupiter row changed.
+
+**Cost.** The matrix's summed plot time rises **59.1 → 63.2 s (+7%)** for three
+more plots; the extra climb solve is cached per build, so the reference
+skeleton's five passes and the pin loop's twelve reuse one solve. The six-route
+benchmark has no Jupiter departure case — Earth leaves from Gateway, and Jupiter
+is only ever a target — so `tools/bench.sh` has no route whose plot changes.
 
 ## The long-way prototype: measured and rejected (2026-11-28)
 

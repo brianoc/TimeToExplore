@@ -376,6 +376,16 @@ namespace TimeToExplore.Simulation
         /// </summary>
         internal bool UseDepartureSplit { get; set; } = true;
 
+        /// <summary>
+        /// Use the powered climb as the second departure model when the drive is
+        /// weaker than the local gravity at the parking radius. **On by
+        /// default**: it is the fallback that makes a giant-planet departure
+        /// plot. Internal so a test can turn it off and pin the ballistic
+        /// refusal that stood before it. It never runs when the break can lift the
+        /// ship, so no existing plan depends on it.
+        /// </summary>
+        internal bool UsePoweredClimb { get; set; } = true;
+
         /// <summary>How long the last <see cref="UseDepartureSplit"/> search took,
         /// in seconds. Diagnostics only: it is written when the search runs and
         /// never read by the planner. Step 3 uses it to budget the plot.</summary>
@@ -3026,6 +3036,25 @@ namespace TimeToExplore.Simulation
                     burnStartJd = climb.BurnStartJulianDate;
                     ClimbBurnStart(departureBody, climb, out burnStartPosition,
                         out burnStartVelocity);
+
+                    // A powered climb leaves the well at a speed the ballistic
+                    // conic never reaches, so the old scalar seed — the coast's
+                    // speed less the local escape speed — is thousands of
+                    // seconds short of the burn the crossing needs. Seed the
+                    // departure burn from the change the climb's own end
+                    // velocity must make instead. The ballistic path keeps its
+                    // seed, so no existing plan moves.
+                    if (climb.IsPowered && pass == 0)
+                    {
+                        Vector3d poweredChange =
+                            referenceCruise.Path.VelocityAt(0.0) - burnStartVelocity;
+                        if (poweredChange.SqrMagnitude > 0.5)
+                        {
+                            burnDirection = poweredChange.Normalized;
+                            burnSeconds = Math.Max(MinimumArcSeconds,
+                                poweredChange.Magnitude / acceleration);
+                        }
+                    }
                 }
                 else
                 {
@@ -4771,6 +4800,11 @@ namespace TimeToExplore.Simulation
             /// quality, so this number never reaches a plan.</summary>
             private double BreakCost(DepartureClimb climb)
             {
+                // A powered climb has no break: its cost is the finite burn
+                // itself, at the commanded level for its whole duration.
+                if (climb.IsPowered)
+                    return climb.BreakPeakMps2 * climb.EscapeSeconds;
+
                 _planner._model.ComputeState(_departureBody, climb.BreakEndJulianDate,
                     out Vector3d bodyAtEnd, out Vector3d bodyVelocityAtEnd);
                 Vector3d endPosition = bodyAtEnd + climb.BreakEndLocalPositionM;
@@ -5038,6 +5072,26 @@ namespace TimeToExplore.Simulation
                 // fly a path the solve says cannot exist.
                 breakSeconds = Math.Max(MinimumArcSeconds,
                     Math.Min(cap, breakPeriodCap));
+                if (!rankOnly)
+                {
+                    // A second departure model stands beside the ballistic one.
+                    // When the drive is weaker than the local gravity at the
+                    // parking radius, no break can lift the ship, so one finite
+                    // prograde burn through the sphere of influence replaces
+                    // the break and the conic.
+                    if (TryBuildPoweredClimb(ship, body, radius, ceilingRadiusM,
+                            availableSeconds, cheap, out climb,
+                            out string poweredReason, out double? poweredSeconds))
+                        return true;
+
+                    if (!string.IsNullOrEmpty(poweredReason))
+                    {
+                        reason = poweredReason;
+                        climbReportedSeconds = poweredSeconds;
+                        return false;
+                    }
+                }
+
                 reason = $"the departure break stays above the " +
                          $"{FixedBurnAccelerationMps2:F3} m/s² drive after " +
                          $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit " +
@@ -5130,6 +5184,21 @@ namespace TimeToExplore.Simulation
 
                     breakSeconds = Math.Max(MinimumArcSeconds,
                         Math.Min(cap, breakPeriodCap));
+                    if (!rankOnly)
+                    {
+                        if (TryBuildPoweredClimb(ship, body, radius, ceilingRadiusM,
+                                availableSeconds, cheap, out climb,
+                                out string poweredReason, out double? poweredSeconds))
+                            return true;
+
+                        if (!string.IsNullOrEmpty(poweredReason))
+                        {
+                            reason = poweredReason;
+                            climbReportedSeconds = poweredSeconds;
+                            return false;
+                        }
+                    }
+
                     reason = $"the departure break stays above the " +
                              $"{FixedBurnAccelerationMps2:F3} m/s² drive after " +
                              $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit " +
@@ -5266,6 +5335,262 @@ namespace TimeToExplore.Simulation
             return true;
         }
 
+        /// <summary>Integration samples for a cheap powered-climb search probe.
+        /// The climb is one smooth burn, and the coarse table is a search input
+        /// only; the reported climb is rebuilt at the certified count.</summary>
+        private const int PoweredClimbSearchSamples = 256;
+
+        /// <summary>Integration samples for the reported powered climb. The same
+        /// count builds the arc, so the solve's end state and the plan's arc end
+        /// are the same arithmetic and the climb-to-burn seam is structural.</summary>
+        private const int PoweredClimbCertifiedSamples = 1_024;
+
+        /// <summary>How far past the ceiling the solve may stop, as a fraction of
+        /// the ceiling. At a giant the radius grows by millions of metres per
+        /// RK4 step, so the crossing is a band; 0.2% of Jupiter's 48-million-km
+        /// ceiling is 100,000 km, far inside the handover band's own scale.</summary>
+        private const double PoweredClimbOvershootFraction = 0.002;
+
+        /// <summary>The lowest commanded level that offers the powered climb.
+        /// The climb is the 1 g fallback the route-options plan targeted: at
+        /// 0.3 g the matrix already reaches Venus, Saturn, Uranus and Neptune
+        /// with its measured 1 g retry, and taking the powered spiral there would
+        /// move those plots. Jupiter stays refused at 0.3 g, which the plan
+        /// allows. Lowering this gate is a deliberate re-baseline of those rows,
+        /// not a tweak.</summary>
+        private const double PoweredClimbMinimumLevelG = 1.0;
+
+        private DepartureClimb _poweredClimb;
+        private bool _poweredClimbSolved;
+        private bool _poweredClimbCheap;
+        private string _poweredClimbBodyId;
+        private double _poweredClimbJulianDate;
+        private double _poweredClimbRadiusM;
+        private double _poweredClimbCeilingM;
+        private double _poweredClimbAccelerationMps2;
+        private Vector3d _poweredClimbLocalPositionM;
+        private Vector3d _poweredClimbLocalVelocityMps;
+
+        /// <summary>
+        /// The powered climb: one finite burn out of a well the ballistic break
+        /// cannot lift through. It applies only after the break solve has failed
+        /// for want of thrust, and only when the drive is weaker than the local
+        /// gravity at the ship's parking radius — the condition that makes the
+        /// break impossible in the first place. Every body the break can lift
+        /// keeps the break and the escape conic unchanged.
+        ///
+        /// The burn thrusts prograde along the instantaneous velocity, is
+        /// integrated through the summed field, and ends where the radius
+        /// reaches the departure handover ceiling. The crossing time is an
+        /// output of the simulation, not a share of the trip. The solved end
+        /// state is the departure burn's start, exactly as the escape conic's
+        /// ceiling state is on the ballistic path.
+        /// </summary>
+        private bool TryBuildPoweredClimb(ShipState ship, BodyRuntime body,
+            double radiusM, double ceilingRadiusM, double availableSeconds, bool cheap,
+            out DepartureClimb climb, out string reason, out double? climbReportedSeconds)
+        {
+            climb = default;
+            reason = null;
+            climbReportedSeconds = null;
+
+            if (!UsePoweredClimb) return false;
+
+            // Scope gate: the powered climb is the 1 g fallback. See
+            // PoweredClimbMinimumLevelG for why 0.3 g stays on the ballistic
+            // refusal even where the spiral would physically fly.
+            if (BurnLevelG < PoweredClimbMinimumLevelG - 1e-9) return false;
+
+            double acceleration = FixedBurnAccelerationMps2;
+            if (!(acceleration > 0.0) || !(radiusM > 0.0)) return false;
+
+            // The measured criterion: the drive cannot hold the ship up at the
+            // parking radius, so no quintic break can ever cross. A body whose
+            // local gravity is below the drive is lifted by the shipped climb.
+            double localGravity = body.Gm / (radiusM * radiusM);
+            if (!(localGravity > acceleration)) return false;
+
+            _model.ComputeState(body, ship.JulianDate,
+                out Vector3d bodyPosition, out Vector3d bodyVelocity);
+            Vector3d localPosition = ship.PositionM - bodyPosition;
+            Vector3d localVelocity = ship.VelocityMps - bodyVelocity;
+
+            bool cached = _poweredClimbSolved
+                          && _poweredClimbCheap == cheap
+                          && string.Equals(_poweredClimbBodyId, body.Id,
+                              StringComparison.Ordinal)
+                          && Math.Abs(_poweredClimbJulianDate - ship.JulianDate) <= 1e-9
+                          && Math.Abs(_poweredClimbRadiusM - radiusM) <= 1.0
+                          && Math.Abs(_poweredClimbCeilingM - ceilingRadiusM) <= 1.0
+                          && Math.Abs(_poweredClimbAccelerationMps2 - acceleration) <= 1e-9
+                          && Vector3d.Distance(_poweredClimbLocalPositionM,
+                              localPosition) <= 1.0
+                          && (_poweredClimbLocalVelocityMps - localVelocity).Magnitude
+                          <= 1e-6;
+
+            if (!cached)
+            {
+                if (!TrySolvePoweredClimb(ship, body, localPosition, localVelocity,
+                        radiusM, ceilingRadiusM, acceleration, cheap,
+                        out DepartureClimb solved, out string failure))
+                {
+                    reason = failure;
+                    return false;
+                }
+
+                _poweredClimb = solved;
+                _poweredClimbSolved = true;
+                _poweredClimbCheap = cheap;
+                _poweredClimbBodyId = body.Id;
+                _poweredClimbJulianDate = ship.JulianDate;
+                _poweredClimbRadiusM = radiusM;
+                _poweredClimbCeilingM = ceilingRadiusM;
+                _poweredClimbAccelerationMps2 = acceleration;
+                _poweredClimbLocalPositionM = localPosition;
+                _poweredClimbLocalVelocityMps = localVelocity;
+            }
+
+            climb = _poweredClimb;
+            if (climb.ClimbSeconds > availableSeconds + 1e-6)
+            {
+                reason = $"the powered climb needs " +
+                         $"{climb.ClimbSeconds / SecondsPerDay:F5} d at the " +
+                         $"{acceleration:F3} m/s² level, and the trip leaves " +
+                         $"{availableSeconds / SecondsPerDay:F5} d";
+                climbReportedSeconds = climb.ClimbSeconds;
+                return false;
+            }
+
+            Trace?.Invoke($"powered climb about {body.Name}: " +
+                          $"{climb.ClimbSeconds:F1} s " +
+                          $"({climb.ClimbSeconds / SecondsPerDay:F4} d), " +
+                          $"commanded {acceleration:F3} m/s²");
+            return true;
+        }
+
+        /// <summary>
+        /// Solve the powered climb's crossing: the burn duration at which the
+        /// radius first reaches the ceiling. The seed is the kinematic
+        /// two-phase estimate — thrust to escape speed, then accelerate out —
+        /// and the correction reads the end state's own outward speed, so each
+        /// pass moves the crossing by roughly its residual. The final state is
+        /// the one the plan's arc reproduces: both integrate the same start,
+        /// duration, sample count, and field.
+        /// </summary>
+        private bool TrySolvePoweredClimb(ShipState ship, BodyRuntime body,
+            Vector3d localPosition, Vector3d localVelocity, double radiusM,
+            double ceilingRadiusM, double acceleration, bool cheap,
+            out DepartureClimb climb, out string reason)
+        {
+            climb = default;
+            reason = null;
+
+            int samples = cheap
+                ? PoweredClimbSearchSamples
+                : PoweredClimbCertifiedSamples;
+            double seconds = EstimatePoweredClimbSeconds(body.Gm, radiusM,
+                localVelocity.Magnitude, acceleration, ceilingRadiusM);
+            double band = ceilingRadiusM * PoweredClimbOvershootFraction;
+
+            double bestSeconds = 0.0;
+            double bestOvershoot = double.PositiveInfinity;
+            Vector3d bestPosition = Vector3d.Zero;
+            Vector3d bestVelocity = Vector3d.Zero;
+            bool haveBest = false;
+
+            for (int pass = 0; pass < 10; pass++)
+            {
+                SimulatePoweredClimb(ship, body, localPosition, localVelocity,
+                    acceleration, seconds, samples, cheap,
+                    out Vector3d endPosition, out Vector3d endVelocity, out _);
+                double endRadius = endPosition.Magnitude;
+                double overshoot = endRadius - ceilingRadiusM;
+
+                if (overshoot >= 0.0)
+                {
+                    if (overshoot < bestOvershoot)
+                    {
+                        bestOvershoot = overshoot;
+                        bestSeconds = seconds;
+                        bestPosition = endPosition;
+                        bestVelocity = endVelocity;
+                        haveBest = true;
+                    }
+
+                    if (overshoot <= band) break;
+                }
+
+                double outward = Vector3d.Dot(endVelocity, endPosition.Normalized);
+                if (!(outward > 1.0))
+                    outward = Math.Max(endRadius / Math.Max(seconds, 1.0), 1.0);
+
+                double delta = (ceilingRadiusM - endRadius) / outward;
+                if (delta >= 0.0)
+                    delta = Math.Clamp(delta, 1e-4 * seconds, 0.25 * seconds);
+                else
+                    delta = Math.Clamp(delta, -0.25 * seconds, -1e-4 * seconds);
+
+                seconds += delta;
+                if (!(seconds > MinimumArcSeconds))
+                {
+                    reason = "the powered climb has no burn duration that " +
+                             "reaches the departure ceiling";
+                    return false;
+                }
+            }
+
+            if (!haveBest)
+            {
+                reason = $"the powered climb cannot reach {body.Name}'s " +
+                         $"{ceilingRadiusM / 1000.0:F0} km departure ceiling " +
+                         $"from the {radiusM / 1000.0:F0} km parking radius";
+                return false;
+            }
+
+            climb = DepartureClimb.Powered(radiusM, bestSeconds, acceleration,
+                ship.JulianDate,
+                ship.JulianDate + bestSeconds / SecondsPerDay,
+                localPosition, localVelocity, bestPosition, bestVelocity, samples);
+            return true;
+        }
+
+        private void SimulatePoweredClimb(ShipState ship, BodyRuntime body,
+            Vector3d localPosition, Vector3d localVelocity, double acceleration,
+            double seconds, int samples, bool cheap,
+            out Vector3d endPosition, out Vector3d endVelocity,
+            out double minimumRadius)
+        {
+            if (cheap)
+            {
+                FiniteBurnArc.Simulate(body, localPosition, localVelocity,
+                    acceleration, retrograde: false, seconds, samples,
+                    out endPosition, out endVelocity, out minimumRadius);
+                return;
+            }
+
+            FiniteBurnArc.Simulate(_model, _gravity, body, ship.JulianDate,
+                localPosition, localVelocity, acceleration, retrograde: false,
+                seconds, samples, out endPosition, out endVelocity,
+                out minimumRadius);
+        }
+
+        /// <summary>The two-phase kinematic seed for the powered climb: the time
+        /// to thrust from the parking speed to escape, then the time to
+        /// accelerate from the parking radius to the ceiling at the residual
+        /// speed. It lands within a few percent, and the solver's own correction
+        /// closes the rest.</summary>
+        private static double EstimatePoweredClimbSeconds(double mu, double radiusM,
+            double speedMps, double accelerationMps2, double ceilingRadiusM)
+        {
+            double escapeSpeed = Math.Sqrt(2.0 * mu / radiusM);
+            double toEscape = Math.Max(0.0, escapeSpeed - speedMps) / accelerationMps2;
+            double remaining = Math.Max(0.0, ceilingRadiusM - radiusM);
+            double discriminant = escapeSpeed * escapeSpeed
+                                  + 2.0 * accelerationMps2 * remaining;
+            double coast = (-escapeSpeed + Math.Sqrt(discriminant)) / accelerationMps2;
+            return Math.Max(MinimumArcSeconds, toEscape + Math.Max(coast, 0.0));
+        }
+
         /// <summary>The departure body's velocity at a date, in the heliocentric
         /// frame. A convenience for the climb's speed-change seed.</summary>
         private Vector3d BodyVelocity(BodyRuntime body, double julianDate)
@@ -5282,6 +5607,27 @@ namespace TimeToExplore.Simulation
         private void AppendDepartureClimb(List<PlanArc> arcs, ShipState ship,
             BodyRuntime body, DepartureClimb climb, bool fast)
         {
+            if (climb.IsPowered)
+            {
+                // The powered climb is one finite burn at the commanded level,
+                // prograde along the instantaneous velocity, from the ship's
+                // parking state to the departure ceiling. It is integrated with
+                // the same samples and the same field the solve used, so its own
+                // end state is exactly the departure burn's start state.
+                _model.ComputeState(body, ship.JulianDate,
+                    out Vector3d bodyAtClimbStart, out Vector3d bodyVelocityAtClimbStart);
+                FiniteBurnArc powered = FiniteBurnArc.Create(_model, body,
+                    ship.JulianDate, climb.EscapeSeconds,
+                    ship.PositionM - bodyAtClimbStart,
+                    ship.VelocityMps - bodyVelocityAtClimbStart,
+                    FixedBurnAccelerationMps2, retrograde: false,
+                    samples: climb.PoweredSamples,
+                    gravity: fast ? null : _gravity);
+                arcs.Add(MakeFiniteBurnArc(FlightPhase.Climb, body.Id, ship.JulianDate,
+                    climb.BurnStartJulianDate, powered, fast));
+                return;
+            }
+
             _model.ComputeState(body, climb.BreakEndJulianDate,
                 out Vector3d bodyAtBreakEnd, out Vector3d bodyVelocityAtBreakEnd);
             Vector3d breakEndPosition = bodyAtBreakEnd + climb.BreakEndLocalPositionM;
@@ -7155,7 +7501,8 @@ namespace TimeToExplore.Simulation
                 double escapeSeconds, double breakPeakMps2,
                 double breakEndJulianDate, double burnStartJulianDate,
                 Vector3d breakEndLocalPositionM, Vector3d breakEndLocalVelocityMps,
-                Vector3d escapeEndLocalPositionM, Vector3d escapeEndLocalVelocityMps)
+                Vector3d escapeEndLocalPositionM, Vector3d escapeEndLocalVelocityMps,
+                bool powered = false, int poweredSamples = 0)
             {
                 ParkingRadiusM = parkingRadiusM;
                 PeriapsisSpeedMps = periapsisSpeedMps;
@@ -7170,7 +7517,23 @@ namespace TimeToExplore.Simulation
                 BreakEndLocalVelocityMps = breakEndLocalVelocityMps;
                 EscapeEndLocalPositionM = escapeEndLocalPositionM;
                 EscapeEndLocalVelocityMps = escapeEndLocalVelocityMps;
+                IsPowered = powered;
+                PoweredSamples = poweredSamples;
             }
+
+            /// <summary>One finite burn from the ship's parking state to the
+            /// departure ceiling at the commanded level, thrust prograde along
+            /// the instantaneous velocity. It replaces the break and the
+            /// ballistic conic; the departure burn starts at its end state.</summary>
+            public static DepartureClimb Powered(double parkingRadiusM, double seconds,
+                double accelerationMps2, double startJulianDate, double endJulianDate,
+                Vector3d startLocalPositionM, Vector3d startLocalVelocityMps,
+                Vector3d endLocalPositionM, Vector3d endLocalVelocityMps, int samples) =>
+                new DepartureClimb(parkingRadiusM, startLocalVelocityMps.Magnitude, 0.0,
+                    false, 0.0, seconds, accelerationMps2, startJulianDate,
+                    endJulianDate, startLocalPositionM, startLocalVelocityMps,
+                    endLocalPositionM, endLocalVelocityMps, powered: true,
+                    poweredSamples: samples);
 
             public double ParkingRadiusM { get; }
             public double PeriapsisSpeedMps { get; }
@@ -7181,6 +7544,15 @@ namespace TimeToExplore.Simulation
             public double BreakPeakMps2 { get; }
             public double BreakEndJulianDate { get; }
             public double BurnStartJulianDate { get; }
+
+            /// <summary>True when the climb is one finite burn out of a well the
+            /// break cannot lift through; the break and the escape conic are
+            /// absent.</summary>
+            public bool IsPowered { get; }
+
+            /// <summary>Integration samples the powered climb's finite burn uses,
+            /// so the reported arc reproduces the solved end state exactly.</summary>
+            public int PoweredSamples { get; }
 
             /// <summary>Break end state, relative to the departure body at the
             /// break's end. This is the escape conic's start state.</summary>

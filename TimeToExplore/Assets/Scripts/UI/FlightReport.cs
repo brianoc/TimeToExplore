@@ -165,6 +165,7 @@ namespace TimeToExplore.UI
             {
                 case FlightPhase.Departure: return "Departure";
                 case FlightPhase.Escape: return "Escape";
+                case FlightPhase.Climb: return "Climb";
                 case FlightPhase.Cruise: return "Cruise";
                 case FlightPhase.Approach: return "Approach";
                 case FlightPhase.Coast: return "Coast";
@@ -193,6 +194,7 @@ namespace TimeToExplore.UI
             if (arc.IsFiniteBurn)
             {
                 if (stationTarget && arc.Phase == FlightPhase.Capture) return "match";
+                if (arc.Phase == FlightPhase.Climb) return "powered climb";
                 if (aboutSun && arc.Phase == FlightPhase.Cruise) return "prograde burn";
                 if (aboutSun && arc.Phase == FlightPhase.Capture)
                     return secondBurnSense == SecondBurnSense.Accelerate
@@ -247,6 +249,7 @@ namespace TimeToExplore.UI
             PlanArc coast = null;
             PlanArc approach = null;
             PlanArc escape = null;
+            PlanArc poweredClimb = null;
             int chainStart = plan.Arcs.Count;
 
             for (int i = 0; i < plan.Arcs.Count; i++)
@@ -264,6 +267,8 @@ namespace TimeToExplore.UI
                     approach = arc;
                 else if (arc.Phase == FlightPhase.Escape)
                     escape = arc;
+                else if (arc.Phase == FlightPhase.Climb)
+                    poweredClimb = arc;
 
                 if (chainStart == plan.Arcs.Count && !aboutSun &&
                     (arc.Phase == FlightPhase.Coast || arc.Phase == FlightPhase.Capture ||
@@ -295,6 +300,17 @@ namespace TimeToExplore.UI
             {
                 rows.Add(DetailRow.Of("Escape",
                     $"drive off  ·  {SolarSystemHud.FormatDuration(escape.DurationSeconds)}"));
+            }
+
+            if (poweredClimb != null)
+            {
+                // The powered climb replaces the break and the escape conic on a
+                // body the drive cannot lift through ballistically: one finite
+                // burn at the commanded level all the way to the ceiling.
+                rows.Add(DetailRow.Of("Powered climb",
+                    $"{poweredClimb.DeltaVMps / 1000.0:F1} km/s  ·  " +
+                    $"{SolarSystemHud.FormatDuration(poweredClimb.DurationSeconds)}  ·  " +
+                    $"{level:0.0} g"));
             }
 
             if (departureBurn != null)
