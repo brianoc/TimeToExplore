@@ -388,7 +388,8 @@ namespace TimeToExplore
                                              && Rig != null && Rig.IsFlightView);
                     ShipMarker.Refresh(ViewCamera,
                         Flight != null ? Flight.CurrentThrust : ThrustCommand.None,
-                        ShipVelocityMps);
+                        ShipVelocityMps,
+                        Flight != null ? Flight.Throttle : 0.0);
                 }
             }
 

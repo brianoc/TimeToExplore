@@ -629,10 +629,11 @@ looks at `ship + look-at offset` — the ship whenever the offset is zero
 * a ten-pixel ship marker sits at the origin, pointing along the thrust while
   the drive is on and along the velocity when it is off;
 * when the drive is on, a bright-green **thrust arrow** extends from the marker
-  along the commanded acceleration. It is a fixed apparent length, so it shows
-  direction rather than magnitude, and it disappears at zero thrust. During a
-  retrograde brake it points visibly opposite the direction of travel, and
-  against the route's gold/blue/red arcs its green is a separate reading.
+  along the commanded acceleration. Its length is the 52 px orrery length —
+  grown with the marker in the flight view — scaled by the throttle, so it
+  shows direction and relative magnitude, and it disappears at zero thrust.
+  During a retrograde brake it points visibly opposite the direction of travel,
+  and against the route's gold/blue/red arcs its green is a separate reading.
 
 The view deliberately does **not** follow the thrust axis: a capture burns
 retrograde, and facing the burn would point the camera at empty space at the

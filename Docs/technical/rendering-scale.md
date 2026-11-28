@@ -162,13 +162,24 @@ brake the capsule points retrograde, but so does a ship coasting backwards. The
 along `ThrustCommand.Direction` whenever the commanded acceleration is above
 `1e-3 m/s²`:
 
-* The arrow is a **52 px** apparent length at every zoom, with a 12% standoff so
-  it clears the capsule. It uses the same pixel-to-world rule as the lines
+* At full throttle the arrow is the orrery's **52 px** apparent length, growing
+  with the marker in the flight view. Its tail sits at the greater of 12% of
+  the drawn length and the marker's own half-height; the half-height wins at
+  every throttle once the marker has grown, and below about 70% with the small
+  orrery marker, so the arrow always clears the capsule. A partial burn draws
+  a proportionally shorter arrow: the length is that full length scaled by the
+  **throttle**, the commanded acceleration as a fraction of the drive. The
+  marker's half-height is the floor for the tail, so a partial burn starts at
+  the capsule's edge instead of hiding inside it. The third-body trim on a
+  coast — about `0.01 m/s²` against a `9.7 m/s²` drive — is a fraction of a
+  pixel, so the arrow no longer stays a readable length to one side while the
+  ship is coasting, and a 30% departure break reads as a 30% arrow instead of a
+  full-length one. It uses the same pixel-to-world rule as the lines
   (`LineWidth.WorldWidth`), so its size holds with the field of view, the
   resolution, and a RenderTexture viewport.
-* Its length is deliberately **fixed**, not proportional to acceleration. The
-  question it answers is "which way is the drive pushing?", and a fixed arrow
-  is readable at a glance; the HUD carries the magnitude and throttle.
+* Its length is a magnitude gauge. The question it answers is "which way is the
+  drive pushing, and how hard against its full thrust?"; the HUD carries the
+  exact acceleration and percentage.
 * It is bright green (`#85FF9E`) so it is distinct from the route's gold quintic,
   sky-blue conic, and red fixed-burn arcs, and it is hidden when the drive is
   off or the ship marker is hidden.
