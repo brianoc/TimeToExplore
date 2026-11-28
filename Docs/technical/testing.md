@@ -4,7 +4,7 @@ title: Testing and verification
 description: The automated checks agents and humans run before calling work done.
 tags: [technical, testing, unity, verification]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T13:12:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T19:51:20Z }
 ---
 
 # One command
@@ -274,9 +274,9 @@ invocation (`-testPlatform PlayMode`) with its own log and results file.
 | `BootstrapPlayModeTests` | `RuntimeInitializeOnLoad` creates the `Time to Explore` root; the renderer builds one view per renderable body; every body view and every visible orbit `LineRenderer` carries the frame's model state and `ShowOrbits` reaches the real lines on the next frame; the HUD canvas is live and its status clock is rewritten from the frame clock; a frame probe sees the model advanced in `Update` while the body views still hold the previous frame, then matching in `LateUpdate`, with the clock held between the phases and exactly one step per frame; the real details panel's route button passes its one-frame opening guard, plots through the async planner and the HUD's per-frame pump, and the flight panel and route legend appear; every arc is an enabled `LineRenderer` with positions, one width key per vertex, the arc's own colour, and most of the framed route inside the camera's view; the ghost marks Mars at the arrival date; the 64-step trip-time slider requests a retime through its real `onValueChanged` and the HUD publishes it; `ShowHud` and `ShowLabels` take effect on the following frame; Begin through the real button starts the flight, the clock clamp holds across frames, and Cancel clears the route and the panel |
 | `FrameOrderProbe` | a helper that runs after the bootstrap in both phases, so the test can read what `Update` produced before `LateUpdate` drew it |
 | `LateUpdateProbe` | a helper that runs a callback at the end of a frame, because a `[UnityTest]` coroutine resumes in the `Update` phase and cannot otherwise read state drawn later in that frame |
-| `BodyFocusPlayModeTests` | F makes the selected body the render origin, sits it at zero, frames it at four radii, samples its map and draws its atmosphere, all without moving the ship or entering free flight; Space returns the origin to the ship |
+| `BodyFocusPlayModeTests` | F makes the selected body the render origin, sits it at zero, frames it at four radii, samples its map and draws its atmosphere, all without moving the ship or entering free flight; the focused body takes its true radius on the first frame of the cut and a moon's marker keeps its minimum size across it, the orbit lines stay drawn, and Space returns the origin to the ship |
 | `BodyCaptureTests` | carries only the `capture` category: parks the ship beside Earth, Mars, Jupiter, Saturn, and the Moon, frames each through the live view camera, and writes `body-*.png` into `BODY_CAPTURE_DIR`. Evidence for a look change, not a gate |
-| `BodyFocusCaptureTests` | carries only the `capture` category: writes `focus-before.png` from the ship view with Mars selected and `focus-after.png` from the focused frame at four radii. Evidence for the origin switch, not a gate |
+| `BodyFocusCaptureTests` | carries only the `capture` category: writes `focus-before.png` from the ship view with Mars selected, `focus-first.png` on the cut's first frame, and `focus-after.png` from the focused frame at four radii. Evidence for the origin switch, not a gate |
 | `FullBlastCaptureTests` | carries only the `capture` category: plots Gateway → Mars through the real panel, asserts the window is **6.66965–21.50253 d** with a seven-arc no-coast minimum, retimes one slider step and asserts the short coast builds, then writes `full-blast.png`. Evidence for the left end, not a gate |
 | `FlightChaseCaptureTests` | carries only the `capture` category: begins Gateway → Mars through the bootstrap and writes `flight-chase.png` six real seconds in, then `flight-arrival.png` on the final approach. Evidence for the chase pose and the warp curve, not a gate |
 
@@ -304,8 +304,8 @@ rendered body: it parks the ship at a distance that gives each of Earth, Mars,
 Jupiter, Saturn, and the Moon a 0.40 rad apparent radius, on the terminator's
 side, and writes `body-earth.png`, `body-mars.png`, `body-jupiter.png`,
 `body-saturn.png`, and `body-moon.png` into `BODY_CAPTURE_DIR` (`/tmp` by
-default). `BodyFocusCaptureTests` writes the `focus-before.png` /
-`focus-after.png` pair across the render-origin switch. `FullBlastCaptureTests` writes
+default). `BodyFocusCaptureTests` writes the `focus-before.png`,
+`focus-first.png` and `focus-after.png` frames across the render-origin switch. `FullBlastCaptureTests` writes
 `full-blast.png` with the Mars window at **×1.00** and the **6.7 d · 0.3 g burns
 · no coast** label, after proving the first slider step is a short coast.
 `FlightChaseCaptureTests` writes `flight-chase.png` six real seconds into the

@@ -534,8 +534,11 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(_rig.IsFocused, Is.True);
             Assert.That(_rig.FocusTarget, Is.SameAs(earth));
             Assert.That(_rig.Auto, Is.False, "the focus owns the pose until it lands");
-            Assert.That(_rig.Orbit.DistanceUnits, Is.EqualTo(1_000f),
-                "the focused frame starts at the wider of the old distance and four radii");
+            Assert.That(_rig.Orbit.DistanceUnits, Is.LessThanOrEqualTo(1_000f),
+                "the focused frame starts no wider than the old distance");
+            Assert.That(_rig.Orbit.DistanceUnits,
+                Is.GreaterThanOrEqualTo(_rig.FocusDistanceUnits(earth)),
+                "and never inside the four-radius frame");
             Assert.That(_rig.LookAtOffsetM.Magnitude, Is.EqualTo(0.0).Within(1e-6));
 
             int frames = 0;
@@ -554,6 +557,33 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(_rig.Orbit.YawDegrees, Is.EqualTo(37f).Within(1e-4f));
             Assert.That(_rig.Orbit.PitchDegrees, Is.EqualTo(10f).Within(1e-4f));
             Assert.That(_rig.LookAtOffsetM.Magnitude, Is.EqualTo(0.0).Within(1e-6));
+        }
+
+        [Test]
+        public void TheFocusStartsAtTheMarkerDistanceOrTheCurrentView()
+        {
+            BodyRuntime earth = _model.Get("earth");
+            float focus = _rig.FocusDistanceUnits(earth);
+            float marker = MarkerSizing.MarkerDistanceUnits(
+                earth.RadiusM * _rig.UnitsPerMeter,
+                MarkerSizing.MinimumAngularSize(MarkerSizing.MinimumPixels, 60f, 1080));
+            Assert.That(marker, Is.GreaterThan(focus),
+                "the marker distance is wider than the four-radius frame");
+
+            _rig.Orbit.DistanceUnits = 1.0e7f;
+            Assert.That(_rig.FocusStartDistanceUnits(earth, 1080),
+                Is.EqualTo(marker).Within(marker * 1e-4f),
+                "from the map the zoom starts at the size the marker had");
+
+            _rig.Orbit.DistanceUnits = 500f;
+            Assert.That(_rig.FocusStartDistanceUnits(earth, 1080),
+                Is.EqualTo(500f).Within(1e-3f),
+                "a camera already nearer than the marker distance keeps its view");
+
+            _rig.Orbit.DistanceUnits = 1f;
+            Assert.That(_rig.FocusStartDistanceUnits(earth, 1080),
+                Is.EqualTo(focus).Within(focus * 1e-4f),
+                "four radii is the floor");
         }
 
         [Test]

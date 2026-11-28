@@ -392,7 +392,6 @@ namespace TimeToExplore
                 }
             }
 
-            if (Renderer != null) Renderer.FocusMode = focused;
             Renderer.Refresh(originM, Clock.JulianDate,
                 Rig != null ? Rig.Orbit.DistanceUnits : 0f);
 

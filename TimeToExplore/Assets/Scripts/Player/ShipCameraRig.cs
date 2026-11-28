@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using TimeToExplore.Core;
+using TimeToExplore.Rendering;
 using TimeToExplore.UI;
 
 namespace TimeToExplore.Player
@@ -410,9 +411,10 @@ namespace TimeToExplore.Player
         /// Frame the selected body by making it the render origin, without
         /// moving the ship. F calls this. The body is at zero, the camera keeps
         /// the player's yaw and pitch, and the distance eases to
-        /// <see cref="FocusDistanceUnits"/>; if the old ship-frame distance was
-        /// already wider, it starts there and zooms in. Space leaves the focus
-        /// and returns to the ship's local view.
+        /// <see cref="FocusDistanceUnits"/>; it starts where the body's marker
+        /// stopped being inflated, or at the current distance when that is
+        /// nearer, so the switch keeps the body's apparent size. Space leaves
+        /// the focus and returns to the ship's local view.
         ///
         /// The origin switch is the point: a body at interplanetary distance is
         /// far below float precision when the ship is the origin, so no amount
@@ -443,7 +445,7 @@ namespace TimeToExplore.Player
             SetLookAtOffsetM(Vector3d.Zero);
 
             float focusDistance = FocusDistanceUnits(body);
-            float startDistance = Mathf.Max(Orbit.DistanceUnits, focusDistance);
+            float startDistance = FocusStartDistanceUnits(body, (int)ScreenPixels().y);
             Orbit.SnapDistance(startDistance);
 
             BodyFocus.DurationSeconds = Mathf.Max(0f, BodyFocusDurationSeconds);
@@ -673,6 +675,26 @@ namespace TimeToExplore.Player
             double distanceM = 4.0 * System.Math.Max(body.RadiusM, 1.0);
             return Mathf.Clamp((float)(distanceM * UnitsPerMeter),
                 OrbitCamera.MinDistanceUnits, OrbitCamera.MaxDistanceUnits);
+        }
+
+        /// <summary>
+        /// The distance F's move starts at, for a given viewport height. The
+        /// body's marker was held at the minimum apparent size in the ship
+        /// frame, so the switch to a body-centred origin starts where its true
+        /// radius subtends the same angle; a camera already nearer keeps its
+        /// distance, and the four-radius frame is the floor. The viewport is a
+        /// parameter so the rule is testable without a camera.
+        /// </summary>
+        public float FocusStartDistanceUnits(BodyRuntime body, int viewportHeightPixels)
+        {
+            if (body == null) return Orbit.DistanceUnits;
+
+            float markerDistance = MarkerSizing.MarkerDistanceUnits(
+                body.RadiusM * UnitsPerMeter,
+                MarkerSizing.MinimumAngularSize(MarkerSizing.MinimumPixels,
+                    FieldOfViewDegrees, viewportHeightPixels));
+            return Mathf.Clamp(Mathf.Min(Orbit.DistanceUnits, markerDistance),
+                FocusDistanceUnits(body), OrbitCamera.MaxDistanceUnits);
         }
 
         /// <summary>
