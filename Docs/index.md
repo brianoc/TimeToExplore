@@ -26,6 +26,7 @@ bundle-relative paths that stay valid when a document moves.
 
 * [Game vision](/vision/game-vision.md) — the player fantasy, core loop, and scope of Time to Explore.
 * [Design pillars](/vision/design-pillars.md) — the six rules that settle design arguments for Time to Explore.
+* [Ship and story](/vision/ship-and-story.md) — high-level direction: a rags-to-riches story with ship upgrades, a cheap thrown-together ship, and a starting system around Saturn.
 
 # Simulation
 
