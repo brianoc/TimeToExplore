@@ -69,10 +69,12 @@ the click cycle.
 * **Labels.** `BodyLabels.ShouldLabel` is the pure rule. Sun, planets, and
   stations always label. A moon labels within 2 million km of the ship and an
   asteroid within 200,000 km; the selection always labels.
-* **Planet icons.** The Sun and the eight planets also wear a gold medallion
-  above the marker, at a fixed 36 px, with the name set to its right. The rule
-  is `BodyIcons.HasIcon`, and the icon's placement keeps it clear of the drawn
-  disc at every zoom. Moons, asteroids, and stations keep a text label only.
+* **Planet icons.** The Sun and the eight planets also wear a brass medallion at
+  a fixed 36 px, with the name set to its right. The rule is
+  `BodyIcons.HasIcon`. At a distance the medallion is centred on the body, so
+  the planet sits inside the ring; once the drawn disc grows past the medallion
+  it slides up to clear the limb, so a close pass does not hide the planet
+  behind its own badge. Moons, asteroids, and stations keep a text label only.
   See [Planet icons](/technical/planet-icons.md).
 * **Orbit lines.** `LineWidth` turns a 3 px count into render units at the
   camera distance, with no orbit-sized term. Each vertex then keeps the natural

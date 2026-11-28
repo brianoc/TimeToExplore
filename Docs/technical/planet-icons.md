@@ -15,11 +15,13 @@ decoration on top of the orrery, not a replacement for the planet. The real
 sphere is still drawn underneath, and pressing `F` still frames it.
 
 The medallion is **36 reference pixels** at every distance, so it never grows
-with the body. It sits above the body's **drawn** disc — the one the
-minimum-apparent-size aid inflates — with 8 px of clear space, so a close pass
-lifts the icon clear of the planet instead of burying it. The name and distance
-sit to the right of the icon, centred on it. The selected body's icon grows by
-**15%**. A body near a screen edge has its icon clamped inside the viewport.
+with the body. **It is centred on the body**, so the planet sits inside the ring
+the way the reference drawing showed. Once the body's **drawn** disc — the one
+the minimum-apparent-size aid inflates — grows past the medallion, the icon
+slides up to clear the limb, because a badge parked on a close planet hides the
+thing it marks. The changeover is a smoothstep between a disc 0.8 and 1.6 times
+the medallion, so it moves rather than pops. The name and distance sit to the
+right of the icon, centred on it. The selected body's icon grows by **15%**.
 
 The rule is [BodyIcons](/technical/selection-and-camera.md#drawing-rules):
 the **star and planets** carry an icon; **moons, asteroids, and stations** keep
