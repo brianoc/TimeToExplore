@@ -4,7 +4,7 @@ title: "Route options: refusal-gated transfers and player route choice"
 description: A phased plan to turn refused planet-to-planet plots into classified refusals, a second burn that can accelerate, a geometry-aware floor seed, a prograde long-way branch, a time-aware Jupiter departure, and a small player-facing route choice — all gated on the refusal path so no successful plan or common plot moves.
 tags: [plan, planning, navigation, routes, performance, departure, clearance]
 status: ready
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T20:55:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:01:45Z }
 ---
 
 # Goal
@@ -214,6 +214,16 @@ the routes that gain a candidate.
 
 **Exit:** the outer-target routes either plot a long-way candidate with a stated
 clearance or report the next window; no existing plan moves.
+
+**Outcome (2026-11-28): measured and rejected at the stop condition.** The
+prototype in
+[the long-way research note](/technical/planning-performance.md#the-long-way-prototype-measured-and-rejected-2026-11-28)
+solved the 400 d long-way arc for the 18 coast routes. The **0.05 AU** floor
+rejects **13 of 18** on the conic perihelion and **9 of 17** on the arc's own
+minimum, and it gets worse at the shorter durations the floor search probes
+(12 of 14 at 200 d). No `SolveLongWay`, no clearance constant and no gate change
+shipped. **Phase 2's next-window report is the phase's whole contribution**, and
+the branch stays a research entry point. Phase 4 and 5 are unaffected.
 
 ## Phase 4 — the Jupiter departure
 

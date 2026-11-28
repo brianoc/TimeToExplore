@@ -40,39 +40,60 @@
   **2030-05-14 02:43** (1,276.67 d, cap 1,071.86 d). Detail:
   [Planning performance](Docs/technical/planning-performance.md#the-geometry-scan-2026-11-27)
   and [Burn–coast–burn](Docs/simulation/burn-coast-burn.md#the-geometry-seed).
+- **Phase 3 — prograde long-way branch: measured and rejected.** The prototype
+  solved the 400 d long-way arc for the 18 coast routes at the matrix's departure
+  points. The settled **0.05 AU** floor rejects **13 of 18** on the conic
+  perihelion and **9 of 17** on the arc's own minimum (Venus → Uranus has a
+  prograde short arc at 400 d, so the branch does not apply), and **12 of 14** at
+  200 d, which is closer to where the floor search looks. That is the plan's stop
+  condition, so **no production code shipped**: no `SolveLongWay`, no
+  `MinimumSolarClearanceM`, no `PlanArc` solar measurement, and `IsFeasible`
+  still checks only the thrust. The throwaway tool was deleted. Table, duration
+  sweep and reasoning:
+  [Planning performance](Docs/technical/planning-performance.md#the-long-way-prototype-measured-and-rejected-2026-11-28).
+  Phase 2's next-window report is Phase 3's whole contribution.
 
 ## Next
 
-**Phase 3 — prograde long-way branch.** Add the 0–360° one-revolution long-way
-branch to `LambertSolver`, try it only when the short way rejects the geometry,
-and gate every candidate on the **0.05 AU** minimum solar clearance. Rank the
-long-way candidate against the short way and the next window; the short-way
-default stays the default. Prototype the 18 outer routes at 400 d first: if the
-clearance floor rejects most, the phase reduces to the next-window report. See
-the plan's Phase 3.
+**Phase 4 — the Jupiter departure.** Start with the diagnosis, not a fix: the
+break solver rotates its endpoint with the parking orbit (`BreakEndpoint`), so a
+long break wraps around the planet and returns the whole-trip cap, and the
+16 km/s split cap leaves a genuine ~200-day ballistic climb. Clamp the break
+duration to a fraction of the parking orbit's period first, then extend the
+split grid and cost it with the climb time against the trip budget. A powered
+climb is the fallback and needs its own concept and ADR. See the plan's
+Phase 4.
 
-Then Phase 4 (Jupiter departure) and Phase 5 (route choice).
+Then Phase 5 (route choice).
 
 ## Verify
 
-- Phase gate:
-  `PYTHON=/Users/brian.oconnor/Personal/TimeToExplore/.venv/bin/python tools/check.sh --changed --deep`
-- Last result: **passed in 974 s** (2026-11-27). The EditMode
-  `flight;deep;presentation;smoke` suite reported **574 tests, 0 failed, 0
-  skipped**; the OKF bundle reported 58 concepts, 0 warnings and 0 errors.
+- Branch gate this step:
+  `PYTHON=/Users/brian.oconnor/Personal/TimeToExplore/.venv/bin/python tools/check.sh --changed`
+- Last result: **passed in 968 s** (2026-11-28). The branch's Phase 0–2 code is
+  in the diff against `main`, so the run selected the EditMode
+  `flight;deep;presentation;smoke` suite: **574 tests, 0 failed, 0 skipped**.
+  The OKF bundle reported 58 concepts, 0 warnings and 0 errors.
 - Probes:
   `tools/dotnet-bench.sh --probe-from Mars --probe-to Earth --probe-days 54.32469 --probe-level 0.3`
   and `--probe-from Neptune --probe-to Venus --probe-days 185.81001 --probe-level 1.0`.
   Both are feasible; the coast and full lines match.
 - Matrix: `tools/dotnet-bench.sh --matrix --runs 1`. Last result: **36 plots /
-  20 refusals**, against 31 / 25 before. Flips: Mercury → Venus 0.3 g (72.46 d),
-  Mercury → Earth 0.3 g (83.00 d), Mars → Earth 0.3 g (6.59 d published,
-  54.32 d coast floor), Venus → Uranus 1 g (692.36 d), Neptune → Venus 1 g
-  (185.81 d). Every earlier plot keeps its level and floor. 13 of the 20
-  refusals carry a next-window date; the other 7 are Jupiter departures.
+  20 refusals**, unchanged by Phase 3. Flips against pre-Phase-2: Mercury →
+  Venus 0.3 g (72.46 d), Mercury → Earth 0.3 g (83.00 d), Mars → Earth 0.3 g
+  (6.59 d published, 54.32 d coast floor), Venus → Uranus 1 g (692.36 d),
+  Neptune → Venus 1 g (185.81 d). 13 of the 20 refusals carry a next-window
+  date; the other 7 are Jupiter departures.
 
 ## Traps
 
+- **Do not re-open the long-way branch without new geometry.** The failure is
+  structural: a >π sweep puts the conic's perihelion inside the departure
+  planet's orbit, and the worst cases are the near-360° sweeps. Loosening the
+  0.05 AU floor is not the answer; the plan says so.
+- **The 400 d sample is generous.** Clearance gets better as the trip lengthens.
+  A future measurement at 200 d or at a real floor duration will look worse, not
+  better.
 - **The scan starts from the duration the search last asked for**, not the
   initial kinematic seed. Neptune → Venus's initial 20.4 d probe is already
   prograde-short, but a 20 d trip cannot climb; the usable window is 188.6 d

@@ -4,7 +4,7 @@ title: Planning performance
 description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, and the slider's prefetched neighbours), the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
 tags: [technical, performance, planning, navigation, async]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T23:50:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:01:45Z }
 ---
 
 # The problem
@@ -1877,4 +1877,116 @@ sense so a refusal is classified and a plan is characterised in one pass.
 
 **Matrix unchanged.** `tools/dotnet-bench.sh --matrix --runs 1` still reports the
 same 31 plots and 25 refusals, because the matrix plots through `PlanFastest`.
+
+## The long-way prototype: measured and rejected (2026-11-28)
+
+Phase 3 of [the route-options plan](/production/route-options-plan.md) asked for a
+**prograde long-way** Lambert branch, gated on a hard **0.05 AU** minimum solar
+clearance, with the plan's own stop condition: if the clearance floor rejects
+most long-way arcs, the branch does not ship and the phase reduces to Phase 2's
+next-window report. It does. **No planner code changed.**
+
+**The measurement.** A throwaway mode in `tools/dotnet-bench` solved the
+zero-revolution prograde long-way arc — the universal-variable solve with the
+negative classic A term, `A = −√(r₁r₂(1 + cos θ))` — for the 18 coast-geometry
+routes at **400 d**, the duration the plan names. Each departure point is the one
+the matrix uses: the **Gateway** station for Earth, the conic parking orbit for
+the other seven, at JD 2461359.5 with the orbit's phase prograde to the planet's
+flight. The arrival point is the target's state at the epoch + 400 d. Delta-v is
+a **rank-only** estimate, the departure change plus the arrival change against
+the body velocities; it excludes the planetocentric break and the capture, so it
+understates a real plan. Every solution was propagated back onto `r₂` and closed
+within 1 km at 400 d, so the geometry is the solver's, not a plotting artifact.
+The throwaway was deleted before the commit.
+
+| Route | Short θ | Long θ | Perihelion AU | Min arc AU | Departure Δv km/s | Arrival Δv km/s | Sum km/s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Mercury → Venus | 120.0° | 240.0° | 0.3127 | 0.3179 | 9.7 | 27.7 | 37.4 |
+| Mercury → Earth | 19.8° | 340.2° | **0.0341** | **0.0370** | 79.4 | 38.2 | 117.6 |
+| Mercury → Saturn | 80.4° | 279.6° | 0.0620 | 0.0676 | 84.1 | 37.3 | 121.4 |
+| Mercury → Uranus | 39.0° | 321.0° | **0.0056** | **0.0309** | 126.3 | 83.0 | 209.3 |
+| Mercury → Neptune | 101.1° | 258.9° | **0.0232** | **0.0364** | 157.4 | 129.4 | 286.8 |
+| Venus → Saturn | 39.1° | 320.9° | **0.0223** | 0.0557 | 67.9 | 38.3 | 106.2 |
+| Venus → Uranus | 2.4° prograde | n/a | n/a | n/a | n/a | n/a | n/a |
+| Venus → Neptune | 60.1° | 299.9° | **0.0074** | **0.0087** | 144.1 | 130.9 | 275.0 |
+| Earth → Saturn | 26.1° | 333.9° | **0.0108** | **0.0304** | 60.1 | 39.2 | 99.3 |
+| Earth → Neptune | 46.9° | 313.1° | **0.0044** | **0.0401** | 140.6 | 132.0 | 272.6 |
+| Mars → Earth | 19.6° | 340.4° | 0.1996 | 0.2000 | 19.4 | 29.3 | 48.7 |
+| Mars → Saturn | 80.8° | 279.2° | 0.1164 | 0.1184 | 54.3 | 42.2 | 96.6 |
+| Mars → Uranus | 39.3° | 320.7° | **0.0067** | 0.0644 | 97.9 | 88.2 | 186.1 |
+| Mars → Neptune | 101.7° | 258.3° | **0.0269** | **0.0280** | 141.7 | 134.8 | 276.5 |
+| Saturn → Neptune | 7.2° | 352.8° | **0.0001** | **0.0259** | 168.7 | 168.8 | 337.5 |
+| Uranus → Saturn | 36.9° | 323.1° | **0.0032** | 0.0565 | 120.1 | 123.4 | 243.5 |
+| Uranus → Neptune | 57.8° | 302.2° | **0.0028** | 0.0803 | 209.7 | 212.5 | 422.2 |
+| Neptune → Venus | 16.5° | 343.5° | **0.0005** | **0.0095** | 134.1 | 143.7 | 277.8 |
+
+**Bold** is below the 0.05 AU floor. Venus → Uranus has a prograde short arc at
+400 d, so the long way does not apply: the branch is refusal-gated and the short
+way is already the geometry.
+
+**The gate.** The plan gives the branch two floors and the prototype applies
+both:
+
+* the **conic perihelion** — the immediate screen before a candidate is built —
+  is below 0.05 AU on **13 of the 18 routes**;
+* the **arc's own minimum distance**, which is what `PlanArc` would measure, is
+  below 0.05 AU on **9 of the 17 measured arcs**. A long-way conic can pass
+  inside the floor at a perihelion the swept segment never reaches —
+  Mercury → Uranus dips to 0.0056 AU but the arc turns at 0.0309 — so the two
+  counts differ.
+
+Both are a majority, so the stop condition holds. The margin on the arc column
+is **one arc**: 9 of 17 is a bare majority, and the note records it rather than
+rounding it up. The perihelion screen, which the plan says to apply first,
+rejects nearly three quarters.
+
+**Why it is this bad.** A long-way arc sweeps more than π, so it runs in from
+the departure radius to a perihelion inside both planets' orbits and back out to
+the target. The near-360° sweeps are the worst: Saturn → Neptune's 352.8° arc
+reaches **0.0001 AU**, a few solar radii, and Neptune → Venus's 343.5° reaches
+0.0005. Nothing in the route class separates the survivors: the eight that clear
+are Mercury → Venus (120° short), Mercury → Saturn (80°), Venus → Saturn (39°),
+Mars → Earth (20°), Mars → Saturn (81°), Mars → Uranus (39°), Uranus → Saturn
+(37°) and Uranus → Neptune (58°), which is not a family.
+
+**It is not a candidate worth building either.** The cheapest clearing arc is
+**37.4 km/s** and the rest are **48.7–422.2 km/s** before the break and the
+capture are added, for a 400-day trip. Every route that still refuses after
+Phase 2 already has a next-short-way window — 1,276 d at the nearest, Earth →
+Saturn 2030-05-14 — and the short-way plans recorded at these windows cost
+**47–981 km/s**, not 300-plus for a solar-grazing arc. Of the 13 routes still
+refused, the conic perihelion screen rejects **11** and the arc minimum rejects
+**7**.
+
+**The sample is generous, not harsh.** The floor search climbs from a short
+seed, so the durations it probes are shorter than 400 d, and the clearance gets
+worse as the trip shortens:
+
+| Trip time | Arcs measured | Perihelion below 0.05 AU | Arc minimum below 0.05 AU |
+|---|---:|---:|---:|
+| 200 d | 14 | 13 | 12 |
+| 400 d | 17 | 13 | 9 |
+| 800 d | 14 | 9 | 4 |
+| 1,200 d | 13 | 8 | 1 |
+
+At 200 d, which is closer to where a floor search actually looks, **12 of 14**
+arcs pass inside the floor. The 400 d sample the plan chose flatters the branch.
+
+**What this settles.** The 0.05 AU floor is the right rule and it is the reason
+the branch does not ship. No `MinimumSolarClearanceM` constant was added,
+`PlanArc` does not measure a minimum solar distance, and `TrajectoryPlan`
+`IsFeasible` still checks only the thrust limit. The measurement, not a missing
+gate, is the answer: `SolveLongWay` is not in `LambertSolver`. The branch stays a
+research entry point; a future attempt needs a different geometry than
+"the same two points the other way round" — a powered or multi-revolution
+option, or a departure window that puts the perihelion outside the floor — and
+must start by re-measuring this table.
+
+**Verification.** No production file changed in this step, but the branch's
+Phase 0–2 code is in the diff against `main`, so `tools/check.sh --changed` ran
+the branch's `flight, deep, presentation, smoke` EditMode categories over the
+full tree: **574 tests, 0 failed, 0 skipped in 968 s**, and the OKF bundle
+reported 58 concepts, 0 warnings and 0 errors. `tools/dotnet-bench.sh --matrix
+--runs 1` is unchanged at **36 plots / 20 refusals** (13 at 0.3 g and 23 at the
+1 g retry), which is the proof that no plan moved.
 
