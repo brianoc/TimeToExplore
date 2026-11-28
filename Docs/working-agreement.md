@@ -4,7 +4,7 @@ title: Working agreement
 description: The rules that apply in every session, and where work happens.
 tags: [process, agents, git, worktrees, documentation, testing, handoff, review]
 status: active
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:03:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:24:00Z }
 ---
 
 # Working agreement
@@ -58,11 +58,12 @@ generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:03:00Z }
 8. **Every commit passes a review before it exists.** When the tree is staged
    and its gate is green, dispatch a **reviewer sub-agent with fresh context**
    to read the staged diff. It finds; it does not edit. Resolve each finding —
-   fixed, declined with a reason, or deferred to a named follow-up — and fold
-   the fixes into the same commit, then record the outcome as a `Review:` line
-   in the message. Only a merge of already-reviewed commits and a revert are
-   exempt. The caretaker in rule 7 checks for that line before the next step
-   starts. Details: [Code review](/technical/code-review.md).
+   fixed, declined with a reason, or deferred to a named follow-up. A fix that
+   changes behaviour, a test, or a doc claim re-runs its gate and goes back to
+   the reviewer on the new diff. Fold the fixes into the same commit and record
+   the outcome as a `Review:` line in the message. Only a merge of already-reviewed commits and
+   a revert are exempt. The caretaker in rule 7 checks for that line before the
+   next step starts. Details: [Code review](/technical/code-review.md).
 
 Details: [Working in a worktree](/technical/worktrees.md) for the setup, the
 merge hotspots, and cleanup; [Code review](/technical/code-review.md) for the

@@ -4,7 +4,7 @@ title: Code review
 description: Rule 8 in practice — every non-merge commit carries a review from a fresh-context reviewer before it exists, and the implementer resolves each finding or says why not.
 tags: [technical, process, review, agents, git]
 status: active
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:02:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:24:00Z }
 ---
 
 # Code review
@@ -41,9 +41,13 @@ one step.
 5. The implementer resolves every finding: **fixed**, **declined** with a
    reason, or **deferred** to a named follow-up. Nothing is dropped silently.
    Fixes fold into the staged tree.
-6. If a fix touched code, re-run the affected gate. A review that changes code
-   re-opens the gate.
-7. Commit with the `Review:` line described below.
+6. If a fix changed something a gate covers, re-run that gate. A review that
+   changes code re-opens the gate.
+7. A fix that changes behaviour, a test, or a doc claim goes back to the
+   reviewer on the new staged diff. When in doubt, send it back. If that round
+   still finds a **blocking** or **should-fix** problem, stop for the person.
+   Nits are fixed or declined with a reason.
+8. Commit with the `Review:` line described below.
 
 ## The reviewer's brief
 
@@ -135,6 +139,7 @@ a commit landed without a review and the person should know.
 
 ## Cost
 
-One extra sub-agent call and usually one fix round per commit. The reviewer is
-bounded to eight findings, so it stays faster than the work it checks. On a
-docs-only change it usually returns nothing, and the loop costs one call.
+One extra sub-agent call, and a second when a fix changes behaviour, a test, or
+a doc claim; usually one fix round per commit. The reviewer is bounded to eight
+findings, so it stays faster than the work it checks. On a docs-only change it
+usually returns nothing, and the loop costs one call.
