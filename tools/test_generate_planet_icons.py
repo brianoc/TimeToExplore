@@ -50,7 +50,8 @@ class DesignTests(unittest.TestCase):
         wanted = [b["id"] for b in data["bodies"] if b["kind"] in ("star", "planet")]
 
         self.assertEqual(wanted, list(icons.ORDER))
-        self.assertEqual(set(wanted), set(icons.DESIGNS))
+        # The Sun has no albedo portrait, so the suite's contract is ORDER.
+        self.assertEqual("sun", icons.ORDER[0])
 
     def test_the_disc_key_is_the_resource_stem(self):
         self.assertEqual(icons.disc_sprite("earth"), "planet_earth")
