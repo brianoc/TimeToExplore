@@ -3,8 +3,8 @@ type: Plan
 title: "Route options: refusal-gated transfers and player route choice"
 description: A phased plan to turn refused planet-to-planet plots into classified refusals, a second burn that can accelerate, a geometry-aware floor seed, a prograde long-way branch, a powered giant-planet departure, and a small player-facing route choice — all gated on the refusal path so no successful plan or common plot moves.
 tags: [plan, planning, navigation, routes, performance, departure, clearance]
-status: ready
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:54:11Z }
+status: done
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T13:51:27Z }
 ---
 
 # Goal
