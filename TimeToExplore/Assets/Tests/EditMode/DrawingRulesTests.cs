@@ -57,18 +57,6 @@ namespace TimeToExplore.Tests.EditMode
                 "a degenerate screen height must not divide by zero");
         }
 
-        [Test]
-        public void TheMarkerDistanceIsWhereTheAidStopsInflating()
-        {
-            float minimum = MarkerSizing.MinimumAngularSize(4.5f, 60f, 1080);
-            float distance = MarkerSizing.MarkerDistanceUnits(3.39, minimum);
-
-            Assert.That(distance * minimum, Is.EqualTo(3.39).Within(1e-3),
-                "at the marker distance the true angular radius is the minimum");
-            Assert.That(MarkerSizing.MarkerDistanceUnits(3.39, 0f), Is.GreaterThan(1e6f),
-                "a zero minimum is clamped, so the distance stays finite");
-        }
-
         // --------------------------------------------------------------- labels
 
         [Test]

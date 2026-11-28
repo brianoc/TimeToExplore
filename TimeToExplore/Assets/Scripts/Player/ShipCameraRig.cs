@@ -52,9 +52,9 @@ namespace TimeToExplore.Player
         public float HomeDurationSeconds = HomeTransition.DefaultDurationSeconds;
 
         /// <summary>
-        /// How long the move to the selected body takes, in seconds. F starts
-        /// it; the aim, the distance, and the look-at point follow one
-        /// smoothstep, like Space's return home in the other direction.
+        /// How long each focus tween takes, in seconds: F's dive to the body
+        /// and Space's fly-out to the ship. The position and the rotation
+        /// follow one smoothstep.
         /// </summary>
         public float BodyFocusDurationSeconds = 1f;
 
@@ -90,11 +90,18 @@ namespace TimeToExplore.Player
         public RouteViewTransition FlightView { get; } = new RouteViewTransition();
 
         /// <summary>
-        /// The eased move to the selected body. It reuses the route-view pose
-        /// transition, because the maths is the same: shortest yaw, linear
-        /// pitch and look-at, geometric distance, one smoothstep.
+        /// The two tweens of a focus: the camera position and the camera
+        /// rotation. F starts them toward the selected body; Space starts them
+        /// back toward the ship's home view.
         /// </summary>
-        public RouteViewTransition BodyFocus { get; } = new RouteViewTransition();
+        public FocusPoseTransition BodyFocus { get; } = new FocusPoseTransition();
+
+        /// <summary>
+        /// The elevation a body focus ends at, in degrees: the camera sits
+        /// above the target and looks down at it. It matches the opening shot
+        /// and the flight's chase angle, so the view reads as the same camera.
+        /// </summary>
+        public const float BodyFocusElevationDegrees = 20f;
 
         /// <summary>True while Space's home transition is easing the view back.</summary>
         public bool IsHoming => Home.IsActive;
@@ -114,7 +121,11 @@ namespace TimeToExplore.Player
         public bool IsFlightView => _flightViewActive;
 
         /// <summary>True while F's move to the selected body is easing.</summary>
-        public bool IsFocusingBody => BodyFocus.IsActive;
+        public bool IsFocusingBody => BodyFocus.IsActive && !_returningHomeFromFocus;
+
+        /// <summary>True while Space's move from a focused body back to the
+        /// ship is easing.</summary>
+        public bool IsReturningHome => BodyFocus.IsActive && _returningHomeFromFocus;
 
         /// <summary>
         /// The body whose position is the render origin while focused, or null
@@ -183,6 +194,27 @@ namespace TimeToExplore.Player
         private bool _uiOverLastFrame;
         private bool _cursorCaptured;
 
+        // While a focus tween runs, the camera pose comes from the transition
+        // rather than from the orbit, so a direct slerp can hold an aim that is
+        // not the body. The transition owns the view until it lands.
+        private bool _poseOverridden;
+        private Vector3 _poseOverridePositionUnits;
+        private Quaternion _poseOverrideRotation = Quaternion.identity;
+        private bool _returningHomeFromFocus;
+        private float _homeYawDegrees;
+        private float _homePitchDegrees;
+        private float _homeDistanceUnits;
+
+        // True when a focus handback left an aim-preserving look-at offset
+        // behind. The next following view drops it, because a look-at point
+        // ahead of the camera is not where a follow wants to orbit.
+        private bool _focusHandbackLookAt;
+
+        // The ship's position on the last frame, so a tween abandoned mid-dive
+        // can be re-expressed in the ship's frame when the origin leaves the
+        // body. The bootstrap passes it every frame.
+        private Vector3d _shipPositionM;
+
         public void Initialise(Camera camera, SolarSystemModel model, float unitsPerMeter)
         {
             _camera = camera;
@@ -208,6 +240,7 @@ namespace TimeToExplore.Player
             // home transition.
             _zoomAnchorActive = false;
             ExitFocus();
+            DropFocusHandbackLookAt();
             RouteView.Cancel();
             FlightView.Cancel();
             _flightDistanceFollow = false;
@@ -266,6 +299,7 @@ namespace TimeToExplore.Player
             _flightDistanceTarget = FlightFraming.DistanceUnits;
             FlightView.Begin(Orbit.YawDegrees, Orbit.PitchDegrees, Orbit.DistanceUnits,
                 LookAtOffsetM, yaw, pitch, FlightFraming.DistanceUnits, Vector3d.Zero);
+            _focusHandbackLookAt = false;
             return true;
         }
 
@@ -286,6 +320,7 @@ namespace TimeToExplore.Player
         {
             _zoomAnchorActive = false;
             ExitFocus();
+            DropFocusHandbackLookAt();
             RouteView.Cancel();
             FlightView.Cancel();
             _flightDistanceFollow = false;
@@ -368,14 +403,17 @@ namespace TimeToExplore.Player
         /// </summary>
         public void HomeToShip(Vector3d shipPositionM)
         {
-            // Leaving a focused body also changes the render origin, so there
-            // is no continuous camera path back to the ship. Land on the home
-            // view directly; the content cut is the cost of the origin move.
+            // Leaving a focused body is a fly-out, not a cut: the two tweens
+            // run from the pose on screen now to the home view beside the ship.
+            // The render origin stays the body until the camera lands, then
+            // hands back to the ship; the pose is continuous across the switch.
             if (FocusTarget != null)
             {
-                ExitFocus();
+                BodyRuntime body = FocusTarget;
+
                 AutoAim = false;
                 AutoDistance = false;
+                _autoDistancePending = false;
                 _zoomPending = false;
                 _zoomAnchorActive = false;
                 RouteView.Cancel();
@@ -383,8 +421,33 @@ namespace TimeToExplore.Player
                 _flightDistanceFollow = false;
                 _flightViewActive = false;
                 Home.Cancel();
-                LookAtOffsetM = Vector3d.Zero;
-                Orbit.SnapDistance(HomeDistanceUnits(LocalRadiusM(shipPositionM)));
+                AutoTarget = null;
+                _focusHandbackLookAt = false;
+
+                Vector3 startOffset = _poseOverridden
+                    ? _poseOverridePositionUnits
+                    : BodyFocus.IsActive
+                        ? BodyFocus.OffsetUnitsAt
+                        : PosePositionUnits;
+                Quaternion startRotation = _poseOverridden
+                    ? _poseOverrideRotation
+                    : PoseRotation;
+
+                float homeDistance = HomeDistanceUnits(LocalRadiusM(shipPositionM));
+                Vector3 homeDirection =
+                    OrbitCamera.Direction(Orbit.YawDegrees, Orbit.PitchDegrees);
+                Vector3 shipOffset =
+                    ((shipPositionM - body.PositionM) * UnitsPerMeter).ToUnity();
+                Vector3 endOffset = shipOffset + homeDirection * homeDistance;
+
+                _homeYawDegrees = Orbit.YawDegrees;
+                _homePitchDegrees = Orbit.PitchDegrees;
+                _homeDistanceUnits = homeDistance;
+                _returningHomeFromFocus = true;
+
+                BodyFocus.DurationSeconds = Mathf.Max(0f, BodyFocusDurationSeconds);
+                BodyFocus.Begin(startOffset, startRotation, endOffset,
+                    Quaternion.LookRotation(-homeDirection, Vector3.up));
                 return;
             }
 
@@ -408,23 +471,32 @@ namespace TimeToExplore.Player
         }
 
         /// <summary>
-        /// Frame the selected body by making it the render origin, without
-        /// moving the ship. F calls this. The body is at zero, the camera keeps
-        /// the player's yaw and pitch, and the distance eases to
-        /// <see cref="FocusDistanceUnits"/>; it starts where the body's marker
-        /// stopped being inflated, or at the current distance when that is
-        /// nearer, so the switch keeps the body's apparent size. Space leaves
-        /// the focus and returns to the ship's local view.
+        /// Frame the selected body by making it the render origin, then ease
+        /// the camera to it with two tweens: the position flies from where the
+        /// camera is now to <see cref="FocusDistanceUnits"/> off the body on
+        /// the bearing it started from, and the rotation slerps to look at the
+        /// body. The final position sits <see cref="BodyFocusElevationDegrees"/>
+        /// above the target, looking down at it.
         ///
         /// The origin switch is the point: a body at interplanetary distance is
         /// far below float precision when the ship is the origin, so no amount
-        /// of camera zoom can show its surface. The simulation ship stays put;
-        /// only the render frame moves. The debug jump (`J`) still moves the
-        /// ship when the player wants to be there physically.
+        /// of camera zoom can show its surface. The ship does not move; only
+        /// the render frame does. The debug jump (`J`) still moves the ship when
+        /// the player wants to be there physically.
         /// </summary>
-        public void FocusBody(BodyRuntime body)
+        public void FocusBody(BodyRuntime body, Vector3d shipPositionM)
         {
             if (body == null) return;
+
+            // Take the pose on screen before the cancels clear the override.
+            // It is always relative to the current render origin: the ship, or
+            // the body of a dive already in flight. Either way it lifts into
+            // the new body's frame, where the tween runs.
+            Vector3 startOffset = FocusTarget != null
+                ? OffsetFromBodyUnits(FocusTarget.PositionM, body,
+                    _poseOverridden ? _poseOverridePositionUnits : PosePositionUnits)
+                : CameraOffsetFromBodyUnits(body, shipPositionM);
+            Quaternion startRotation = PoseRotation;
 
             // The focus owns the whole pose until it lands. Drop the cursor
             // anchor, any wheel request, a route overview, and the home move.
@@ -436,6 +508,9 @@ namespace TimeToExplore.Player
             _flightDistanceFollow = false;
             _flightViewActive = false;
             BodyFocus.Cancel();
+            _poseOverridden = false;
+            _returningHomeFromFocus = false;
+            _focusHandbackLookAt = false;
             AutoAim = false;
             AutoDistance = false;
             AutoTarget = null;
@@ -444,14 +519,12 @@ namespace TimeToExplore.Player
             FocusTarget = body;
             SetLookAtOffsetM(Vector3d.Zero);
 
-            float focusDistance = FocusDistanceUnits(body);
-            float startDistance = FocusStartDistanceUnits(body, (int)ScreenPixels().y);
-            Orbit.SnapDistance(startDistance);
+            Vector3 endDirection = FocusEndDirection(startOffset);
+            Vector3 endOffset = endDirection * FocusDistanceUnits(body);
 
             BodyFocus.DurationSeconds = Mathf.Max(0f, BodyFocusDurationSeconds);
-            BodyFocus.Begin(Orbit.YawDegrees, Orbit.PitchDegrees, startDistance,
-                Vector3d.Zero, Orbit.YawDegrees, Orbit.PitchDegrees, focusDistance,
-                Vector3d.Zero);
+            BodyFocus.Begin(startOffset, startRotation, endOffset,
+                Quaternion.LookRotation(-endDirection, Vector3.up));
         }
 
         /// <summary>
@@ -461,14 +534,116 @@ namespace TimeToExplore.Player
         /// </summary>
         public void ExitFocus()
         {
+            // Leave at the pose on screen, not the orbit from before the
+            // dive, so a caller starting a new view (a route fit, a flight
+            // chase) eases from what the player can see. The pose moves into
+            // the ship's frame because the origin is about to follow.
+            if (BodyFocus.IsActive) TakeViewBack(leavingFocus: true);
+
             FocusTarget = null;
-            BodyFocus.Cancel();
+            CancelBodyFocus();
         }
 
-        /// <summary>Stop the body-focus move but keep the focused origin.</summary>
+        /// <summary>Stop a focus tween and drop its pose override.</summary>
         private void CancelBodyFocus()
         {
             BodyFocus.Cancel();
+            _poseOverridden = false;
+            _returningHomeFromFocus = false;
+        }
+
+        /// <summary>
+        /// The player has grabbed the view during a focus tween, or a caller is
+        /// leaving the focus. A dive hands the camera to the orbit at the pose
+        /// on screen, so a drag keeps that stance. A fly-out finishes at the
+        /// home view, because the pose on screen belongs to the body's frame
+        /// and has no orbit around it. When the caller is also leaving the
+        /// focus, the pose is first expressed in the ship's frame, which is the
+        /// origin it is about to get.
+        /// </summary>
+        private void TakeViewBack(bool leavingFocus = false)
+        {
+            if (!BodyFocus.IsActive) return;
+
+            if (_returningHomeFromFocus)
+            {
+                CompleteBodyFocus();
+                return;
+            }
+
+            Vector3 offset = _poseOverridden
+                ? _poseOverridePositionUnits
+                : BodyFocus.OffsetUnitsAt;
+            Quaternion rotation = _poseOverridden
+                ? _poseOverrideRotation
+                : PoseRotation;
+
+            float distance;
+            Vector3 lookDirection;
+            Vector3 lookAt = Vector3.zero;
+            bool keepAim = leavingFocus && FocusTarget != null;
+
+            if (keepAim)
+            {
+                // The origin is about to move to the ship, so translate the
+                // position and keep the aim it had. The orbit looks along the
+                // camera's forward, and a look-at offset ahead of the camera
+                // holds its position.
+                offset += ((FocusTarget.PositionM - _shipPositionM) * UnitsPerMeter)
+                    .ToUnity();
+                Vector3 forward = rotation * Vector3.forward;
+                distance = Mathf.Max(offset.magnitude, OrbitCamera.MinDistanceUnits);
+                lookAt = offset + forward * distance;
+                lookDirection = forward;
+            }
+            else
+            {
+                // The focused body stays the origin: look at it and orbit it.
+                distance = Mathf.Max(offset.magnitude, OrbitCamera.MinDistanceUnits);
+                lookDirection = -offset;
+            }
+
+            OrbitCamera.AnglesForLookDirection(Vector3d.FromUnity(lookDirection),
+                out float yaw, out float pitch);
+            Orbit.YawDegrees = yaw;
+            Orbit.PitchDegrees = pitch;
+            Orbit.SnapDistance(distance);
+            SetLookAtOffsetM(keepAim
+                ? Vector3d.FromUnity(lookAt) / UnitsPerMeter
+                : Vector3d.Zero);
+            _focusHandbackLookAt = keepAim;
+            BodyFocus.Cancel();
+            _poseOverridden = false;
+        }
+
+        /// <summary>
+        /// Land the focus tween: put the orbit on the pose it ended at. A dive
+        /// leaves the body as the origin; a fly-out returns the origin to the
+        /// ship and restores the remembered home angle.
+        /// </summary>
+        private void CompleteBodyFocus()
+        {
+            if (_returningHomeFromFocus)
+            {
+                FocusTarget = null;
+                Orbit.YawDegrees = _homeYawDegrees;
+                Orbit.PitchDegrees = _homePitchDegrees;
+                Orbit.SnapDistance(_homeDistanceUnits);
+                _returningHomeFromFocus = false;
+            }
+            else
+            {
+                Vector3 end = BodyFocus.EndOffsetUnits;
+                OrbitCamera.AnglesForLookDirection(Vector3d.FromUnity(-end),
+                    out float yaw, out float pitch);
+                Orbit.YawDegrees = yaw;
+                Orbit.PitchDegrees = pitch;
+                Orbit.SnapDistance(end.magnitude);
+            }
+
+            LookAtOffsetM = Vector3d.Zero;
+            BodyFocus.Cancel();
+            _poseOverridden = false;
         }
 
         /// <summary>
@@ -484,6 +659,7 @@ namespace TimeToExplore.Player
         {
             if (routePointsM == null || routePointsM.Count < 2) return false;
 
+            _shipPositionM = shipPositionM;
             ExitFocus();
             Vector2 screen = ScreenPixels();
             RouteFraming.Frame frame = RouteFraming.Compute(routePointsM, shipPositionM,
@@ -508,6 +684,7 @@ namespace TimeToExplore.Player
             RouteView.Begin(Orbit.YawDegrees, Orbit.PitchDegrees, Orbit.DistanceUnits,
                 LookAtOffsetM, frame.YawDegrees, frame.PitchDegrees,
                 frame.DistanceUnits, frame.LookAtOffsetM);
+            _focusHandbackLookAt = false;
             return true;
         }
 
@@ -528,6 +705,7 @@ namespace TimeToExplore.Player
         /// <summary>One frame: read input, follow the target, place the camera.</summary>
         public void Apply(Vector3d shipPositionM, float deltaTime)
         {
+            _shipPositionM = shipPositionM;
             HandleInput();
 
             // Space's return home owns the distance and the look-at offset until
@@ -547,22 +725,16 @@ namespace TimeToExplore.Player
             }
             else if (BodyFocus.IsActive)
             {
-                // F's move to the focused body owns the pose until it lands.
-                // The body stays at the origin, so no follow target is needed;
-                // the bootstrap keeps the origin on the body each frame.
+                // The two focus tweens own the pose until they land. The
+                // position flies from the old view to the body's frame, and
+                // the rotation slerps, so a target already on screen drifts to
+                // the centre instead of being cut there.
                 bool arrived = BodyFocus.Advance(deltaTime);
-                Orbit.YawDegrees = BodyFocus.YawDegreesAt;
-                Orbit.PitchDegrees = BodyFocus.PitchDegreesAt;
-                Orbit.SnapDistance(BodyFocus.DistanceUnitsAt);
-                SetLookAtOffsetM(BodyFocus.LookAtOffsetMAt);
+                _poseOverridePositionUnits = BodyFocus.OffsetUnitsAt;
+                _poseOverrideRotation = BodyFocus.RotationAt;
+                _poseOverridden = true;
 
-                if (arrived)
-                {
-                    Orbit.YawDegrees = BodyFocus.TargetYawDegrees;
-                    Orbit.PitchDegrees = BodyFocus.TargetPitchDegrees;
-                    Orbit.SnapDistance(BodyFocus.TargetDistanceUnits);
-                    SetLookAtOffsetM(BodyFocus.TargetLookAtOffsetM);
-                }
+                if (arrived) CompleteBodyFocus();
             }
             else if (RouteView.IsActive)
             {
@@ -678,23 +850,39 @@ namespace TimeToExplore.Player
         }
 
         /// <summary>
-        /// The distance F's move starts at, for a given viewport height. The
-        /// body's marker was held at the minimum apparent size in the ship
-        /// frame, so the switch to a body-centred origin starts where its true
-        /// radius subtends the same angle; a camera already nearer keeps its
-        /// distance, and the four-radius frame is the floor. The viewport is a
-        /// parameter so the rule is testable without a camera.
+        /// The camera's current offset from a body, in render units. The pose
+        /// on screen is relative to the ship, so the ship-to-body vector lifts
+        /// it into the body's frame, where the focus tween runs.
         /// </summary>
-        public float FocusStartDistanceUnits(BodyRuntime body, int viewportHeightPixels)
-        {
-            if (body == null) return Orbit.DistanceUnits;
+        private Vector3 CameraOffsetFromBodyUnits(BodyRuntime body, Vector3d shipPositionM) =>
+            OffsetFromBodyUnits(shipPositionM, body, PosePositionUnits);
 
-            float markerDistance = MarkerSizing.MarkerDistanceUnits(
-                body.RadiusM * UnitsPerMeter,
-                MarkerSizing.MinimumAngularSize(MarkerSizing.MinimumPixels,
-                    FieldOfViewDegrees, viewportHeightPixels));
-            return Mathf.Clamp(Mathf.Min(Orbit.DistanceUnits, markerDistance),
-                FocusDistanceUnits(body), OrbitCamera.MaxDistanceUnits);
+        /// <summary>
+        /// Lift a pose offset into a body's frame. The offset is relative to
+        /// <paramref name="originM"/>, which is the ship for a normal pose and
+        /// the previous focused body when a dive is already in flight.
+        /// </summary>
+        private Vector3 OffsetFromBodyUnits(Vector3d originM, BodyRuntime body,
+            Vector3 offsetUnits)
+        {
+            Vector3d cameraFromBodyM = originM - body.PositionM +
+                Vector3d.FromUnity(offsetUnits) / UnitsPerMeter;
+            return (cameraFromBodyM * UnitsPerMeter).ToUnity();
+        }
+
+        /// <summary>
+        /// The bearing a body focus ends on: the line from the camera to the
+        /// body, raised to <see cref="BodyFocusElevationDegrees"/>. The body
+        /// arrives on the side the camera was already on, so the dive does not
+        /// swing it across the view.
+        /// </summary>
+        private Vector3 FocusEndDirection(Vector3 startOffsetUnits)
+        {
+            Vector3 horizontal = new Vector3(startOffsetUnits.x, 0f, startOffsetUnits.z);
+            float yaw = horizontal.sqrMagnitude > 1e-12f
+                ? Mathf.Atan2(horizontal.x, horizontal.z) * Mathf.Rad2Deg
+                : Orbit.YawDegrees;
+            return OrbitCamera.Direction(yaw, BodyFocusElevationDegrees);
         }
 
         /// <summary>
@@ -739,9 +927,12 @@ namespace TimeToExplore.Player
 
             if (_orbiting)
             {
+                // A drag during a focus tween takes the view back at the pose
+                // on screen first, so the turn continues from there instead of
+                // from a stale orbit.
+                TakeViewBack();
                 Orbit.Turn(x * OrbitDegreesPerMouseUnit, -y * OrbitDegreesPerMouseUnit);
                 AutoAim = false;
-                CancelBodyFocus();
                 Home.Cancel();
                 RouteView.Cancel();
                 FlightView.Cancel();
@@ -813,6 +1004,7 @@ namespace TimeToExplore.Player
         {
             if (steps == 0f) return;
 
+            TakeViewBack();
             Home.Cancel();
             RouteView.Cancel();
             FlightView.Cancel();
@@ -875,6 +1067,30 @@ namespace TimeToExplore.Player
         }
 
         /// <summary>
+        /// Drop the aim-preserving look-at a focus handback left behind. A
+        /// following view owns the aim now, and a point ahead of the camera is
+        /// not where that view wants to orbit. Re-derive the orbit from the
+        /// camera's placed position first, so removing the offset turns the
+        /// camera toward the origin without moving it.
+        /// </summary>
+        private void DropFocusHandbackLookAt()
+        {
+            if (!_focusHandbackLookAt) return;
+
+            _focusHandbackLookAt = false;
+
+            Vector3 position =
+                LookAtOffsetUnits + Orbit.OffsetDirection * Orbit.DistanceUnits;
+            OrbitCamera.AnglesForLookDirection(Vector3d.FromUnity(-position),
+                out float yaw, out float pitch);
+            Orbit.YawDegrees = yaw;
+            Orbit.PitchDegrees = pitch;
+            Orbit.SnapDistance(Mathf.Max(position.magnitude,
+                OrbitCamera.MinDistanceUnits));
+            SetLookAtOffsetM(Vector3d.Zero);
+        }
+
+        /// <summary>
         /// The camera's viewport in screen pixels. Falls back to the screen and
         /// then to a 1920×1080 default, so a headless run still has a scale.
         /// </summary>
@@ -905,15 +1121,28 @@ namespace TimeToExplore.Player
 
         private void ApplyToCamera()
         {
-            float distanceUnits = Mathf.Max(Orbit.DistanceUnits, OrbitCamera.MinDistanceUnits);
-            Vector3 offset = Orbit.OffsetDirection * distanceUnits;
+            if (_poseOverridden)
+            {
+                // A focus tween places the camera directly: its position and
+                // its slerped rotation are not an orbit pose.
+                LookAtUnits = Vector3.zero;
+                PosePositionUnits = _poseOverridePositionUnits;
+                PoseRotation = _poseOverrideRotation;
+                PoseNearClipUnits = OrbitCamera.NearClipUnits(
+                    _poseOverridePositionUnits.magnitude);
+            }
+            else
+            {
+                float distanceUnits = Mathf.Max(Orbit.DistanceUnits, OrbitCamera.MinDistanceUnits);
+                Vector3 offset = Orbit.OffsetDirection * distanceUnits;
 
-            Vector3 offsetUnits = LookAtOffsetUnits;
+                Vector3 offsetUnits = LookAtOffsetUnits;
 
-            LookAtUnits = offsetUnits;
-            PosePositionUnits = offsetUnits + offset;
-            PoseRotation = Orbit.Rotation;
-            PoseNearClipUnits = OrbitCamera.NearClipUnits(offset.magnitude);
+                LookAtUnits = offsetUnits;
+                PosePositionUnits = offsetUnits + offset;
+                PoseRotation = Orbit.Rotation;
+                PoseNearClipUnits = OrbitCamera.NearClipUnits(offset.magnitude);
+            }
 
             if (_camera == null) return;
 

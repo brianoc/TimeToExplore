@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 using TimeToExplore.Core;
 using TimeToExplore.Player;
@@ -526,25 +527,39 @@ namespace TimeToExplore.Tests.EditMode
 
             _rig.Orbit.YawDegrees = 37f;
             _rig.Orbit.PitchDegrees = 10f;
-            _rig.Orbit.DistanceUnits = 1_000f;
+            _rig.Orbit.DistanceUnits = 1f;
             _rig.Apply(shipM, 0f);
 
-            _rig.FocusBody(earth);
+            Vector3 startPositionUnits = _rig.PosePositionUnits;
+            Quaternion startRotation = _rig.PoseRotation;
+
+            _rig.FocusBody(earth, shipM);
             Assert.That(_rig.IsFocusingBody, Is.True);
             Assert.That(_rig.IsFocused, Is.True);
             Assert.That(_rig.FocusTarget, Is.SameAs(earth));
             Assert.That(_rig.Auto, Is.False, "the focus owns the pose until it lands");
-            Assert.That(_rig.Orbit.DistanceUnits, Is.LessThanOrEqualTo(1_000f),
-                "the focused frame starts no wider than the old distance");
-            Assert.That(_rig.Orbit.DistanceUnits,
-                Is.GreaterThanOrEqualTo(_rig.FocusDistanceUnits(earth)),
-                "and never inside the four-radius frame");
             Assert.That(_rig.LookAtOffsetM.Magnitude, Is.EqualTo(0.0).Within(1e-6));
+
+            // The first frame is the pose that was already on screen: the
+            // origin has moved to the body, but the camera has not moved.
+            _rig.Apply(shipM, 0f);
+            Vector3d cameraFromBodyM = shipM - earth.PositionM +
+                Vector3d.FromUnity(startPositionUnits) / _rig.UnitsPerMeter;
+            Vector3 expectedStart =
+                (cameraFromBodyM * _rig.UnitsPerMeter).ToUnity();
+            Assert.That(Vector3.Distance(_rig.PosePositionUnits, expectedStart),
+                Is.LessThan(expectedStart.magnitude * 1e-4f),
+                "the dive starts where the camera was, lifted into the body's frame");
+            Assert.That(Quaternion.Angle(_rig.PoseRotation, startRotation),
+                Is.LessThan(1e-3f), "and keeps the rotation it had");
+            Assert.That(expectedStart.magnitude,
+                Is.GreaterThan(expectedDistance * 100f),
+                "from a wide view, the dive crosses the real distance");
 
             int frames = 0;
             while (_rig.IsFocusingBody && frames < 180)
             {
-                _rig.Apply(earth.PositionM, 1f / 60f);
+                _rig.Apply(shipM, 1f / 60f);
                 frames++;
             }
 
@@ -554,60 +569,246 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(_rig.AutoTarget, Is.Null, "the body is the origin; nothing follows");
             Assert.That(_rig.Orbit.DistanceUnits,
                 Is.EqualTo(expectedDistance).Within(expectedDistance * 1e-4f));
-            Assert.That(_rig.Orbit.YawDegrees, Is.EqualTo(37f).Within(1e-4f));
-            Assert.That(_rig.Orbit.PitchDegrees, Is.EqualTo(10f).Within(1e-4f));
+            Assert.That(_rig.Orbit.PitchDegrees,
+                Is.EqualTo(ShipCameraRig.BodyFocusElevationDegrees).Within(1e-3f),
+                "the camera ends above the body, looking down at the usual angle");
+            Assert.That(_rig.Orbit.YawDegrees, Is.EqualTo(90f).Within(1e-3f),
+                "on the bearing it started from: +x of the body");
+            Assert.That(Quaternion.Angle(_rig.PoseRotation, _rig.Orbit.Rotation),
+                Is.LessThan(1e-3f), "the landed pose is the orbit's");
             Assert.That(_rig.LookAtOffsetM.Magnitude, Is.EqualTo(0.0).Within(1e-6));
         }
 
         [Test]
-        public void TheFocusStartsAtTheMarkerDistanceOrTheCurrentView()
+        public void TheFocusEndsAboveTheBodyOnTheStartingBearing()
         {
             BodyRuntime earth = _model.Get("earth");
-            float focus = _rig.FocusDistanceUnits(earth);
-            float marker = MarkerSizing.MarkerDistanceUnits(
-                earth.RadiusM * _rig.UnitsPerMeter,
-                MarkerSizing.MinimumAngularSize(MarkerSizing.MinimumPixels, 60f, 1080));
-            Assert.That(marker, Is.GreaterThan(focus),
-                "the marker distance is wider than the four-radius frame");
+            Vector3d shipM = earth.PositionM + new Vector3d(0.0, 7.5e10, 0.0);
 
-            _rig.Orbit.DistanceUnits = 1.0e7f;
-            Assert.That(_rig.FocusStartDistanceUnits(earth, 1080),
-                Is.EqualTo(marker).Within(marker * 1e-4f),
-                "from the map the zoom starts at the size the marker had");
+            // The player's remembered angle is nowhere near the body's bearing.
+            _rig.Orbit.YawDegrees = 40f;
+            _rig.Orbit.PitchDegrees = -20f;
+            _rig.Orbit.DistanceUnits = 50f;
+            _rig.Apply(shipM, 0f);
 
-            _rig.Orbit.DistanceUnits = 500f;
-            Assert.That(_rig.FocusStartDistanceUnits(earth, 1080),
-                Is.EqualTo(500f).Within(1e-3f),
-                "a camera already nearer than the marker distance keeps its view");
+            _rig.FocusBody(earth, shipM);
+            Assert.That(_rig.IsFocusingBody, Is.True, "the dive starts");
+            Assert.That(_rig.BodyFocus.StartOffsetUnits.magnitude,
+                Is.GreaterThan(1f),
+                $"the start is the camera's offset from the body: " +
+                $"{_rig.BodyFocus.StartOffsetUnits}");
+            int frames = 0;
+            while (_rig.IsFocusingBody && frames < 180)
+            {
+                _rig.Apply(shipM, 1f / 60f);
+                frames++;
+            }
 
-            _rig.Orbit.DistanceUnits = 1f;
-            Assert.That(_rig.FocusStartDistanceUnits(earth, 1080),
-                Is.EqualTo(focus).Within(focus * 1e-4f),
-                "four radii is the floor");
+            Assert.That(_rig.Orbit.YawDegrees, Is.EqualTo(180f).Within(0.1f),
+                "the bearing comes from the line the camera was on, not the old yaw");
+            Assert.That(_rig.Orbit.PitchDegrees,
+                Is.EqualTo(ShipCameraRig.BodyFocusElevationDegrees).Within(1e-3f));
+            float expectedDistance = _rig.FocusDistanceUnits(earth);
+            Assert.That(_rig.Orbit.DistanceUnits,
+                Is.EqualTo(expectedDistance).Within(expectedDistance * 1e-4f));
         }
 
         [Test]
-        public void SpaceLeavesAFocusAndADragKeepsIt()
+        public void SpaceFliesBackToTheHomeView()
         {
             BodyRuntime earth = _model.Get("earth");
             Vector3d shipM = earth.PositionM + new Vector3d(7.5e10, 0.0, 0.0);
 
-            _rig.FocusBody(earth);
-            for (int i = 0; i < 5; i++) _rig.Apply(earth.PositionM, 1f / 60f);
-            Assert.That(_rig.IsFocusingBody, Is.True);
+            _rig.Apply(shipM, 0f);
+            _rig.FocusBody(earth, shipM);
+            for (int i = 0; i < 90 && _rig.IsFocusingBody; i++)
+                _rig.Apply(shipM, 1f / 60f);
+            Assert.That(_rig.IsFocused, Is.True);
+
+            float yaw = _rig.Orbit.YawDegrees;
+            float pitch = _rig.Orbit.PitchDegrees;
+            float homeDistance = _rig.HomeDistanceUnits(LocalScale.RadiusM(_model, shipM));
 
             _rig.HomeToShip(shipM);
-            Assert.That(_rig.IsFocusingBody, Is.False, "Space stops the focus move");
-            Assert.That(_rig.IsFocused, Is.False, "Space leaves the focused origin");
-            Assert.That(_rig.IsHoming, Is.False,
-                "the origin cut lands on the home view without a cross-system zoom");
-            Assert.That(_rig.Orbit.DistanceUnits,
-                Is.EqualTo(_rig.HomeDistanceUnits(LocalScale.RadiusM(_model, shipM)))
-                    .Within(1e-6f));
-            Assert.That(_rig.LookAtOffsetM.Magnitude, Is.EqualTo(0.0).Within(1e-6));
+            Assert.That(_rig.IsReturningHome, Is.True);
+            Assert.That(_rig.IsFocusingBody, Is.False);
+            Assert.That(_rig.IsFocused, Is.True,
+                "the origin stays on the body until the camera lands");
 
-            _rig.FocusBody(earth);
-            for (int i = 0; i < 5; i++) _rig.Apply(earth.PositionM, 1f / 60f);
+            int frames = 0;
+            while (_rig.IsReturningHome && frames < 180)
+            {
+                _rig.Apply(shipM, 1f / 60f);
+                frames++;
+            }
+
+            Assert.That(frames, Is.InRange(59, 62), "about a second of frames, not a cut");
+            Assert.That(_rig.IsFocused, Is.False, "the origin is back on the ship");
+            Assert.That(_rig.IsHoming, Is.False);
+            Assert.That(_rig.Orbit.DistanceUnits,
+                Is.EqualTo(homeDistance).Within(homeDistance * 1e-4f));
+            Assert.That(_rig.Orbit.YawDegrees, Is.EqualTo(yaw).Within(1e-3f),
+                "the remembered angle is kept");
+            Assert.That(_rig.Orbit.PitchDegrees, Is.EqualTo(pitch).Within(1e-3f));
+            Assert.That(Vector3.Distance(_rig.PosePositionUnits,
+                    OrbitCamera.Direction(yaw, pitch) * homeDistance),
+                Is.LessThan(homeDistance * 1e-4f),
+                "the camera lands exactly on the home pose beside the ship");
+            Assert.That(_rig.LookAtOffsetM.Magnitude, Is.EqualTo(0.0).Within(1e-6));
+        }
+
+        [Test]
+        public void FocusingAnotherBodyMidDiveKeepsTheCameraInPlace()
+        {
+            BodyRuntime earth = _model.Get("earth");
+            BodyRuntime mars = _model.Get("mars");
+            Vector3d shipM = earth.PositionM + new Vector3d(7.5e10, 0.0, 0.0);
+
+            _rig.Apply(shipM, 0f);
+            _rig.FocusBody(earth, shipM);
+            for (int i = 0; i < 20; i++) _rig.Apply(shipM, 1f / 60f);
+
+            Vector3 oldOffset = _rig.PosePositionUnits;
+            Quaternion oldRotation = _rig.PoseRotation;
+
+            _rig.FocusBody(mars, shipM);
+            _rig.Apply(mars.PositionM, 0f);
+
+            Vector3d cameraFromMarsM = earth.PositionM - mars.PositionM +
+                Vector3d.FromUnity(oldOffset) / _rig.UnitsPerMeter;
+            Vector3 expected = (cameraFromMarsM * _rig.UnitsPerMeter).ToUnity();
+            Assert.That(Vector3.Distance(_rig.PosePositionUnits, expected),
+                Is.LessThan(expected.magnitude * 1e-4f),
+                "the new dive starts where the old one had the camera");
+            Assert.That(Quaternion.Angle(_rig.PoseRotation, oldRotation),
+                Is.LessThan(1e-3f), "and with the rotation it had");
+        }
+
+        [Test]
+        public void ADragDuringTheFlightHomeLandsAtHome()
+        {
+            BodyRuntime earth = _model.Get("earth");
+            Vector3d shipM = earth.PositionM + new Vector3d(7.5e10, 0.0, 0.0);
+            float homeDistance = _rig.HomeDistanceUnits(LocalScale.RadiusM(_model, shipM));
+
+            _rig.Apply(shipM, 0f);
+            _rig.FocusBody(earth, shipM);
+            for (int i = 0; i < 90 && _rig.IsFocusingBody; i++)
+                _rig.Apply(shipM, 1f / 60f);
+
+            _rig.HomeToShip(shipM);
+            for (int i = 0; i < 10; i++) _rig.Apply(shipM, 1f / 60f);
+            Assert.That(_rig.IsReturningHome, Is.True);
+
+            _rig.ApplyOrbitInput(new ShipCameraRig.OrbitInput
+            {
+                RightPressed = true,
+                Delta = new Vector2(3f, 0f)
+            });
+
+            Assert.That(_rig.IsReturningHome, Is.False, "a drag ends the fly-out");
+            Assert.That(_rig.IsFocused, Is.False,
+                "and lands at the home view, where the origin can hand back");
+            Assert.That(_rig.Orbit.DistanceUnits,
+                Is.EqualTo(homeDistance).Within(homeDistance * 1e-4f));
+            Assert.That(_rig.LookAtOffsetM.Magnitude, Is.EqualTo(0.0).Within(1e-6));
+        }
+
+        [Test]
+        public void ALeavingTransitionMidDiveStartsFromThePoseOnScreen()
+        {
+            BodyRuntime earth = _model.Get("earth");
+            Vector3d shipM = earth.PositionM + new Vector3d(7.5e10, 0.0, 0.0);
+
+            _rig.Apply(shipM, 0f);
+            _rig.FocusBody(earth, shipM);
+            for (int i = 0; i < 20; i++) _rig.Apply(shipM, 1f / 60f);
+
+            Vector3 bodyOffset = _rig.PosePositionUnits;
+            Quaternion onScreenRotation = _rig.PoseRotation;
+            Vector3 shipOffset = bodyOffset +
+                ((earth.PositionM - shipM) * _rig.UnitsPerMeter).ToUnity();
+
+            var route = new List<Vector3d> { shipM, earth.PositionM };
+            Assert.That(_rig.FrameRoute(route, shipM, earth.PositionM), Is.True);
+
+            Assert.That(_rig.IsFocused, Is.False);
+            Assert.That(_rig.RouteView.StartDistanceUnits,
+                Is.EqualTo(shipOffset.magnitude).Within(shipOffset.magnitude * 1e-4f),
+                "the route tween starts at the camera on screen, not the pre-F orbit");
+
+            // And the first route frame places the camera at the same point in
+            // the world, looking the same way, after the origin returns to the
+            // ship.
+            _rig.Apply(shipM, 0f);
+            Assert.That(Vector3.Distance(_rig.PosePositionUnits, shipOffset),
+                Is.LessThan(shipOffset.magnitude * 1e-4f),
+                "the origin switch does not move the camera");
+            Assert.That(Vector3.Angle(_rig.PoseRotation * Vector3.forward,
+                    onScreenRotation * Vector3.forward), Is.LessThan(0.01f),
+                "and does not swing the aim round");
+        }
+
+        [Test]
+        public void AWheelDuringTheFlightHomeLandsAtHome()
+        {
+            BodyRuntime earth = _model.Get("earth");
+            Vector3d shipM = earth.PositionM + new Vector3d(7.5e10, 0.0, 0.0);
+            float homeDistance = _rig.HomeDistanceUnits(LocalScale.RadiusM(_model, shipM));
+
+            _rig.Apply(shipM, 0f);
+            _rig.FocusBody(earth, shipM);
+            for (int i = 0; i < 90 && _rig.IsFocusingBody; i++)
+                _rig.Apply(shipM, 1f / 60f);
+
+            _rig.HomeToShip(shipM);
+            for (int i = 0; i < 10; i++) _rig.Apply(shipM, 1f / 60f);
+            Assert.That(_rig.IsReturningHome, Is.True);
+
+            _rig.ApplyWheelSteps(1f);
+
+            Assert.That(_rig.IsReturningHome, Is.False, "a notch ends the fly-out");
+            Assert.That(_rig.IsFocused, Is.False);
+            Assert.That(_rig.Orbit.TargetDistanceUnits,
+                Is.EqualTo(OrbitCamera.ZoomDistanceUnits(homeDistance, 1f,
+                    _rig.ZoomFactorPerStep)).Within(homeDistance * 1e-4f),
+                "the notch zooms from the home distance it landed at");
+        }
+
+        [Test]
+        public void ClearAutoMidDiveKeepsTheCameraInPlace()
+        {
+            BodyRuntime earth = _model.Get("earth");
+            Vector3d shipM = earth.PositionM + new Vector3d(7.5e10, 0.0, 0.0);
+
+            _rig.Apply(shipM, 0f);
+            _rig.FocusBody(earth, shipM);
+            for (int i = 0; i < 20; i++) _rig.Apply(shipM, 1f / 60f);
+
+            Vector3 expected = _rig.PosePositionUnits +
+                ((earth.PositionM - shipM) * _rig.UnitsPerMeter).ToUnity();
+
+            _rig.ClearAuto();
+            _rig.Apply(shipM, 0f);
+
+            Assert.That(_rig.IsFocused, Is.False);
+            Assert.That(Vector3.Distance(_rig.PosePositionUnits, expected),
+                Is.LessThan(expected.magnitude * 1e-4f),
+                "dropping the handback look-at turns the camera, it does not move it");
+        }
+
+        [Test]
+        public void ADragDuringTheFocusKeepsTheOriginAndThePose()
+        {
+            BodyRuntime earth = _model.Get("earth");
+            Vector3d shipM = earth.PositionM + new Vector3d(7.5e10, 0.0, 0.0);
+
+            _rig.Apply(shipM, 0f);
+            _rig.FocusBody(earth, shipM);
+            for (int i = 0; i < 5; i++) _rig.Apply(shipM, 1f / 60f);
+            Assert.That(_rig.IsFocusingBody, Is.True);
+
+            float offsetBefore = _rig.PosePositionUnits.magnitude;
             _rig.ApplyOrbitInput(new ShipCameraRig.OrbitInput
             {
                 RightPressed = true,
@@ -617,6 +818,9 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(_rig.IsFocusingBody, Is.False, "a drag stops the focus move");
             Assert.That(_rig.IsFocused, Is.True,
                 "a drag around the focused body keeps the focused origin");
+            Assert.That(_rig.Orbit.DistanceUnits,
+                Is.EqualTo(offsetBefore).Within(offsetBefore * 1e-4f),
+                "the drag takes the view at the pose on screen, not a snap");
             _rig.ApplyOrbitInput(new ShipCameraRig.OrbitInput { RightReleased = true });
 
             _rig.ExitFocus();
