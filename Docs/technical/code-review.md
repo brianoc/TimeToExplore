@@ -4,7 +4,7 @@ title: Code review
 description: Rule 8 in practice — every non-merge commit carries a review from a fresh-context reviewer before it exists, and the implementer resolves each finding or says why not.
 tags: [technical, process, review, agents, git]
 status: active
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:24:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T23:20:00Z }
 ---
 
 # Code review
@@ -41,8 +41,14 @@ one step.
 5. The implementer resolves every finding: **fixed**, **declined** with a
    reason, or **deferred** to a named follow-up. Nothing is dropped silently.
    Fixes fold into the staged tree.
-6. If a fix changed something a gate covers, re-run that gate. A review that
-   changes code re-opens the gate.
+6. If a fix changed something a gate covers, re-run the **narrowest gate that
+   covers the change**, not the one the step ran. A docs or wording fix needs
+   `--fast`; a fix one fixture covers needs `--filter <ClassName>`, with
+   `--tests playmode` when the fixture is PlayMode; code needs every category
+   `--changed` maps the file to — `--tests core,flight` for a Core file. A
+   review round never runs wider than the fix needs, and never reaches the bare
+   run — that stays for a substantial merge (rule 3 of
+   [the working agreement](/working-agreement.md)).
 7. A fix that changes behaviour, a test, or a doc claim goes back to the
    reviewer on the new staged diff. When in doubt, send it back. If that round
    still finds a **blocking** or **should-fix** problem, stop for the person.
@@ -142,4 +148,6 @@ a commit landed without a review and the person should know.
 One extra sub-agent call, and a second when a fix changes behaviour, a test, or
 a doc claim; usually one fix round per commit. The reviewer is bounded to eight
 findings, so it stays faster than the work it checks. On a docs-only change it
-usually returns nothing, and the loop costs one call.
+usually returns nothing, and the loop costs one call. The re-gate is the
+cheapest one that covers the fix, so a round usually costs a fixture rather
+than the suite.
