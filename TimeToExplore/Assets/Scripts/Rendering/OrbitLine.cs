@@ -88,8 +88,12 @@ namespace TimeToExplore.Rendering
                 _relative.Add(((_buffer[i] - shipPositionM) * unitsPerMeter).ToUnity());
 
             // As with the route line, the part of the ellipse behind the
-            // camera cannot be billboarded and would stretch into a wedge.
-            int count = LineCameraClip.Clip(_relative, camera, _run, _visible);
+            // camera cannot be billboarded and would stretch into a wedge. The
+            // ellipse is closed, so the clip starts at the deepest hidden
+            // vertex and keeps the visible arc whole instead of cutting it at
+            // the sample list's seam.
+            int count = LineCameraClip.Clip(_relative, camera, _run, _visible,
+                closed: true);
             _line.positionCount = count;
             _line.enabled = visible && count >= 2;
             if (count < 2) return;

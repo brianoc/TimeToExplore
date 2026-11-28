@@ -258,6 +258,16 @@ Kepler ellipse.
   rather than the look-at width, which tapers the strip instead of letting the
   near end inherit a world size. This is why a route stays a line when the
   player zooms in past its ship end.
+* **An orbit is clipped as a closed loop.** Its sample list starts and ends at
+  periapsis, so that seam is arbitrary geometry, not the end of the line. When
+  the camera plane cuts the loop, the clip starts its walk at the vertex deepest
+  behind the near plane, which puts the seam in the hidden part and leaves the
+  visible arc as one run. Sampling from periapsis without that rotation split
+  the visible arc at the seam when the camera plane cut the ellipse, and the
+  longest-run rule then threw one fragment away: an orbit visibly stopped in
+  mid-frame, and which orbit and where changed with yaw, pitch, zoom, and the
+  ship's place on its own orbit. A convex loop crosses a plane at most twice, so
+  one rotation is enough; a loop the plane misses is drawn whole.
 * Colour belongs to the body and does not change with the view.
   `OrbitColours` samples one warm-to-cool ramp by orbital rank, evenly spaced
   rather than by semi-major axis (which would collapse Mercury to Mars into the

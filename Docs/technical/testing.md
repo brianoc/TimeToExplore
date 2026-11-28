@@ -236,7 +236,7 @@ because Unity test assemblies cannot reference the predefined
 | `RouteFramingTests` | the bounding frame containing every sampled route point and the arrival ghost, the projected fit and its 12% margin being tighter than the bounding sphere, the route plane's normal and its 18° tilt, a straight route seen side-on rather than along it, the shortest-turn/log-distance transition's midpoints and exact endpoints, the rig easing the whole route on screen and landing the look-at on its centre, a wheel, drag, or Space cancelling the move, and a degenerate route leaving the view alone |
 | `CameraRigTests` | the auto-framing distance at arrival and in cruise, the clamps, the follow flags, the captured-once framing distance and its arrival re-capture, the slew-rate turn when the framing target changes, the shared 3 px line width staying a sliver of the distance, the zoom-out-and-back pose round trip, the wheel tween and the 12-billion-km ceiling, the cursor anchor's projected NDC on every frame of a real off-centre zoom, the anchor surviving after the tween, Space's one-second home with the remembered angle, a wheel or drag cancelling it, the body-focus angles agreeing with the aim, the four-radius focus distance and its clamps, F's one-second framing landing at four radii with the body as the origin, Space leaving the focus and a drag keeping it, the button routing (right-drag orbits; a panel press starts nothing; a world press keeps its gesture across a panel), the near plane, and the flight zoom staying centred on the ship |
 | `ThrustVectorTests` | the thrust arrow points along the commanded acceleration rather than the velocity, hides at zero and below-threshold thrust, keeps its full apparent length as the camera distance doubles and scales that length with the throttle, shrinks a coast trim below a pixel, hides and returns with the ship marker, the marker's long axis following the direction of travel, and its 10 px orrery size growing to 56 px as the camera closes |
-| `DrawingRulesTests` | the 4.5 px marker minimum and true-scale override, the viewport angular conversion, the Sun/planet/station always-on labels, the 2-million-km moon and 200,000-km asteroid windows, the selection always labelling, the 3 px line width at every zoom, proportional to camera distance and resolution-independent; the bounded width: the far arc holding 2 px, the near arc capped at the line's own look-at width, a vertex at or behind the camera having no width, a thinner line not being inflated, both real line renderers carrying a width key per vertex, a zoomed-in curved route staying between 2 and 3 px, and the camera-plane clip keeping the near-plane crossing and the longest of two visible runs; and Mercury warm, Neptune cool, eight distinct planet colours in orbital order |
+| `DrawingRulesTests` | the 4.5 px marker minimum and true-scale override, the viewport angular conversion, the Sun/planet/station always-on labels, the 2-million-km moon and 200,000-km asteroid windows, the selection always labelling, the 3 px line width at every zoom, proportional to camera distance and resolution-independent; the bounded width: the far arc holding 2 px, the near arc capped at the line's own look-at width, a vertex at or behind the camera having no width, a thinner line not being inflated, both real line renderers carrying a width key per vertex, a zoomed-in curved route staying between 2 and 3 px, and the camera-plane clip keeping the near-plane crossing, the longest of two visible runs on an open line, and a closed loop kept whole across its seam with the seam in view; and Mercury warm, Neptune cool, eight distinct planet colours in orbital order |
 | `SceneFlightTests` | the scene's frame loop: clock, warp cap, session advance, clamp; the full Gateway→Mars acceptance flight and three orbits |
 | `BootstrapSmokeTests` | the real composition root: `Awake` builds the world and the camera rig, Go To wires the flight and the trajectory line, cancel and reset behave, the debug jump is refused in flight, a plot draws the preview and arrival ghost without flying and eases the camera to the whole route, the route draws one coloured line per arc with same-type shades and the arrival-style switch redraws the conic and hybrid palettes, the dash period holds across dashed arcs of different lengths, the 64-step trip-time slider requests a retime through the real HUD, holds the handle and the previous full-field preview while the plan lags, publishes the finished plan on the main thread without moving the ship, Begin replans at the current date, the clock runs while idle so a preview can age, discard leaves the ship alone, one wheel gesture through the rig reaches the 12-billion-km ceiling and returns to the exact remembered angle, one wheel gesture eases through the frame loop instead of snapping, the Mars acceptance — select, plot, Begin — arrives on the parking orbit and re-captures the arrival framing distance through the bootstrap's own frame loop, with the destination framing taking over between ten and two Mars radii, the profile acceptance — plot, Begin, and arrive on the conic parking orbit through the same frame loop — the station acceptance — Gateway from Ares Junction plots, draws its arcs and arrival ghost, and begins the flight — the composition root owning the loaded trade session (four commodities, eight markets, a 40 m³ empty hold), plus the frame loop dropping a frame until the model, clock, and renderer exist and skipping a body view destroyed mid-teardown |
 | `InputMappingTests` | the explicit digit table (`1`–`9` → indices 0–8, `0` → 9), Space as the camera home and `P` as pause, `F` as the camera-only focus and `J` as the debug jump, every other hotkey toggle, the highest-digit rule, `WASDQE` axes, Shift ×10 and Ctrl ×0.1, comma/period speed steps, the legacy 0.1 mouse sensitivity, macOS ≈ 1 and Windows 120 → 1 scroll normalisation, the screen-to-picking pointer flip, the 4 px click slop that separates a click from a drag, and null devices returning neutral values |
@@ -282,6 +282,7 @@ invocation (`-testPlatform PlayMode`) with its own log and results file.
 | `RouteListCaptureTests` | carries only the `capture` category: plots Gateway → Mars through the real panel, asserts the three-row route list with Fastest selected and the trip-time control below it, then writes `Screenshots/route-list.png` (or `ROUTE_LIST_CAPTURE_DIR`). Evidence for the list's layout, not a gate |
 | `FlightChaseCaptureTests` | carries only the `capture` category: begins Gateway → Mars through the bootstrap and writes `flight-chase.png` six real seconds in, then `flight-arrival.png` on the final approach. Evidence for the chase pose and the warp curve, not a gate |
 | `PlanetIconCaptureTests` | carries only the `capture` category: writes `planet-icons.png` from above the ecliptic with the inner system's medallions in place, then `planet-icons-saturn.png` from 3 AU out, where the ring plane is the whole identity of the icon. Evidence for the icon art, not a gate |
+| `OrbitSeamCaptureTests` | carries only the `capture` category: puts the camera 1,000 units inside Mars's periapsis looking outward along the radius and leaves only Mars's orbit enabled, so the ellipse's sample seam sits at the centre of the frame, then writes `orbit-seam.png` into `ORBIT_CAPTURE_DIR`. Evidence for the closed-loop clip, not a gate; the file still maps to `playmode` for `--changed` |
 
 The deterministic step comes from the same `DeltaTimeSeconds` seam: the PlayMode
 setup supplies one second per frame at 1×. That keeps a preview, its retime, and
@@ -334,6 +335,13 @@ its ring plane is what the art has to get right. Both need the screen size to
 match the capture target, so each clears its file from a previous run before
 it starts: a stale PNG would look like a successful screen capture and skip the
 canvas fallback.
+
+`OrbitSeamCaptureTests` writes `orbit-seam.png` into `ORBIT_CAPTURE_DIR`: it
+stands the camera 1,000 units inside Mars's periapsis, looking outward along the
+radius, and leaves only Mars's orbit enabled, so the ellipse's sample seam falls
+in the middle of the frame. It is the clip's before/after evidence: with the
+closed-loop walk the arc crosses the frame, and with the longest-run rule it
+stopped at the seam.
 
 `DepartureSplitCaptureTests` and `StationDepartureSplitCaptureTests` are the
 split's evidence: both dock at Gateway at the epoch, plot through the real
@@ -751,10 +759,13 @@ them, a thinner line not being inflated, and resolution independence; both real
 line renderers are checked for a width key per vertex, and a curved route with
 the camera 800 units from its midpoint is checked to stay between 2 and 3 px with
 every interior vertex in front of the camera. `LineCameraClip` has direct tests
-for the interpolated near-plane crossing and for keeping the longer of two
-visible runs. The planet palette is anchored on Mercury `#FFA347` (warm orange)
-and Neptune `#B76BED` (cool purple), with eight distinct samples in orbital
-order.
+for the interpolated near-plane crossing, for keeping the longer of two visible
+runs on an open line, and for a closed loop whose seam sits inside the visible
+half, where the whole arc must survive. An orbit-line test cuts Earth's ellipse
+with the camera plane, puts the seam in front of the camera, and counts the
+drawn vertices against the in-front samples. The planet palette is anchored on
+Mercury `#FFA347` (warm orange) and Neptune `#B76BED` (cool purple), with eight
+distinct samples in orbital order.
 
 The route preview uses the same Gateway→Mars plan, 4.44 days: the staleness
 window is `PreviewStaleFraction = 0.01` of the flight, about 3,836 s
