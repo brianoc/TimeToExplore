@@ -13,7 +13,7 @@ bundle-relative paths that stay valid when a document moves.
 
 # Every session
 
-* [Working agreement](/working-agreement.md) — do all work in a linked worktree and keep `main` for merges and human testing; update the docs as changes happen; add tests for every new feature or piece of work; keep the live handoff current while a plan is in progress and clear it when done; publish `main` only once the person confirms the result; finish with screenshots, or a short video when motion matters, in the chat.
+* [Working agreement](/working-agreement.md) — do all work in a linked worktree and keep `main` for merges and human testing; update the docs as changes happen; add tests for every new feature or piece of work; have every commit reviewed by a fresh-context reviewer before it exists; keep the live handoff current while a plan is in progress and clear it when done; publish `main` only once the person confirms the result; finish with screenshots, or a short video when motion matters, in the chat.
 
 # Start here
 
@@ -58,6 +58,7 @@ bundle-relative paths that stay valid when a document moves.
 * [Testing and verification](/technical/testing.md) — the check suite, how to pick the narrowest gate, the EditMode and PlayMode test matrices, and numerical reference values.
 * [Driving the Editor from the CLI](/technical/editor-automation.md) — the Pipeline package and the `unity` CLI: reading the open Editor's state, the edit and recompile loop, and the second instance a `check.sh` run adds.
 * [Working in a worktree](/technical/worktrees.md) — one agent, one branch, one worktree; setup, verification, merge hotspots, and cleanup.
+* [Code review](/technical/code-review.md) — every commit carries a review from a fresh-context reviewer before it exists: the loop, the reviewer's brief, the dispositions, the `Review:` line, and the hook that enforces it.
 * [Data schema](/technical/data-schema.md) — the catalogue format, units, and generation pipeline.
 * [Planet appearance](/technical/planet-appearance.md) — the albedo maps, their import settings and attribution, the detail gates that swap a flat marker for the map and the rim-glow atmosphere shell, and why scattering waits.
 * [Rendering at solar scale](/technical/rendering-scale.md) — ship-relative rendering, camera range, and marker sizing.

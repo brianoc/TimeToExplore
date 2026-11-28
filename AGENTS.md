@@ -3,7 +3,8 @@
 **Every session:** read [the working agreement](Docs/working-agreement.md)
 first. The rules, in short: do all work in a linked git worktree and leave
 `main` for merges and human testing; update the docs as changes happen; add
-tests for every new feature or piece of work; keep `HANDOFF.md` live only while
+tests for every new feature or piece of work; **have every commit reviewed by a
+fresh-context reviewer before it exists**; keep `HANDOFF.md` live only while
 a plan is in progress — clear it when the plan is done; publish `main` only
 once the person confirms the result; and finish with screenshots of the result,
 or a short video when motion or interaction is what changed, in the chat.
@@ -79,6 +80,28 @@ and not a source of design truth. While a multi-step plan is in progress:
 When the plan is complete, clear it back to a short "no active handoff" stub in
 the same commit as the final step. History stays in `Docs/log.md`; reasoning
 stays in the concepts and ADRs.
+
+## Review is part of done
+
+A green gate proves the change still passes; it does not prove the change is
+right. [Code review](Docs/technical/code-review.md) is rule 8:
+
+1. Run the gate that covers the change, then stage everything (`git add -A`).
+2. Dispatch a reviewer sub-agent with fresh context. Give it the staged diff,
+   the step it implements, and the concepts the change edits. It reads; it does
+   not edit.
+3. Resolve each finding — fixed, declined with a reason, or deferred to a named
+   follow-up — and fold the fixes into the same commit.
+4. Commit with a `Review:` line: `Review: no findings`, or the counts and any
+   declined item. Merges of reviewed commits and reverts are the only exempt
+   commits.
+5. In a caretaker run, the caretaker checks for that line before dispatching the
+   next step, and sends a step with a missing line or a declined blocking
+   finding back to the same sub-agent.
+
+`tools/install_git_hooks.sh` installs a `commit-msg` hook that refuses a
+non-merge commit without the line. Run it once per clone; worktrees share the
+setting.
 
 ## OKF rules to preserve
 
