@@ -45,6 +45,10 @@ which window, how much delta-v to spend, and what to abandon if the plan changes
 
 **Contract → plan → burn/coast → arrive → dock → deliver → refuel → contract.**
 
+Story direction (high level): a rags-to-riches arc with ship upgrades, a cheap
+thrown-together starter ship, and a starting system around Saturn. See
+[Ship and story](/vision/ship-and-story.md).
+
 The loop is deliberately quiet. Tension comes from finite resources and orbital
 geometry, not from enemies. A missed window or a bad fuel estimate is the
 antagonist.
