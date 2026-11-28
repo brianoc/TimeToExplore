@@ -4,7 +4,7 @@ title: Burn–coast–burn trips
 description: The shipped trip profile that burns hard, coasts fast, and brakes into orbit, built from the four existing arc ingredients.
 tags: [simulation, navigation, trajectory, propulsion, planning]
 status: accepted
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T11:00:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
 ---
 
 # The trip
@@ -15,7 +15,10 @@ hold at its hold point. The ship:
 1. breaks out of its parking orbit and climbs ballistically to escape,
 2. burns hard for a while and builds speed,
 3. coasts with the drive off, still travelling fast,
-4. flips and burns hard to slow down,
+4. flips and burns hard to slow down — or, when the coast arrives slower than the
+   target's frame, to **add** speed: the second burn may accelerate, and the
+   variant is automatic ([the second burn may
+   accelerate](#the-second-burn-may-accelerate)),
 5. drops into the target's parking orbit, or matches the station's velocity at
    its hold point.
 
@@ -719,6 +722,218 @@ is the previous profile's measurement and was not re-profiled in step 1. The fas
 peak tracks the full-field peak closely because the break is short and the
 departure body dominates; inside the 5% screen the full field decides, which is
 why the near-limit reports are 9.7000 m/s² at 1 g and 2.9467 at 0.3 g.
+
+# The break cap and the Jupiter diagnosis (2026-11-28)
+
+The break solve grows its duration until the quintic's peak falls to the
+commanded acceleration. When no duration crosses, it returns the **trip cap** it
+was given, and the refusal then reports the whole trip as the break. That
+happened for every Jupiter departure: at 200 d the break came back at
+**17,272,610 s (1,357 turns)** of the parking orbit, and at 400 d at
+**34,552,610 s (2,715 turns)**, so the message read “the break alone needs
+399.91 d” rather than naming a break.
+
+The plan for Phase 4 proposed capping the solve at a fraction of the parking
+period. Measurement says that is wrong for existing plans. **An honest forced
+break sweeps more than one turn**: the Mars 54.32469 d floor's 13 km/s climb
+breaks for **18,306 s, 2.478 turns**, and the matrix's longest existing climb
+breaks for **10.44 turns**. A half-period cap moves the Mars floor; a cap above
+10.44 turns does not prevent wrapping. Wrapping is not what fails: with
+`BreakEndpoint`'s rotation forced to zero, Jupiter still returns the trip cap,
+because the conic parking orbit at **80,400 km** sits in **19.6 m/s²** of gravity
+against a **9.7 m/s²** drive. No break duration can bring that quintic below the
+drive, so the grid cannot fix it either: 16 km/s already fits Jupiter → Earth's
+200 d escape conic at about 34 d, and a larger excess raises the break's speed
+change and its peak.
+
+What shipped is narrower and preserves every plan:
+
+* the solve keeps its whole-trip cap, so an honest break of any length is
+  returned unchanged;
+* when the solve never crosses, the build **refuses** and reports a break
+  bounded to **half the ship's parking period** (`BreakPeriodFraction = 0.5`).
+  Jupiter's Jupiter → Earth 200 d reason now says the break stays above the
+  9.700 m/s² drive after **0.07364 d**, not 199.91 d;
+* the split's rank-only cost rejects a candidate whose break did not cross, so
+  the search cannot choose a v∞ whose break is unflyable. This is what keeps
+  the bounded refusal from turning into a plan that quietly flies a shortened
+  break.
+
+The `CoastRefusal` is **`Thrust`**, not `Climb`: the trip has time for the climb;
+the drive cannot fly the break.
+
+# The powered climb (2026-11-28)
+
+A giant planet is the one departure the ballistic model cannot fly. Jupiter's
+conic parking orbit sits at **80,400 km** in **19.6 m/s²** of gravity against a
+**9.7 m/s²** drive, so no quintic break can bring its peak under the level. The
+second departure model replaces the break and the escape conic with **one finite
+burn**: prograde along the instantaneous velocity, at the commanded level,
+integrated through the summed field from the parking state to the handover
+ceiling (`1.02 × SOI`). The burn's duration is its radius crossing. Its end state
+is the departure burn's start state, exactly as the conic's ceiling state is on
+the ballistic path; the departure burn, the coast, the approach, the brake and
+the capture are the ones the profile always flies.
+
+The climb is **refusal-gated**: it runs only after the ballistic build refuses
+for want of thrust, only when the drive is weaker than the local gravity at the
+parking radius, and only at 1 g or above. Every body the break can lift keeps the
+shipped departure. The arc is a `FiniteBurnArc` under the new
+`FlightPhase.Climb`, so the legend draws it as a fixed burn, the flight report
+adds a **Powered climb** row, and the autopilot flies it with no new path.
+Because a finite burn's measured peak is its commanded acceleration, the
+climb's peak is the level by construction.
+
+Measured at the epoch from Jupiter's conic parking orbit at 1 g, `Jupiter →
+Earth` at 200 d plots **200.00000 d, 1,936,522.2 m/s, 9.7000 m/s² peak, 8 arcs,
+319 km**, with the climb at **98,986.4 s (1.1457 d)**. Before the change the same
+probe refused `Thrust` with the bounded break. The 400 d probe still refuses on
+the short-way transfer angle (49.4°), not on the departure. The matrix goes from
+**36 plots / 20 refusals** to **39 / 17**; the three cells that flip are Jupiter's
+1 g retries, and no other cell moves. The model, its gates and its limits are in
+[The powered climb](/simulation/powered-climb.md); the decision is
+[ADR-030](/decisions/adr-030-powered-climb.md).
+
+# The typed refusal
+
+A plan that cannot be built carries two answers: the sentence a person reads and
+a class a search branches on. `TrajectoryPlan.InfeasibleReason` keeps the
+sentence for the HUD and the flight report, unchanged. `TrajectoryPlan.Refusal`
+returns a `CoastRefusal`, and `CoastRefusalInfo` carries the numbers the
+diagnostics print beside it.
+
+| Class | What refused |
+|---|---|
+| `ShortWayGeometry` | the short-way Lambert transfer is not prograde (no transfer short of 180°), or the burn-only/short-coast seam has no geometry |
+| `BrakeDirection` | the coast arrives slower than the target's frame, so the crossing needs an acceleration rather than a brake |
+| `Approach` | the arrival planetocentric leg cannot reach the handover ceiling, or the brake starts past the approach's periapsis |
+| `Climb` | the escape climb or the break does not fit the trip's time, or the escape conic has no ceiling crossing |
+| `Thrust` | an arc needs more thrust than the drive has |
+| `TimeBudget` | the trip time leaves no room for the coast or the climb; a build that could not place its arcs in the requested time |
+| `None` | the plan is feasible |
+
+`CoastRefusalClassifier` is the only code that reads a refusal sentence, so the
+mapping lives in one place and a new branch reads the class instead of the
+prose. A refusal that carries a
+Lambert rejection also carries its **transfer angle** in radians; a climb
+refusal carries the **available** and **needed climb** seconds. Both are null
+when the family does not measure them.
+
+`tools/dotnet-bench.sh --probe-from … --probe-to … --probe-days … --probe-level …`
+prints the class, the three numbers and the second burn's sense on its own line
+beside the reason, and a plan's flight time, delta-v, peak, arc count and
+clearance above it:
+
+```
+  full  feasible True  flight 35.00000 d, delta-v 105152.2 m/s, peak 2.9420 m/s2, 9 arcs, clearance 303 km, 250 ms
+        class: None, transfer angle -, available -, climb -, second burn Accelerate
+class: ShortWayGeometry, transfer angle 0.0998 rad, available -, climb -
+class: Climb, transfer angle -, available 34552610 s, climb 34552610 s
+```
+
+The matrix's JSON gains `refusal` and `retryRefusal`, so a refused cell is
+classified without parsing its reason. Phase 1 of [the route-options
+plan](/production/route-options-plan.md) branches on
+`CoastRefusal.BrakeDirection` (see [the second burn may
+accelerate](#the-second-burn-may-accelerate)); Phase 2 branches on
+`ShortWayGeometry` (see [the geometry seed](#the-geometry-seed)). The successful
+short-way deceleration path is unchanged, and every plan the default path returns
+is bit-identical.
+
+# The geometry seed
+
+A short-way geometry refusal is often a **timing** fault, not a route the
+profile cannot fly. The coast's Lambert solve wants the target 0–180° ahead of
+the departure point about the ecliptic pole; when the floor search's last probe
+finds it behind, growing the duration by 20% does not move the target's phase
+into the window any faster than the window arrives. Mars → Earth is the small
+case: every probe to the 38.84 d growth cap is retrograde, while a trip from
+about 54 d onward plots. Earth → Saturn is the large one: the next window is
+years away and chasing it would be a long build with no plan to show.
+
+The refusal path therefore runs one cheap scan, and only for this class:
+
+* `ShortWayWindowScan` samples the target at **64** arrival dates across one
+  target orbital period, starting one sample past the duration the search last
+  asked for. The short arc is prograde when
+  `Dot(Cross(departurePosition, targetPosition), Up) > 0`; a pair within
+  `NearCollinearSine = 1e-3` of collinear is rejected. Each sample is one
+  `ComputeState`; no plan is built.
+* If the first window is inside the search's growth cap, the **same**
+  `SearchFloor` bracket is seeded at the window duration times
+  `GeometrySeedMargin = 1.05`, then grows, walks down, bisects and certifies as
+  it always does. The 5% margin is measured: the crossing alone is not enough
+  (54 d refuses for Mars → Earth, and the 55.96 d sample seeds 58.76 d, whose
+  walk-down finds the 54.32 d floor). The cap is the growth loop's reach from
+  the last requested duration — `max(estimate × 1.2, 1 s) × 1.2¹²` — so a
+  window beyond it is reported rather than chased.
+* If the window is beyond the cap, or the seeded search still refuses, the
+  original refusal is returned unchanged with
+  `TrajectoryPlan.NextWindowJulianDate` and
+  `TrajectoryPlan.NextWindowKind = ShortWayGeometry`. A feasible plan carries
+  `None`. The flight report says **next short-way window: &lt;date&gt;** beside
+  the refusal; it does not promise a plan.
+
+Measured at the epoch in the plain .NET harness, from the planet's conic parking
+orbit:
+
+| Route | Level | Seed | Coast floor | Δv | Arcs | Clearance |
+|---|---:|---:|---:|---:|---:|---:|
+| Mars → Earth | 0.3 g | 58.76 d | 54.32469 d | 97,157.7 m/s | 9 | 319 km |
+| Neptune → Venus | 1 g | 198.06 d | 185.81001 d | 981,499.9 m/s | 8 | 303 km |
+
+Earth → Saturn's next window is **2030-05-14 02:43** (1,276.67 d after the
+epoch), beyond the 1,071.86 d cap, so its geometry refusal stands with the date.
+The matrix flips five cells and leaves every existing plot at its old level and
+floor; the flips, the remaining windows and the cap are in [the geometry
+scan](/technical/planning-performance.md#the-geometry-scan-2026-11-27).
+
+# The second burn may accelerate
+
+A coast can arrive **slower** than the target's frame. That crossing does not
+want a brake; it wants a second burn that adds speed, and the profile used to
+refuse it with `CoastRefusal.BrakeDirection`. The refusal was never about the
+arc type. The second burn already holds a **fixed inertial direction** the pin
+solves, and `FiniteBurnArc` already supports a non-retrograde direction. The
+refusal came from the **seed basin**: the pin starts the burn retrograde, and a
+prograde answer lies outside the basin that seed opens.
+
+The profile therefore has one automatic variant, and it changes two things:
+
+* the pin's **start state**: the second burn is seeded **prograde**, along the
+  arrival velocity, instead of retrograde; and
+* the **deceleration guard**, the pin's test that the settled direction opposes
+  the velocity the burn starts with, is suspended for that one build.
+
+Everything else is the shipped profile. The trip is still burn–coast–burn with
+the short break, the escape conic, the split's departure burn, the Lambert
+coast, the planetocentric approach and the conic or hybrid capture. The variant
+is built full-field, measured, and gated by the same 1 km / 1 m/s chain; its
+clearance, peak and delta-v are the measured ones, and it takes no pin seed,
+because a seed belongs to the deceleration basin.
+
+The variant is **automatic, not a choice**. `PlanAtDuration` runs the default
+build first; only a `BrakeDirection` refusal starts the variant, and only a
+feasible variant replaces the refusal. `PlanFastest`, `Plan`, the floor search,
+the window probes and the default `Build` never build it, so every successful
+plan and every matrix cell is unchanged. It is not a player setting and never a
+route row.
+
+`TrajectoryPlan.SecondBurnSense` carries `Brake` or `Accelerate`. It is measured
+from the direction the pin settled on against the velocity the burn starts with,
+so the fixed direction stays the authority, and the arc's `IsRetrograde` agrees
+with it (`false` when accelerating). The flight report uses it for the words
+only: the drive row says **Second burn** and the phase label says `second burn`
+when it accelerates, and both stay **Brake** / `brake` when it decelerates. A
+station's terminal burn is still **Match**.
+
+Measured at the epoch from Mercury's conic parking orbit at 0.3 g, both refused
+with `BrakeDirection` before this change:
+
+| Crossing | Flight time | Total Δv | Peak | Arcs | Clearance |
+|---|---:|---:|---:|---:|---:|
+| Mercury → Venus, 35 d | 35.00000 d | 105.152 km/s | 2.9420 m/s² | 9 | 303 km |
+| Mercury → Earth, 60 d | 60.00000 d | 113.396 km/s | 2.9420 m/s² | 9 | 319 km |
 
 # The floor after the pin
 

@@ -609,6 +609,25 @@ namespace TimeToExplore
         }
 
         /// <summary>
+        /// Select a row of the route list and draw the plan it publishes. The
+        /// session owns the selection; the fastest row publishes at once and its
+        /// plan is redrawn here, while the cheapest row's plan lands from the
+        /// worker and is drawn by <see cref="ApplyPreviewIfReady"/>. The camera
+        /// is deliberately not touched: a row is a choice, not a new framing.
+        /// </summary>
+        public bool SelectRoute(RouteKind kind)
+        {
+            if (Flight == null || !Flight.SelectRoute(kind)) return false;
+
+            // A cheapest selection that is still building leaves the previous
+            // plan on screen; drawing it again is a no-op. A synchronous
+            // fastest publication must reach the line in this click's frame.
+            if (Flight.Preview != null && Flight.Preview.IsFeasible)
+                ShowPlan(Flight.Preview, Model?.Get(Flight.Preview.TargetId));
+            return true;
+        }
+
+        /// <summary>
         /// Ask for the plotted route to be re-timed to a requested flight time.
         /// The request is queued; the session's worker builds it with its own
         /// planner and the HUD publishes it through

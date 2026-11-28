@@ -4,7 +4,7 @@ title: Testing and verification
 description: The automated checks agents and humans run before calling work done.
 tags: [technical, testing, unity, verification]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:09:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:15:00Z }
 ---
 
 # One command
@@ -230,7 +230,7 @@ because Unity test assemblies cannot reference the predefined
 | `TransferConicTests` | the entry radius (the sphere of influence or the handover floor), an inbound coast to a low periapsis, the fall shortening as the entry radius comes in (Uranus 117.1323 d from the sphere against 0.02153 d from the 38,643.0 km floor) and as the entry speed rises (0.00623 d at 50 km/s), the periapsis capture burn being set by the entry speed and not the entry radius (6.3691 km/s at 5 km/s from either radius, 39.0952 at 50 km/s), the capture plane and prograde direction, the retrograde periapsis and prograde apoapsis burns, the conic parking radius below the gravity ceiling, and invalid geometries reported rather than built |
 | `FiniteBurnTests` | a constant-magnitude arc starting exactly at its state, accelerating at the fixed level opposite the velocity, the time mapping being the identity, matching the standalone RK4 simulation, the radius-crossing solver matching a post-hoc simulation, and meeting the plan's sagitta tolerance; a full-field burn crossing the sphere of influence matching an independent 20,000-step RK4 of the same field and thrust, its acceleration at a sample being the field plus the thrust rather than the two-body value, a short local burn agreeing with the two-body burn, and the reference body being a label (one inertial path, two local decompositions differing by exactly the two bodies' states); the hybrid capture solver on Venus, Earth, Mars, Jupiter, Saturn, and the Moon with a safe injection radius, the trim landing on the exact transfer ellipse, the circularisation leaving a circular parking orbit, a stronger burn leaving a smaller trim, and the conic parking radius at 0.3, 0.5, and 1.0 g |
 | `HandoverBandTests` | the handover band the fixed burns hand over inside: the floor scaling as `1/sqrt(a)` when halved (Earth and Jupiter unclamped, and Mercury's gravity floor under a clamped band), the ceiling being exactly `1.02 × SOI` per body and moving per body (Mercury 114,658.2 km against Uranus 52,795,223.9 km), the departure endpoint being the ceiling and the arrival endpoint the floor, the clamped floor sitting at or above the surface clearance on every planet, moon, and asteroid at 0.3 g and 1 g (Mercury and Mars at 1 g are the named cases, their gravity floors below the surface), the exactly three catalogue bodies whose band is empty at every level (Phobos, Deimos, Proteus) reported with the floor, the clamp, and the ceiling in the reason and refused by the planner before a chain is built, and the body-clearance gate accepting a 1 g burn that crosses Earth's sphere while clearing the planet by 821,258 km and refusing a 30 s burn 60 km up that grazes the surface |
-| `BurnCoastBurnTripPlannerTests` | the nine-arc profile — short quintic break, ballistic escape conic, prograde finite departure burn, Lambert coast, planetocentric approach, brake, conic capture — with the break ending at the parking radius on the ship's own prograde tangent at escape speed and the escape conic reaching the 1.02 × SOI ceiling (Mercury 14.1 d at 1 g), the break peaking at the commanded level, the break staying short across trip times (Mars 30/40/50 d), the departure burn sized from the velocity change rather than a time share, the handover flown rather than impulsive, the capture chain entering at the arrival handover floor (Uranus 1 g 400 d: 38,643.0 km, a 1,860.2 s fall, a 6.369 km/s periapsis burn, every seam inside 1 km and 1 m/s), the coast ending on the target's handover ceiling (52,795,223.9 km at Uranus, within 10 m) with the planetocentric approach falling from it (7.623 d, 52.8 million km → 361,329 km, no burn, periapsis 83,919 km) and the short Mercury trip keeping eight arcs because its brake starts outside the ceiling, the brake spending the rest of the handover, continuous position and velocity at every seam, every fixed burn clearing the body it works near, a flown arrival on the conic parking orbit and its three-orbit hold, a slow crossing closing cheaply (200 days to Mars at 11.1 km/s with a 27.2-hour approach) with the slow end set by the 175.6° coast, a time without a prograde short transfer rejected with its 180° reason, and the hybrid arrival keeping all three burns at the level; the two-tier break search — the fast departure-body-only peak against the full-field plan peak on Mercury 14.1/16 d and Mars 20/90 d, the reported break peak at the commanded level, the 5% screen certifying a near-limit fast peak with the full field and never accepting a full-field over-thrust break, and the just-below floors still rejected; every burn in a reported plan integrating the summed field (its acceleration is the field plus the thrust, the non-Sun term is there at each burn, and a Sun-only field moves the plan), the hybrid capture's injection burn included; the floor search returning a real full-field chain inside the drive; the six re-measured fixed-duration anchors (Mars 0.3 g 90 d 38.5411, Uranus 1 g 400 d 178.7042, Mars 0.3 g 20 d 244.9177, Mars 0.3 g 18 d 276.0994, Mercury 1 g 16 d 282.7939, Uranus 1 g 60 d 1,110.4293) and the three old sub-floor anchors now buildable (Mercury 1 g 8 d 526.7435, Mars 0.3 g 10 d 567.752, Uranus 1 g 35 d 1,951.8556); the departure-burn-to-coast seam on Uranus 60 d at 1 g; the floor plan at Uranus/Mars/Jupiter 0.3 g being certified against a probe; the Mars 0.3 g floor; the full-blast minimums and their seven-arc no-coast shape, the coast-floor fallback at Uranus, and the short coast filling every duration from the minimum to the floor at Mercury 1 g, Mars 0.3 g and Jupiter 0.3 g; the propellant ordering (the fast end spends more); the Mars 300 km orbit departure to Earth and the Moon at 60/90/120 d (short quintic break, ballistic Mars-centred escape, the measured 73.819/47.517/34.509 and 75.967/47.223/33.185 km/s bands, the monotone 120 < 90 < 60 d trade, exact arrival and closed seams); and the impulsive-escape sanity (the break's spend is above `v_esc − v_circ` and within 4× of it — 2.02× from the Mars 300 km orbit and 2.98× from Gateway — and never hundreds of km/s) |
+| `BurnCoastBurnTripPlannerTests` | the nine-arc profile — short quintic break, ballistic escape conic, prograde finite departure burn, Lambert coast, planetocentric approach, brake, conic capture — with the break ending at the parking radius on the ship's own prograde tangent at escape speed and the escape conic reaching the 1.02 × SOI ceiling (Mercury 14.1 d at 1 g), the break peaking at the commanded level, the break staying short across trip times (Mars 30/40/50 d), the departure burn sized from the velocity change rather than a time share, the handover flown rather than impulsive, the capture chain entering at the arrival handover floor (Uranus 1 g 400 d: 38,643.0 km, a 1,860.2 s fall, a 6.369 km/s periapsis burn, every seam inside 1 km and 1 m/s), the coast ending on the target's handover ceiling (52,795,223.9 km at Uranus, within 10 m) with the planetocentric approach falling from it (7.623 d, 52.8 million km → 361,329 km, no burn, periapsis 83,919 km) and the short Mercury trip keeping eight arcs because its brake starts outside the ceiling, the brake spending the rest of the handover, continuous position and velocity at every seam, every fixed burn clearing the body it works near, a flown arrival on the conic parking orbit and its three-orbit hold, a slow crossing closing cheaply (200 days to Mars at 11.1 km/s with a 27.2-hour approach) with the slow end set by the 175.6° coast, a time without a prograde short transfer rejected with its 180° reason, and the hybrid arrival keeping all three burns at the level; the two-tier break search — the fast departure-body-only peak against the full-field plan peak on Mercury 14.1/16 d and Mars 20/90 d, the reported break peak at the commanded level, the 5% screen certifying a near-limit fast peak with the full field and never accepting a full-field over-thrust break, and the just-below floors still rejected; every burn in a reported plan integrating the summed field (its acceleration is the field plus the thrust, the non-Sun term is there at each burn, and a Sun-only field moves the plan), the hybrid capture's injection burn included; the floor search returning a real full-field chain inside the drive; the six re-measured fixed-duration anchors (Mars 0.3 g 90 d 38.5411, Uranus 1 g 400 d 178.7042, Mars 0.3 g 20 d 244.9177, Mars 0.3 g 18 d 276.0994, Mercury 1 g 16 d 282.7939, Uranus 1 g 60 d 1,110.4293) and the three old sub-floor anchors now buildable (Mercury 1 g 8 d 526.7435, Mars 0.3 g 10 d 567.752, Uranus 1 g 35 d 1,951.8556); the departure-burn-to-coast seam on Uranus 60 d at 1 g; the floor plan at Uranus/Mars/Jupiter 0.3 g being certified against a probe; the Mars 0.3 g floor; the full-blast minimums and their seven-arc no-coast shape, the coast-floor fallback at Uranus, and the short coast filling every duration from the minimum to the floor at Mercury 1 g, Mars 0.3 g and Jupiter 0.3 g; the propellant ordering (the fast end spends more); the Mars 300 km orbit departure to Earth and the Moon at 60/90/120 d (short quintic break, ballistic Mars-centred escape, the measured 73.819/47.517/34.509 and 75.967/47.223/33.185 km/s bands, the monotone 120 < 90 < 60 d trade, exact arrival and closed seams); and the impulsive-escape sanity (the break's spend is above `v_esc − v_circ` and within 4× of it — 2.02× from the Mars 300 km orbit and 2.98× from Gateway — and never hundreds of km/s); and the **powered climb** — the Jupiter 1 g 200 d plot and its 1,936,522.2 m/s, 9.7000 m/s², eight arcs and 319 km, the climb's 1.1457 d to the 1.02 × SOI ceiling, the commanded peak and `a × T` spend, the absent break and escape, the report words, the ballistic refusal with the fallback off, and the Mars/Uranus/station gates that keep the shipped break |
 | `OrbitCameraTests` | pitch clamp, yaw wrap, zoom limits, shortest turn, slew rate, distance easing, a zoom request that eases over many frames and lands exactly, placing a distance cancelling a pending request, a zero-length frame completing the zoom, the near-clip rule, and the home transition (one second of smoothstep, exact endpoints, a zero-duration landing, and cancellation) |
 | `RouteFramingTests` | the bounding frame containing every sampled route point and the arrival ghost, the projected fit and its 12% margin being tighter than the bounding sphere, the route plane's normal and its 18° tilt, a straight route seen side-on rather than along it, the shortest-turn/log-distance transition's midpoints and exact endpoints, the rig easing the whole route on screen and landing the look-at on its centre, a wheel, drag, or Space cancelling the move, and a degenerate route leaving the view alone |
 | `CameraRigTests` | the auto-framing distance at arrival and in cruise, the clamps, the follow flags, the captured-once framing distance and its arrival re-capture, the slew-rate turn when the framing target changes, the shared 3 px line width staying a sliver of the distance, the zoom-out-and-back pose round trip, the wheel tween and the 12-billion-km ceiling, the cursor anchor's projected NDC on every frame of a real off-centre zoom, the anchor surviving after the tween, Space's one-second home with the remembered angle, a wheel or drag cancelling it, the body-focus angles agreeing with the aim, the four-radius focus distance and its clamps, F's one-second framing landing at four radii with the body as the origin, Space leaving the focus and a drag keeping it, the button routing (right-drag orbits; a panel press starts nothing; a world press keeps its gesture across a panel), the near plane, and the flight zoom staying centred on the ship |
@@ -278,6 +278,7 @@ invocation (`-testPlatform PlayMode`) with its own log and results file.
 | `BodyCaptureTests` | carries only the `capture` category: parks the ship beside Earth, Mars, Jupiter, Saturn, and the Moon, frames each through the live view camera, and writes `body-*.png` into `BODY_CAPTURE_DIR`. Evidence for a look change, not a gate |
 | `BodyFocusCaptureTests` | carries only the `capture` category: writes `focus-before.png` from the ship view with Mars selected, `focus-first.png` on the cut's first frame, and `focus-after.png` from the focused frame at four radii. Evidence for the origin switch, not a gate |
 | `FullBlastCaptureTests` | carries only the `capture` category: plots Gateway → Mars through the real panel, asserts the window is **6.66965–21.50253 d** with a seven-arc no-coast minimum, retimes one slider step and asserts the short coast builds, then writes `full-blast.png`. Evidence for the left end, not a gate |
+| `RouteListCaptureTests` | carries only the `capture` category: plots Gateway → Mars through the real panel, asserts the three-row route list with Fastest selected and the trip-time control below it, then writes `Screenshots/route-list.png` (or `ROUTE_LIST_CAPTURE_DIR`). Evidence for the list's layout, not a gate |
 | `FlightChaseCaptureTests` | carries only the `capture` category: begins Gateway → Mars through the bootstrap and writes `flight-chase.png` six real seconds in, then `flight-arrival.png` on the final approach. Evidence for the chase pose and the warp curve, not a gate |
 
 The deterministic step comes from the same `DeltaTimeSeconds` seam: the PlayMode
@@ -308,7 +309,10 @@ default). `BodyFocusCaptureTests` writes the `focus-before.png`,
 `focus-first.png` and `focus-after.png` frames across the render-origin switch. `FullBlastCaptureTests` writes
 `full-blast.png` with the Mars window at **×1.00** and the **6.7 d · 0.3 g burns
 · no coast** label, after proving the first slider step is a short coast.
-`FlightChaseCaptureTests` writes `flight-chase.png` six real seconds into the
+`RouteListCaptureTests` writes `Screenshots/route-list.png` from the plot's
+default panel: the three route rows with **Fastest** selected, **Cheapest**
+unbuilt, and the disabled **Next window** row. `FlightChaseCaptureTests` writes
+`flight-chase.png` six real seconds into the
 Gateway → Mars flight and `flight-arrival.png` on the final approach, into
 `FLIGHT_CAPTURE_DIR`. All of
 them are session
@@ -391,6 +395,32 @@ faster full-blast crossing ([ADR-025](/decisions/adr-025-full-blast-route.md)):
 | Handover floor, Mercury at 1 g | 2,539.7 km (clamped; the gravity floor is 2,382.9 km) |
 | Handover floor, Mars at 1 g | 3,489.5 km (clamped; the gravity floor is 3,322.4 km) |
 
+The geometry seed's anchors (Phase 2 of [Route options](/production/route-options-plan.md)),
+measured in the plain .NET harness at the epoch from the planet's conic parking
+orbit. The test bands are wider than the scatter: the seed is the scan's window
+times 5%, and the floor is the seeded search's own answer.
+
+| Quantity | Value |
+|---|---|
+| Mars parking orbit → Earth coast floor (0.3 g) | 54.32469 days, 97,157.7 m/s, 2.9420 m/s² peak, 9 arcs, 319 km clearance |
+| Neptune parking orbit → Venus coast floor (1 g) | 185.81001 days, 981,499.9 m/s, 9.7000 m/s² peak, 8 arcs, 303 km clearance |
+| Mars → Earth geometry seed | 58.76 days (55.96 d window × 1.05) |
+| Neptune → Venus geometry seed | 198.06 days (188.63 d window × 1.05) |
+| Earth → Saturn next short-way window | 2030-05-14 02:43, JD 2462636.17 (1,276.67 days after the epoch) |
+| Earth → Neptune next short-way window | 2050-07-22 15:58, JD 2470010.17 (8,650.67 days after the epoch) |
+
+The scan itself is pinned on a synthetic two-body geometry by
+`ShortWayWindowScanTests`: the first prograde-short sample is returned, the
+sample before it and every behind sample are rejected, and a near-collinear pair
+is rejected. The routes are pinned by
+`BurnCoastBurnTripPlannerTests.TheGeometrySeedFindsTheNextMarsToEarthWindow`,
+`.TheGeometrySeedFindsTheNextNeptuneToVenusWindow`,
+`.AFarGeometryWindowIsReportedNotPlotted` and
+`.ASuccessfulPlanCarriesNoNextWindow`; the panel wording by
+`FlightReportTests.ARefusedPreviewReportsItsReasonAndTheNextWindow`; and the
+plan's own Mars → Earth plot by
+`FlightExecutionTests.MarsToEarthAtTheEpochFindsTheNextShortWayWindow`.
+
 The scene's frame loop has its own acceptance numbers, measured at 60 fps with
 the suggested initial warp of 10,000×:
 
@@ -468,10 +498,49 @@ performance](/technical/planning-performance.md#the-runtime-divergence-is-a-prop
 | Mars 300 km → Earth, 60/90/120 d | 73.819 / 47.517 / 34.509 km/s |
 | Mars 300 km → Moon, 60/90/120 d | 75.967 / 47.223 / 33.185 km/s |
 | Fixed-duration anchors | Mars 0.3 g 8 d 817.1658, 18 d 276.0994, 20 d 244.9177, 30 d 154.9093 and 90 d 38.5411; Mercury 1 g 8 d 526.7435 and 16 d 282.7939; Uranus 1 g 35 d 1,951.8556, 60 d 1,110.4293 and 400 d 178.7042 |
+| Mercury → Venus, 35 d at 0.3 g (accelerating second burn) | 105.152 km/s, 2.94 m/s² peak, nine arcs, 303 km clearance, sense `Accelerate`; the coast path still refuses with `BrakeDirection` |
+| Mercury → Earth, 60 d at 0.3 g (accelerating second burn) | 113.396 km/s, 2.94 m/s² peak, nine arcs, 319 km clearance, sense `Accelerate`; the coast path still refuses with `BrakeDirection` |
 | Old sub-floor times | Mercury 1 g 8 d 526.7435, Mars 0.3 g 10 d 567.752 and Uranus 1 g 35 d 1,951.8556 km/s; all buildable since the split |
 | Seam error | 3.2 m and 1.3 × 10⁻³ m/s at the 14.1-day Mercury trip; the Mars 90-day plan's worst seam is 1.1 × 10⁻³ m and 7.7 × 10⁻⁷ m/s; the gate is 1 km and 1 m/s |
 | Arrival error | exact at the reference state (the Mars 90-day flight is 0.0 m and 7.3 × 10⁻⁶ m/s off); the flown 14.1-day Mercury flight arrives 0.03 m and 6.8 × 10⁻⁵ m/s off, inside 10 m / 0.1 m/s |
 | Parabolic time | Barker's branch matches `KeplerPropagator` to 1 m at 2, 10 and 100 periapsis radii; the old branch was √2 too long (17.002 d against 12.022 d at Mars) |
+| Jupiter departure, 1 g 200 d (conic parking orbit, powered climb) | **plots: 200.00000 d, 1,936,522.2 m/s, 9.7000 m/s² peak, 8 arcs, 319 km clearance**; the climb is 98,986.4 s (1.1457 d) to the 49,169,399 km ceiling, one finite burn in place of the break and the escape conic |
+| Jupiter departure, 1 g 200 d (ballistic only, `UsePoweredClimb = false`) | refuses `Thrust`: the break stays above the 9.7 m/s² drive after 0.07364 d, half the 0.14728 d parking period; the whole-trip 1,357-turn break is gone |
+| Jupiter departure, 0.3 g 200 d | still refuses `Thrust`: the powered climb is a 1 g fallback, so the 0.3 g rows of the matrix do not move |
+
+The Jupiter departure's **plot** is
+`BurnCoastBurnTripPlannerTests.AJupiterDepartureAtOneGPlotsACertifiedPoweredClimb`:
+it builds `PlanAtDuration(PlanetDeparture("jupiter"), "earth", 200 d)` at 1 g,
+asserts the plan, the 200 d total, the `FlightPhase.Climb` finite burn and the
+absent `Departure`/`Escape` arcs, pins the peak at the commanded level and the
+spend at `a × T`, measures the arc's end against `HandoverBand`'s 1.02 × SOI
+ceiling, and checks the report words (`Climb`, `powered climb`) and the closed
+chain. The **ballistic refusal** beside it is
+`TheBallisticDepartureStillRefusesAtJupiter`, which sets the internal
+`UsePoweredClimb` seam off and pins the same `Thrust` class, “stays above the …
+drive” sentence and half-period break as before. The gates are
+`ADriveThatCanLiftKeepsTheBallisticDeparture` (Mars 0.3 g and Uranus 1 g keep
+the break and the conic), `AStationDepartureKeepsTheBallisticClimb` (Gateway →
+Uranus keeps the 37.0054 d floor) and
+`JupiterAtPointThreeGKeepsTheBallisticRefusal` (the 1 g level gate). In
+`tools/test_dotnet_bench.py`,
+`test_a_jupiter_departure_refuses_on_the_break_not_the_trip_cap` runs the 0.3 g
+probe that stays on the ballistic path, and
+`test_a_jupiter_departure_plots_at_one_g` runs the 1 g 200 d probe and requires
+both lines to plot with no refusal.
+
+The accelerating second burn has its own fixtures.
+`BurnCoastBurnTripPlannerTests.AProgradeSecondBurnClosesTheChain` pins both
+anchors above, the `Accelerate` sense, the non-retrograde arc, the level-capped
+peak, the measured clearance and the closed chain;
+`TheDecelerationPathKeepsItsBrakeAndItsDeltaV` pins the Mars 90-day, Mercury
+8-day and Uranus 35- and 400-day anchors at their existing delta-v with the
+`Brake` sense; `AGeometryRefusalDoesNotTakeTheAcceleratingVariant` proves the
+gate is `BrakeDirection` alone. `FlightReportTests.TheSecondBurnIsLabelledByItsSense`
+pins the **Second burn** and **Brake** wording.
+`tools/test_dotnet_bench.py` runs the Mercury → Venus and Mercury → Earth probes
+and requires the coast line to refuse while the full line plots `Accelerate`.
+
 
 The **station call** has its own anchors, measured at the epoch at 0.3 g (the
 measured values are in the 2026-11-24 and 2026-11-26 update logs):

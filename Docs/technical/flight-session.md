@@ -1,10 +1,10 @@
 ---
 type: Architecture
 title: The flight session
-description: How pressing Plot route and Begin flies the ship in the scene, how warp is capped, and what the trajectory line and flight panel show.
+description: How pressing Plot route and Begin flies the ship in the scene, how the route list chooses between the fastest, cheapest and next-window candidates without moving the default plan, how warp is capped, and what the trajectory line and flight panel show.
 tags: [technical, flight, time-warp, rendering, unity]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T21:20:22Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:54:11Z }
 ---
 
 # What this adds to the orrery
@@ -20,6 +20,11 @@ for tests. Now the scene has a ship:
   the Plot click only has to draw it; a **trip-time slider** then re-solves
   that preview at a longer duration, and **Begin flight** flies the drawn plan
   while it is fresh and replans once it is stale;
+* the plot offers a short **route list** — fastest, cheapest, next window — and
+  the session owns the selection. The fastest row is the plan the plot already
+  solved and is selected by default, so nothing about the default plot changes;
+  the cheapest row is built only when it is selected, on the background worker,
+  at the window's slow end;
 * the plan is drawn in the world as one coloured line per arc — gold for a
   quintic, blue dashed for a conic, red for a fixed burn, with same-type runs
   shaded — plus burn markers at each impulse or burn start, an arrival marker,
@@ -332,6 +337,93 @@ click that asks for it, and a newer request or a discard drops it. `Begin`
 consumes the preview. While a flight is running the live panel takes over and
 the route stays usable.
 
+# The route list
+
+A plot offers three rows — **fastest**, **cheapest**, **next window** — and the
+session owns which one is selected
+([route options](/production/route-options-plan.md#phase-5--route-choice)). The
+list is data, not UI: `FlightSession.RouteOptions` hands the HUD a
+`RouteOption` per row, `SelectedRoute` says which row is drawn, and
+`IsRoutePending` and `SelectRoute` are what the panel's rows use.
+
+**A candidate is the row's geometry.** `RouteCandidate` carries the row
+(`RouteKind`), its label, the departure date, the coast branch (`CoastBranch`,
+short way today; the long way was measured and rejected) and the second-burn
+sense. `RouteOption` is what the HUD reads: the kind, the label, the plan or
+`null`, whether it is selectable, the refusal class, and the next-window date.
+The second-burn variant is **not** a row: it is how one candidate's build falls
+back when the brake direction refuses, and the plan's `SecondBurnSense` labels
+it. `TripPlanner.PlanCandidate` builds a candidate's own plan: `Fastest` is the
+window's `PlanFastest` floor, `Cheapest` is a certified `PlanAtDuration` at the
+window's slow end, and `NextWindow` builds nothing. The fastest row on screen is
+the **start trip** the plot publishes, eight steps above that floor.
+
+**The default is the fastest row, and its plan is the start trip.** `Plot` and
+`PlotAsync` publish today's **start trip**, eight slider steps above the window
+minimum, and select `Fastest`; the fastest row carries **that published plan**,
+so the row's flight time, delta-v, dates, and `Begin` are the route on screen. A
+player who ignores the list sees the same plan, cost, and camera as before. The
+window's `PlanFastest` is not a fourth row: it stays the **slider's left end**,
+so a drag can still reach the time-optimal crossing, and the next-window date is
+read from the same refused result.
+
+**The list is always three rows.** Fastest, cheapest, and next window keep one
+panel shape. The next-window row is display only: it names the date the
+short-way geometry returned when there is one, shows no date on a route that
+plotted, and is never selectable because a future departure is deferred. A
+refused fastest row shows its refusal class and that date instead of a blank.
+
+**The cheapest row is built on selection, never by the plot.** It is a certified
+`PlanAtDuration` at the window's slow end (`PreviewMaximumSeconds`), the lowest
+delta-v trip in the measured window. Selecting it queues one build on the
+background worker and publishes it through the preview pipeline; the plot pays
+nothing for it, and `RouteBuilds` stays at zero until a player asks. The row
+shows **Building…** while the plan is in flight and its flight time, delta-v,
+and dates once it lands. Selecting `Fastest` publishes the cached fastest plan
+at once and supersedes a cheaper build in flight. `NextWindow` returns false: a
+future departure is deferred, so it is never selected or flown. A rejected or
+refused route is not selectable, so a click cannot publish a plan the plot
+already knows cannot fly.
+
+**The details panel grows by the list's height.** The route list sits between
+the body rows and the trip-time control, with one compact row per route: the
+name, flight time and delta-v on the first line, and the departure and arrival
+dates on the second. The selected row's name and fill are gold; a disabled row
+is dim. A row is a real button, and it calls `SolarSystemBootstrap.SelectRoute`,
+which selects the session's row and redraws that row's plan in the click's
+frame; a queued cheapest row stays on the previous drawing until its plan
+lands. Selecting a row publishes a plan and redraws the route and report; it
+deliberately **does not move the camera**, because the player is comparing
+routes, not asking for a new framing. The panel's height, slider position, and
+footer buttons all shift down by the list, so nothing overlaps.
+
+**A retime follows the selected row.** Moving the handle publishes a new plan for
+the selected row, and the row's flight time, delta-v, and dates move with it.
+Selecting `Cheapest` and then `Fastest` returns to the fastest row's own plan —
+the start trip until the player retimes that row. The selected row is therefore
+always the plan the trajectory line, the slider label, the report, and `Begin`
+agree on.
+
+**The window, the retime cache and the pin seed are per candidate.** The cache
+keys gain the candidate's geometry — the coast branch and the second-burn sense
+— beside the departure date, target, burn level, and arrival style. A plan is
+stored under the sense it settled on, so a build that fell back to the
+accelerating second burn is not read as a braking one, and a long-way seed can
+never start a short-way build even though every shipped row is short. The
+64-slot retime bound and the 8-window bound are unchanged.
+
+**The prefetch follows the selection.** Arming captures the selected row's
+departure, burn level, arrival style, window, and geometry; every item builds
+from that copy, fills a slot for that geometry, and never publishes. A selection
+replaces the queue, so the neighbours a drag fills are the selected route's own.
+
+**Latest-wins covers the candidate.** Every selection bumps the preview
+generation, so a plot, a retime, or a cheapest build that finishes after it is
+dropped; the worker also checks that a build's row is still the selected one
+before it publishes. A cheapest selection during a fastest prefetch, or a
+fastest selection during a cheapest build, therefore publishes the newest row's
+plan and nothing else.
+
 # The plan in the world
 
 `TrajectoryLine` samples the plan once with `PathTessellation`: each arc is
@@ -436,7 +528,11 @@ NOW
 ```
 
 Each phase row ends with what the drive is doing on that leg: `break`,
-`powered`, `prograde burn`, `drive off`, `brake`, or `capture burn`.
+`powered`, `prograde burn`, `drive off`, `brake`, or `capture burn`. A second
+burn that **accelerates** — the automatic variant the planner builds after a
+brake-direction refusal, reported through `TrajectoryPlan.SecondBurnSense` —
+reads `second burn`, and its drive row reads **Second burn** instead of
+**Brake**. A station's terminal burn is `match` and **Match**.
 
 The `Fuel` row is the first-pass readout: the rocket equation at 10,000 km/s
 and the ship's 1,000 t dry mass, as tonnes and a share of the departure mass.
@@ -617,7 +713,19 @@ dropped, the worker's plan equals the synchronous plan for the same duration,
 the previous preview stays published until the new plan is ready, a synchronous
 retime supersedes an outstanding ask, discarding the preview drops one, and
 Dispose joins the worker and refuses
-new work. `SolarSystemHudTests` covers the arrival buttons and the profile
+new work. `FlightSessionTests` also holds the **route list's** contract: the
+default row is `Fastest` and its plan is bit-identical to `PlanFastest` in
+flight time, delta-v, arrival, peak, and clearance while the plot still
+publishes the start trip; the cheapest row is unbuilt at the plot and
+`RouteBuilds` stays zero through the plot and its prefetch; selecting it
+publishes the window's slow end with no more delta-v than the fastest row, and
+Begin flies that plan; a window, a plan, and a pin seed built for one candidate
+geometry miss another (short way against long way, brake against accelerate);
+the prefetch re-arms around the selected row and never publishes; a cheapest
+selection during a fastest prefetch publishes the cheapest plan and a fastest
+selection during a cheapest build publishes the fastest and drops the build;
+and the next-window row carries the refusal class and the date, is not
+selectable, and builds nothing. `SolarSystemHudTests` covers the arrival buttons and the profile
 window: the two-button `ARRIVAL` row defaults to Conic, a switch rebuilds the
 preview, the burn-level floor is 0.05 g, the trip-time label reads
 `burns · coast` at the floor and after a retime, and the slider runs in **64

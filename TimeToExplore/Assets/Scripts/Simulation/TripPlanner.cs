@@ -223,6 +223,22 @@ namespace TimeToExplore.Simulation
         private const double FloorToleranceSeconds = 30.0;
         private const double FloorRelativeTolerance = 5e-4;
 
+        /// <summary>Growth steps and factor of the floor search's bracket. The
+        /// loop probes the estimate times the factor, then up to this many more
+        /// steps; together they are the search's reach and the geometry scan's
+        /// cap. The cap is the furthest duration the loop can ask for, so a
+        /// window beyond it is reported rather than seeded.</summary>
+        private const int MaxGrowthSteps = 12;
+        private const double GrowthFactor = 1.2;
+
+        /// <summary>How far past the scan's first prograde-short sample the
+        /// geometry seed sits. The sample is the crossing itself, and the
+        /// measured Mars → Earth case refuses at 54 d and only plots at 60 d, so
+        /// the seed needs a margin rather than the crossing: 5% puts the Earth
+        /// sample at about 60 d. See
+        /// [the geometry scan](/technical/planning-performance.md#the-geometry-scan-2026-11-27).</summary>
+        private const double GeometrySeedMargin = 1.05;
+
         /// <summary>How close the fast, departure-body-only break peak may come
         /// to the drive limit before the break search certifies the probe with
         /// the full gravity field. The departure body dominates the break, but
@@ -359,6 +375,16 @@ namespace TimeToExplore.Simulation
         /// <see cref="ChooseDepartureVInfinityMps(ShipState, BodyRuntime, double)"/>.
         /// </summary>
         internal bool UseDepartureSplit { get; set; } = true;
+
+        /// <summary>
+        /// Use the powered climb as the second departure model when the drive is
+        /// weaker than the local gravity at the parking radius. **On by
+        /// default**: it is the fallback that makes a giant-planet departure
+        /// plot. Internal so a test can turn it off and pin the ballistic
+        /// refusal that stood before it. It never runs when the break can lift the
+        /// ship, so no existing plan depends on it.
+        /// </summary>
+        internal bool UsePoweredClimb { get; set; } = true;
 
         /// <summary>How long the last <see cref="UseDepartureSplit"/> search took,
         /// in seconds. Diagnostics only: it is written when the search runs and
@@ -607,27 +633,61 @@ namespace TimeToExplore.Simulation
         /// The certificate is the probe search's low end, so its refusal is never
         /// rebuilt, and at most <see cref="MaxFloorCertificates"/> certificates are
         /// spent before the last refusal is reported honestly.
+        ///
+        /// A refusal that is a **short-way geometry** refusal takes one extra
+        /// step: <see cref="ShortWayWindowScan"/> finds the next arrival date
+        /// whose short arc is prograde, and the same floor search is seeded
+        /// there when the date is inside the growth cap. The scan is cheap (one
+        /// ephemeris sample per candidate date, no build), runs only after the
+        /// refusal, and never touches a successful plan. A window beyond the cap,
+        /// or a seeded search that still refuses, keeps the original refusal and
+        /// carries the window as <see cref="TrajectoryPlan.NextWindowJulianDate"/>.
         /// </summary>
         private TrajectoryPlan PlanBurnCoastBurnMinimum(ShipState ship, BodyRuntime target,
             double estimateSeconds)
         {
             FloorSearch fast = SearchFloor(ship, target, estimateSeconds,
                 fast: true, seedLow: 0.0, seedHigh: 0.0);
+            double currentEstimate = fast.LowSeconds > 0.0
+                ? fast.LowSeconds
+                : estimateSeconds;
+            TrajectoryPlan result;
             if (fast.Plan == null)
-                return Reported(fast.LastPlan);
+            {
+                result = Reported(fast.LastPlan);
+            }
+            else
+            {
+                result = CertifyFloor(ship, target, estimateSeconds, fast,
+                    out currentEstimate);
+            }
 
+            return GeometryFallback(ship, target, currentEstimate, result);
+        }
+
+        /// <summary>Certify a floor search's feasible high with the full field,
+        /// and continue above a refused certificate with full-field probes. The
+        /// loop, its retries and its certificate bound are unchanged; the
+        /// geometry seed reuses it rather than growing a second search.
+        /// <paramref name="lastRequestSeconds"/> is the duration the search last
+        /// asked for, which is where the geometry scan starts.</summary>
+        private TrajectoryPlan CertifyFloor(ShipState ship, BodyRuntime target,
+            double estimateSeconds, FloorSearch fast, out double lastRequestSeconds)
+        {
             // The full field is the authority. The fast crossing is normally
             // feasible there, but the near-floor basin is a scatter, so a refused
             // certificate is the search's new low end rather than its answer.
             var tried = new Dictionary<double, BuildResult>();
             double candidate = fast.HighSeconds;
             TrajectoryPlan lastRefusal = null;
+            lastRequestSeconds = candidate;
 
             for (int certificate = 0; certificate < MaxFloorCertificates; certificate++)
             {
                 BuildResult certified = Build(ship, target, candidate);
                 tried[candidate] = certified;
                 lastRefusal = certified.Plan;
+                lastRequestSeconds = candidate;
 
                 bool feasible = IsFeasibleAt(certified.Plan, candidate);
                 Trace?.Invoke($"certify {candidate / SecondsPerDay:F5} d: " +
@@ -657,6 +717,7 @@ namespace TimeToExplore.Simulation
                     BuildResult retried = Build(ship, target, retry);
                     tried[retry] = retried;
                     lastRefusal = retried.Plan;
+                    lastRequestSeconds = retry;
                     bool retryFeasible = IsFeasibleAt(retried.Plan, retry);
                     Trace?.Invoke($"certify retry {retry / SecondsPerDay:F5} d: " +
                                   $"feasible {retryFeasible}, " +
@@ -672,12 +733,109 @@ namespace TimeToExplore.Simulation
                     fast: false, seedLow: candidate, seedHigh: candidate * 1.2,
                     tried, probe: true);
                 if (probe.Plan == null)
+                {
+                    lastRequestSeconds = probe.LowSeconds > 0.0
+                        ? probe.LowSeconds
+                        : candidate;
                     break;
+                }
 
                 candidate = probe.HighSeconds;
             }
 
             return Reported(lastRefusal);
+        }
+
+        /// <summary>The refusal-gated geometry rescue. Only a plan refused with
+        /// <see cref="CoastRefusal.ShortWayGeometry"/> is considered: the scan
+        /// looks for the target's next prograde-short arrival date after the
+        /// duration the search last asked for, and the ordinary floor search is
+        /// seeded there when the date lies inside the growth cap. A plan that
+        /// plots is returned; otherwise the original refusal is returned with
+        /// the window attached. The scan builds nothing, and a successful plan
+        /// never reaches this method.</summary>
+        private TrajectoryPlan GeometryFallback(ShipState ship, BodyRuntime target,
+            double currentEstimateSeconds, TrajectoryPlan refusal)
+        {
+            if (refusal == null || refusal.IsFeasible
+                || refusal.Refusal != CoastRefusal.ShortWayGeometry)
+                return refusal;
+
+            double windowSeconds = NextShortWayWindow(ship, target,
+                currentEstimateSeconds, out double windowJulianDate);
+            if (!(windowSeconds > 0.0) || double.IsNaN(windowJulianDate))
+                return refusal;
+
+            double capSeconds = GrowthCapSeconds(currentEstimateSeconds);
+            double seedSeconds = windowSeconds * GeometrySeedMargin;
+            Trace?.Invoke($"geometry window {windowJulianDate:F5} JD " +
+                          $"({windowSeconds / SecondsPerDay:F5} d), cap " +
+                          $"{capSeconds / SecondsPerDay:F5} d, seed " +
+                          $"{seedSeconds / SecondsPerDay:F5} d");
+
+            if (windowSeconds > capSeconds)
+            {
+                Trace?.Invoke("geometry window is beyond the growth cap; " +
+                              "refusal kept with the date");
+                return WithNextWindow(refusal, windowJulianDate);
+            }
+
+            FloorSearch seeded = SearchFloor(ship, target, currentEstimateSeconds,
+                fast: true, seedLow: 0.0, seedHigh: seedSeconds);
+            if (seeded.Plan != null)
+            {
+                TrajectoryPlan plot = CertifyFloor(ship, target,
+                    currentEstimateSeconds, seeded, out _);
+                if (plot.IsFeasible) return plot;
+            }
+
+            Trace?.Invoke("geometry-seeded search still refuses; " +
+                          "refusal kept with the date");
+            return WithNextWindow(refusal, windowJulianDate);
+        }
+
+        /// <summary>The target's first prograde-short arrival date after the
+        /// current duration estimate, as a flight time in seconds. The target's
+        /// own orbital period is the scan's window; one ephemeris sample per
+        /// candidate date is the whole cost.</summary>
+        private double NextShortWayWindow(ShipState ship, BodyRuntime target,
+            double currentEstimateSeconds, out double windowJulianDate)
+        {
+            windowJulianDate = double.NaN;
+            if (!target.HasOrbit || !(target.Elements.semiMajorAxisM > 0.0))
+                return double.NaN;
+
+            double parentGm = target.Parent?.Gm ?? 0.0;
+            double periodDays = TwoBody.PeriodSeconds(parentGm,
+                target.Elements.semiMajorAxisM) / SecondsPerDay;
+            double firstSample = ship.JulianDate
+                                 + currentEstimateSeconds / SecondsPerDay;
+            Vector3d departurePosition = ship.PositionM;
+
+            if (!ShortWayWindowScan.TryFindFirstProgradeShort(firstSample, periodDays,
+                    julianDate =>
+                    {
+                        _model.ComputeState(target, julianDate,
+                            out Vector3d position, out _);
+                        return position;
+                    }, departurePosition, out windowJulianDate))
+                return double.NaN;
+
+            return (windowJulianDate - ship.JulianDate) * SecondsPerDay;
+        }
+
+        /// <summary>The furthest duration the growth loop can probe: the
+        /// estimate's first step plus <see cref="MaxGrowthSteps"/> more.</summary>
+        private static double GrowthCapSeconds(double estimateSeconds) =>
+            Math.Max(estimateSeconds * GrowthFactor, MinimumArcSeconds)
+            * Math.Pow(GrowthFactor, MaxGrowthSteps);
+
+        /// <summary>Keep the refusal and attach the window beside it.</summary>
+        private static TrajectoryPlan WithNextWindow(TrajectoryPlan refusal,
+            double windowJulianDate)
+        {
+            refusal.SetNextWindow(windowJulianDate);
+            return refusal;
         }
 
         /// <summary>One bracketed search for the floor. <paramref name="fast"/>
@@ -782,7 +940,7 @@ namespace TimeToExplore.Simulation
             }
             else
             {
-                double estimateProbeSeconds = Math.Max(estimateSeconds * 1.2,
+                double estimateProbeSeconds = Math.Max(estimateSeconds * GrowthFactor,
                     MinimumArcSeconds);
                 FloorProbe estimate = Probe(estimateProbeSeconds);
                 if (estimate.Feasible)
@@ -803,7 +961,7 @@ namespace TimeToExplore.Simulation
             // capture chain's own duration: with the arrival entering at the
             // handover floor that is minutes rather than months, so the seed can
             // land well below the profile's real floor.
-            for (int step = 0; step < 12 && highPlan == null; step++)
+            for (int step = 0; step < MaxGrowthSteps && highPlan == null; step++)
             {
                 if (!(lastRequest == low))
                 {
@@ -816,7 +974,7 @@ namespace TimeToExplore.Simulation
                     }
                 }
 
-                double next = seedRejected ? low * 1.002 : low * 1.2;
+                double next = seedRejected ? low * 1.002 : low * GrowthFactor;
                 next = Math.Min(next, low * 3.0);
                 if (!(next > low)) break;
                 seedRejected = false;
@@ -964,6 +1122,15 @@ namespace TimeToExplore.Simulation
         /// burn-only crossing itself. A Lambert geometry refusal is tried too,
         /// but only a feasible short coast replaces it; otherwise the coast's own
         /// reason stands. See <see cref="BuildShortCoast"/>.
+        ///
+        /// A coast that arrives slower than the target's frame refuses with
+        /// <see cref="CoastRefusal.BrakeDirection"/>: the crossing needs a second
+        /// burn that **accelerates**. That refusal alone retries the build with
+        /// the prograde second-burn basin
+        /// (<see cref="BuildBurnCoastBurn"/>'s
+        /// <c>accelerateSecondBurn</c>), and only a feasible result replaces the
+        /// refusal. No other class takes the variant, and no other entry point
+        /// (the floor search, <see cref="Plan"/>, the window probes) builds it.
         /// </summary>
         public TrajectoryPlan PlanAtDuration(ShipState ship, string targetId,
             double durationSeconds, PinSeed seed = default)
@@ -971,6 +1138,23 @@ namespace TimeToExplore.Simulation
             BodyRuntime target = RequireDurationTarget(targetId, durationSeconds);
 
             BuildResult result = Build(ship, target, durationSeconds, seed: seed);
+
+            // The deceleration path refused because the crossing needs an
+            // acceleration: rebuild with the second burn seeded prograde. The
+            // variant is the same profile, so it pays the same certificate; only
+            // a feasible plan replaces the refusal, and every other refusal class
+            // leaves the answer untouched.
+            if (!result.Plan.IsFeasible
+                && result.Plan.Refusal == CoastRefusal.BrakeDirection)
+            {
+                BuildResult accelerated = Build(ship, target, durationSeconds,
+                    accelerateSecondBurn: true);
+                Trace?.Invoke(accelerated.Plan.IsFeasible
+                    ? $"second burn accelerates at {durationSeconds / SecondsPerDay:F5} d: built"
+                    : $"second burn accelerates at {durationSeconds / SecondsPerDay:F5} d: " +
+                      accelerated.Plan.InfeasibleReason);
+                if (accelerated.Plan.IsFeasible) result = accelerated;
+            }
 
             // The coast path cannot fit a duration between the full-blast
             // minimum and its own floor: the break or the departure burn is
@@ -1156,6 +1340,102 @@ namespace TimeToExplore.Simulation
                           $"{coast.FlightTimeSeconds / SecondsPerDay:F5} d " +
                           $"(feasible {coast.IsFeasible})");
             return fastest;
+        }
+
+        /// <summary>
+        /// Build one route candidate. The builder is the single entry point a
+        /// candidate's own build uses, so a row and the plan it publishes can
+        /// never come from different code:
+        /// <list type="bullet">
+        /// <item><see cref="RouteKind.Fastest"/> is <see cref="PlanFastest"/>,
+        /// the nav computer's minimum. The plot's fastest row publishes the
+        /// **start trip**, eight slider steps above this minimum; the row
+        /// carries that published plan and this builder remains the floor
+        /// build.</item>
+        /// <item><see cref="RouteKind.Cheapest"/> is a certified
+        /// <see cref="PlanAtDuration"/> at the window's slow end, which is the
+        /// lowest delta-v trip in the measured window.</item>
+        /// <item><see cref="RouteKind.NextWindow"/> is **not built**: the route
+        /// departs in the future and that design is deferred, so the caller
+        /// gets null and the row carries the date the scan reported.</item>
+        /// </list>
+        /// <paramref name="ship"/> is the departure state, at the candidate's
+        /// <see cref="RouteCandidate.DepartureJulianDate"/>. The candidate's
+        /// geometry does not change a build today — the long-way branch was
+        /// rejected and the accelerating second burn is the planner's own
+        /// refusal-gated fallback — but it is what the session keys its caches
+        /// on, so a long-way candidate never reads a short-way plan.
+        /// </summary>
+        public TrajectoryPlan PlanCandidate(RouteCandidate candidate, ShipState ship,
+            string targetId, double durationSeconds)
+        {
+            switch (candidate.Kind)
+            {
+                case RouteKind.Fastest:
+                    return PlanFastest(ship, targetId);
+                case RouteKind.Cheapest:
+                    return PlanAtDuration(ship, targetId, durationSeconds);
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// The route list for a plotted target: **fastest**, **cheapest**, and
+        /// **next window**. The three rows are always present so the panel keeps
+        /// one shape; the next-window row is disabled and carries a date only
+        /// when the refused fastest plan reports a short-way window. The
+        /// cheapest row is generated without a plan on purpose: building it on
+        /// the plot would make the common plot pay for a row most players never
+        /// choose and would move its cost away from the measured baseline.
+        /// <para>
+        /// The fastest row carries the fast plan the plot publishes — the start
+        /// trip, eight slider steps above the window's minimum — because a row
+        /// must never show numbers or fly a plan the screen does not hold.
+        /// <paramref name="publishedFastest"/> is that plan; the window's
+        /// <see cref="PlanFastest"/> remains the slider's left end and the
+        /// source of the next-window date. A refused plan makes the fastest and
+        /// cheapest rows unselectable and leaves the next-window row's date and
+        /// refusal class beside it.
+        /// </para>
+        /// </summary>
+        /// <param name="fastest">The window's <see cref="PlanFastest"/> result.
+        /// It defines the trip-time window and the next-window date.</param>
+        /// <param name="publishedFastest">The plan the fastest row carries, or
+        /// null to use <paramref name="fastest"/> itself.</param>
+        public IReadOnlyList<RouteOption> RouteOptions(TrajectoryPlan fastest,
+            TrajectoryPlan publishedFastest = null)
+        {
+            if (fastest == null) throw new ArgumentNullException(nameof(fastest));
+
+            TrajectoryPlan fastestRow = publishedFastest ?? fastest;
+            bool feasible = fastestRow.IsFeasible;
+            var options = new List<RouteOption>(3);
+            options.Add(new RouteOption(
+                new RouteCandidate(RouteKind.Fastest, RouteCandidate.LabelFor(RouteKind.Fastest),
+                    fastestRow.DepartureJulianDate, CoastBranch.ShortWay,
+                    fastestRow.SecondBurnSense),
+                fastestRow, feasible, fastestRow.Refusal, double.NaN));
+
+            options.Add(new RouteOption(
+                new RouteCandidate(RouteKind.Cheapest, RouteCandidate.LabelFor(RouteKind.Cheapest),
+                    fastest.DepartureJulianDate, CoastBranch.ShortWay,
+                    SecondBurnSense.Brake),
+                null, fastest.IsFeasible, CoastRefusal.None, double.NaN));
+
+            // The row is always on the list: a future departure is deferred, so
+            // it is display only. A refused fastest plan fills its date; a
+            // successful one leaves it with no window to name.
+            bool hasWindow = fastest.NextWindowKind == NextWindowKind.ShortWayGeometry
+                             && double.IsFinite(fastest.NextWindowJulianDate);
+            options.Add(new RouteOption(
+                new RouteCandidate(RouteKind.NextWindow,
+                    RouteCandidate.LabelFor(RouteKind.NextWindow), double.NaN,
+                    CoastBranch.ShortWay, SecondBurnSense.Brake),
+                null, false, hasWindow ? fastest.Refusal : CoastRefusal.None,
+                hasWindow ? fastest.NextWindowJulianDate : double.NaN));
+
+            return options;
         }
 
         /// <summary>
@@ -1498,10 +1778,13 @@ namespace TimeToExplore.Simulation
                 if (!TryBuildDepartureClimb(ship, departureBody, departureCeiling,
                         Math.Max(climbAvailable, MinimumArcSeconds),
                         ClimbSeedSeconds(climbAvailable), cheap: probe,
-                        out climb, out string climbReason, forcedVInfinityMps))
+                        out climb, out string climbReason,
+                        out double? climbAvailableSeconds, out double? climbNeededSeconds,
+                        forcedVInfinityMps))
                 {
                     return Reported(InfeasiblePlan(ship, target, totalSeconds,
-                        "burn-only: " + climbReason));
+                        "burn-only: " + climbReason, availableSeconds: climbAvailableSeconds,
+                        climbSeconds: climbNeededSeconds));
                 }
 
                 ClimbBurnStart(departureBody, climb, out burnStartPosition,
@@ -1845,10 +2128,12 @@ namespace TimeToExplore.Simulation
                     departureBand.DepartureRadiusM, Math.Max(climbAvailable, MinimumArcSeconds),
                     ClimbSeedSeconds(climbAvailable), cheap: false,
                     out DepartureClimb climb, out string climbReason,
+                    out double? climbAvailableSeconds, out double? climbNeededSeconds,
                     forcedVInfinityMps))
             {
                 return InfeasiblePlan(ship, target, totalSeconds,
-                    "short coast: " + climbReason);
+                    "short coast: " + climbReason, availableSeconds: climbAvailableSeconds,
+                    climbSeconds: climbNeededSeconds);
             }
 
             var geometry = new ShortCoastGeometry(departureBody, target, chain,
@@ -2027,7 +2312,8 @@ namespace TimeToExplore.Simulation
         }
 
         private BuildResult Build(ShipState ship, BodyRuntime target, double totalSeconds,
-            bool fast = false, bool probe = false, PinSeed seed = default)
+            bool fast = false, bool probe = false, PinSeed seed = default,
+            bool accelerateSecondBurn = false)
         {
             if (target.Data.IsStation)
             {
@@ -2055,7 +2341,8 @@ namespace TimeToExplore.Simulation
             double forcedVInfinityMps = ChooseDepartureVInfinityMps(ship, target,
                 totalSeconds);
             return BuildWithRetry(ship, target, totalSeconds, fast, probe, station: false,
-                seed: seed, forcedVInfinityMps: forcedVInfinityMps);
+                seed: seed, forcedVInfinityMps: forcedVInfinityMps,
+                accelerateSecondBurn: accelerateSecondBurn);
         }
 
         /// <summary>
@@ -2073,7 +2360,7 @@ namespace TimeToExplore.Simulation
         /// </summary>
         private BuildResult BuildWithRetry(ShipState ship, BodyRuntime target,
             double totalSeconds, bool fast, bool probe, bool station, PinSeed seed,
-            double forcedVInfinityMps)
+            double forcedVInfinityMps, bool accelerateSecondBurn = false)
         {
             if (seed.IsValid)
             {
@@ -2082,7 +2369,7 @@ namespace TimeToExplore.Simulation
                     ? BuildStationTrip(ship, target, totalSeconds, fast, probe,
                         seedPasses, seed, forcedVInfinityMps)
                     : BuildBurnCoastBurn(ship, target, totalSeconds, fast, probe,
-                        seedPasses, seed, forcedVInfinityMps);
+                        seedPasses, seed, forcedVInfinityMps, accelerateSecondBurn);
                 // A reported build that closed its chain is the answer: a cold
                 // build whose pin plateaus above its own tolerance is accepted on
                 // exactly those terms, and the chain gate is the authority. A
@@ -2101,7 +2388,8 @@ namespace TimeToExplore.Simulation
                 ? BuildStationTrip(ship, target, totalSeconds, fast, probe,
                     forcedVInfinityMps: forcedVInfinityMps)
                 : BuildBurnCoastBurn(ship, target, totalSeconds, fast, probe,
-                    forcedVInfinityMps: forcedVInfinityMps);
+                    forcedVInfinityMps: forcedVInfinityMps,
+                    accelerateSecondBurn: accelerateSecondBurn);
             if (!fast && !probe && !result.Plan.IsFeasible && result.PinStalled)
             {
                 // The near-floor brake/departure fixed point can stop at its
@@ -2117,7 +2405,8 @@ namespace TimeToExplore.Simulation
                     ? BuildStationTrip(ship, target, totalSeconds, fast, probe,
                         RetryOuterPasses, forcedVInfinityMps: forcedVInfinityMps)
                     : BuildBurnCoastBurn(ship, target, totalSeconds, fast, probe,
-                        RetryOuterPasses, forcedVInfinityMps: forcedVInfinityMps);
+                        RetryOuterPasses, forcedVInfinityMps: forcedVInfinityMps,
+                        accelerateSecondBurn: accelerateSecondBurn);
             }
 
             return result;
@@ -2242,10 +2531,14 @@ namespace TimeToExplore.Simulation
                     if (!TryBuildDepartureClimb(ship, departureBody, departureCeiling,
                             available - MinimumCoastSeconds,
                             ClimbSeedSeconds(available), cheap, out climb,
-                            out string climbReason, forcedVInfinityMps))
+                            out string climbReason,
+                            out double? climbAvailableSeconds,
+                            out double? climbNeededSeconds, forcedVInfinityMps))
                     {
                         return InfeasiblePlan(ship, target, totalSeconds,
-                            "coast: " + climbReason);
+                            "coast: " + climbReason,
+                            availableSeconds: climbAvailableSeconds,
+                            climbSeconds: climbNeededSeconds);
                     }
 
                     escapeSeconds = climb.ClimbSeconds;
@@ -2283,10 +2576,13 @@ namespace TimeToExplore.Simulation
                 double available = totalSeconds - captureSeconds;
                 if (!TryBuildDepartureClimb(ship, departureBody, departureCeiling,
                         available - MinimumCoastSeconds, ClimbSeedSeconds(available),
-                        cheap, out climb, out string climbReason, forcedVInfinityMps))
+                        cheap, out climb, out string climbReason,
+                        out double? climbAvailableSeconds, out double? climbNeededSeconds,
+                        forcedVInfinityMps))
                 {
                     return InfeasiblePlan(ship, target, totalSeconds,
-                        "coast: " + climbReason);
+                        "coast: " + climbReason, availableSeconds: climbAvailableSeconds,
+                        climbSeconds: climbNeededSeconds);
                 }
 
                 escapeSeconds = climb.ClimbSeconds;
@@ -2312,7 +2608,11 @@ namespace TimeToExplore.Simulation
             LambertSolution coast = LambertSolver.SolveShortWay(
                 exitPosition, entryPosition, cruiseSeconds, _model.Sun.Gm);
             if (!coast.HasSolution)
-                return InfeasiblePlan(ship, target, totalSeconds, CoastReason(coast));
+            {
+                return InfeasiblePlan(ship, target, totalSeconds,
+                    CoastReason(coast, out double? transferAngleRad),
+                    transferAngleRad);
+            }
 
             _model.ComputeState(_model.Sun, escapeEndJd,
                 out Vector3d sunAtEscape, out Vector3d sunVelocityAtEscape);
@@ -2395,11 +2695,18 @@ namespace TimeToExplore.Simulation
         }
 
         /// <summary>Why a Lambert coast is unavailable, with the geometry that
-        /// rejected it. The transfer angle is reported even on a rejection.</summary>
-        private static string CoastReason(LambertSolution coast) =>
-            $"coast: no prograde short-way Lambert transfer at this trip time " +
-            $"(transfer angle {coast.TransferAngleRad * 180.0 / Math.PI:F1} deg); " +
-            $"the coast needs a prograde transfer short of 180 deg";
+        /// rejected it. The transfer angle is reported even on a rejection, and
+        /// handed out beside the sentence for the refusal diagnostics.</summary>
+        private static string CoastReason(LambertSolution coast,
+            out double? transferAngleRad)
+        {
+            transferAngleRad = double.IsFinite(coast.TransferAngleRad)
+                ? coast.TransferAngleRad
+                : (double?)null;
+            return $"coast: no prograde short-way Lambert transfer at this trip time " +
+                   $"(transfer angle {coast.TransferAngleRad * 180.0 / Math.PI:F1} deg); " +
+                   $"the coast needs a prograde transfer short of 180 deg";
+        }
 
         /// <summary>
         /// Build the burn–coast–burn profile: the reference coast of
@@ -2447,12 +2754,22 @@ namespace TimeToExplore.Simulation
         /// the burn begins exactly where the coast ends. The direction opposes the
         /// arrival velocity, which is what makes it a brake; a coast that arrives
         /// slower than the target's frame would need a prograde burn, and that trip
-        /// time is rejected.
+        /// time is rejected — unless the caller asks for the **accelerating**
+        /// variant below.
+        /// <para>
+        /// <paramref name="accelerateSecondBurn"/> is the refusal-gated variant of
+        /// the same profile, not a new arc type. It seeds the second burn
+        /// **prograde**, along the arrival velocity, and suspends the
+        /// deceleration test for its own build. Nothing else changes: the climb,
+        /// the departure solve, the coast, the tolerances, the chain gate and the
+        /// certificate are the ones every plan pays. A caller reaches it only after
+        /// the default build refused with <see cref="CoastRefusal.BrakeDirection"/>.
+        /// </para>
         /// </summary>
         private BuildResult BuildBurnCoastBurn(ShipState ship, BodyRuntime target,
             double totalSeconds, bool fast = false, bool probe = false,
             int outerPassesLimit = DefaultOuterPasses, PinSeed seed = default,
-            double forcedVInfinityMps = -1.0)
+            double forcedVInfinityMps = -1.0, bool accelerateSecondBurn = false)
         {
             PlanMetrics metrics = Metrics;
             PlanBuildQuality quality = fast ? PlanBuildQuality.FastProbe
@@ -2535,8 +2852,11 @@ namespace TimeToExplore.Simulation
                 arrivalRadius, cheap, probe, forcedVInfinityMps);
             if (!string.IsNullOrEmpty(reference.Plan.InfeasibleReason))
             {
+                CoastRefusalInfo referenceInfo = reference.Plan.RefusalInfo;
                 return InfeasiblePlan(ship, target, totalSeconds,
-                    "burn-coast-burn: " + reference.Plan.InfeasibleReason);
+                    "burn-coast-burn: " + reference.Plan.InfeasibleReason,
+                    referenceInfo.TransferAngleRad, referenceInfo.AvailableSeconds,
+                    referenceInfo.ClimbSeconds);
             }
 
             PlanArc referenceCruise = null;
@@ -2612,15 +2932,20 @@ namespace TimeToExplore.Simulation
             DepartureClimb climb = default;
 
             double brakeSeconds = MinimumArcSeconds;
-            Vector3d brakeDirection = -referenceCruise.Path.VelocityAt(1.0).Normalized;
+            Vector3d arrivalDirection = referenceCruise.Path.VelocityAt(1.0).Normalized;
+            Vector3d brakeDirection = accelerateSecondBurn
+                ? arrivalDirection
+                : -arrivalDirection;
             Vector3d brakeStartPosition = entryPosition;
             Vector3d brakeStartVelocity = entryVelocity;
 
             // A neighbouring build's converged pin starts this one instead of the
             // reference coast's estimate. The escape ray is deliberately not part
             // of the seed: the climb is derived from the time budget on every
-            // pass, and the ray decides which basin the pin settles in.
-            bool seeded = seed.IsValid;
+            // pass, and the ray decides which basin the pin settles in. A seed
+            // belongs to the deceleration path, so the accelerating variant never
+            // takes one: its own seed is the prograde direction above.
+            bool seeded = seed.IsValid && !accelerateSecondBurn;
             if (seeded)
             {
                 burnSeconds = seed.BurnSeconds;
@@ -2791,18 +3116,41 @@ namespace TimeToExplore.Simulation
                     if (!TryBuildDepartureClimb(ship, departureBody,
                             climbCeilingRadius, climbAvailable,
                             ClimbSeedSeconds(climbAvailable), cheap, out climb,
-                            out string climbReason, forcedVInfinityMps))
+                            out string climbReason,
+                            out double? climbAvailableSeconds,
+                            out double? climbNeededSeconds, forcedVInfinityMps))
                     {
                         if (metrics != null)
                             metrics.AddPinLoop(PlanMetrics.Timestamp() - passStart);
                         return StretchedPlan(ship, target, totalSeconds,
-                            "burn-coast-burn: " + climbReason, shortCoastWorthy: true);
+                            "burn-coast-burn: " + climbReason, shortCoastWorthy: true,
+                            availableSeconds: climbAvailableSeconds,
+                            climbSeconds: climbNeededSeconds);
                     }
 
                     breakSeconds = climb.BreakSeconds;
                     burnStartJd = climb.BurnStartJulianDate;
                     ClimbBurnStart(departureBody, climb, out burnStartPosition,
                         out burnStartVelocity);
+
+                    // A powered climb leaves the well at a speed the ballistic
+                    // conic never reaches, so the old scalar seed — the coast's
+                    // speed less the local escape speed — is thousands of
+                    // seconds short of the burn the crossing needs. Seed the
+                    // departure burn from the change the climb's own end
+                    // velocity must make instead. The ballistic path keeps its
+                    // seed, so no existing plan moves.
+                    if (climb.IsPowered && pass == 0)
+                    {
+                        Vector3d poweredChange =
+                            referenceCruise.Path.VelocityAt(0.0) - burnStartVelocity;
+                        if (poweredChange.SqrMagnitude > 0.5)
+                        {
+                            burnDirection = poweredChange.Normalized;
+                            burnSeconds = Math.Max(MinimumArcSeconds,
+                                poweredChange.Magnitude / acceleration);
+                        }
+                    }
                 }
                 else
                 {
@@ -2921,10 +3269,14 @@ namespace TimeToExplore.Simulation
                     if (!TryBuildDepartureClimb(ship, departureBody,
                             climbCeilingRadius, settleAvailable,
                             ClimbSeedSeconds(settleAvailable), cheap, out climb,
-                            out string climbReason, forcedVInfinityMps))
+                            out string climbReason,
+                            out double? climbAvailableSeconds,
+                            out double? climbNeededSeconds, forcedVInfinityMps))
                     {
                         return StretchedPlan(ship, target, totalSeconds,
-                            "burn-coast-burn: " + climbReason, shortCoastWorthy: true);
+                            "burn-coast-burn: " + climbReason, shortCoastWorthy: true,
+                            availableSeconds: climbAvailableSeconds,
+                            climbSeconds: climbNeededSeconds);
                     }
 
                     breakSeconds = climb.BreakSeconds;
@@ -2991,13 +3343,25 @@ namespace TimeToExplore.Simulation
             coastStartJd = burnStartJd + burnSeconds / SecondsPerDay;
 
             // A brake decelerates. A coast that arrives slower than the target's
-            // frame would need a prograde burn, which this profile does not have.
-            if (Vector3d.Dot(brakeDirection, brakeStartVelocity) >= 0.0)
+            // frame would need a prograde burn, which the default profile does not
+            // have. The accelerating variant suspends this test for its own build
+            // only; every other build keeps it, so no successful plan can move.
+            if (!accelerateSecondBurn
+                && Vector3d.Dot(brakeDirection, brakeStartVelocity) >= 0.0)
             {
                 return InfeasiblePlan(ship, target, totalSeconds,
                     "burn-coast-burn: the coast arrives slower than the target's " +
                     "frame, so the crossing needs an acceleration rather than a brake");
             }
+
+            // Which way the settled second burn points, measured from the fixed
+            // thrust direction the pin chose against the velocity the burn starts
+            // with. The direction is the authority; the sense only names it for
+            // the report and the diagnostics.
+            SecondBurnSense secondBurnSense =
+                Vector3d.Dot(brakeDirection, brakeStartVelocity) >= 0.0
+                    ? SecondBurnSense.Accelerate
+                    : SecondBurnSense.Brake;
 
             // The reported burn integrates at the plan's resolution (512 or
             // ArcSamples), while the solve above integrated its trial burns at
@@ -3044,7 +3408,8 @@ namespace TimeToExplore.Simulation
             if (!coastSolution.HasSolution)
             {
                 return InfeasiblePlan(ship, target, totalSeconds,
-                    CoastReason(coastSolution));
+                    CoastReason(coastSolution, out double? transferAngleRad),
+                    transferAngleRad);
             }
 
             Vector3d coastStartFinalVelocity = coastSolution.DepartureVelocityMps;
@@ -3091,7 +3456,7 @@ namespace TimeToExplore.Simulation
             FiniteBurnArc brake = FiniteBurnArc.Create(_model, _model.Sun,
                 brakeStartJd, brakeSeconds, brakeStartPosition - sunAtBrakeArc,
                 brakeStartFinalVelocity - sunVelocityAtBrakeArc, acceleration,
-                retrograde: true, samples: brakeSamples,
+                retrograde: secondBurnSense == SecondBurnSense.Brake, samples: brakeSamples,
                 fixedThrustDirection: brakeDirection, gravity: burnGravity);
             long brakeCreateTicks =
                 metrics != null ? PlanMetrics.Timestamp() - brakeCreateStart : 0L;
@@ -3191,6 +3556,7 @@ namespace TimeToExplore.Simulation
                 parkingPosition, parkingVelocity, ship.DryMassKg, ship.PropellantKg);
             var plan = new TrajectoryPlan(target.Id, MaxAccelerationMps2, arcs, ship, arrivalState);
             plan.FiniteBurnAccelerationMps2 = finiteBurnAcceleration;
+            plan.SecondBurnSense = secondBurnSense;
             plan.CaptureEntryRadiusM = chain.EntryRadiusM;
             plan.CaptureInboundSeconds = chain.InboundSeconds;
             if (hasClimb) plan.DepartureVInfinityMps = climb.VInfinityMps;
@@ -3371,10 +3737,14 @@ namespace TimeToExplore.Simulation
                     if (!TryBuildDepartureClimb(ship, departureBody,
                             climbCeilingRadius, climbAvailable,
                             ClimbSeedSeconds(climbAvailable), cheap, out climb,
-                            out string climbReason, forcedVInfinityMps))
+                            out string climbReason,
+                            out double? climbAvailableSeconds,
+                            out double? climbNeededSeconds, forcedVInfinityMps))
                     {
                         return StretchedPlan(ship, station, totalSeconds,
-                            "station: " + climbReason);
+                            "station: " + climbReason,
+                            availableSeconds: climbAvailableSeconds,
+                            climbSeconds: climbNeededSeconds);
                     }
 
                     burnStartJd = climb.BurnStartJulianDate;
@@ -3509,10 +3879,14 @@ namespace TimeToExplore.Simulation
                     if (!TryBuildDepartureClimb(ship, departureBody,
                             climbCeilingRadius, settleAvailable,
                             ClimbSeedSeconds(settleAvailable), cheap, out climb,
-                            out string climbReason, forcedVInfinityMps))
+                            out string climbReason,
+                            out double? climbAvailableSeconds,
+                            out double? climbNeededSeconds, forcedVInfinityMps))
                     {
                         return StretchedPlan(ship, station, totalSeconds,
-                            "station: " + climbReason);
+                            "station: " + climbReason,
+                            availableSeconds: climbAvailableSeconds,
+                            climbSeconds: climbNeededSeconds);
                     }
 
                     burnStartJd = climb.BurnStartJulianDate;
@@ -3592,7 +3966,8 @@ namespace TimeToExplore.Simulation
             if (!coastSolution.HasSolution)
             {
                 return InfeasiblePlan(ship, station, totalSeconds,
-                    CoastReason(coastSolution));
+                    CoastReason(coastSolution, out double? transferAngleRad),
+                    transferAngleRad);
             }
 
             if (!TryCorrectCoastDeparture(_model.Sun,
@@ -4015,7 +4390,8 @@ namespace TimeToExplore.Simulation
         private double SolveBreakSecondsToEscapeState(ShipState ship, BodyRuntime body,
             Vector3d radial, Vector3d tangent, Vector3d normal, double radius,
             double angularRateRadPerSecond, double periapsisSpeedMps,
-            double seedSeconds, double capSeconds, bool cheap, bool rankOnly = false)
+            double seedSeconds, double capSeconds, bool cheap, bool rankOnly,
+            out bool converged)
         {
             double limit = FixedBurnAccelerationMps2;
             double cap = Math.Max(MinimumArcSeconds, capSeconds);
@@ -4023,6 +4399,7 @@ namespace TimeToExplore.Simulation
                 normal, radius, angularRateRadPerSecond, periapsisSpeedMps, seconds, cheap,
                 rankOnly);
 
+            converged = false;
             double seed = Math.Clamp(seedSeconds, MinimumArcSeconds, cap);
             double low;
             double high;
@@ -4069,7 +4446,13 @@ namespace TimeToExplore.Simulation
                     low = next;
                 }
 
-                if (!crossed) return MinimumArcSeconds;
+                if (!crossed)
+                {
+                    // Every duration down to the minimum is gentle enough; the
+                    // minimum is the answer, not a failed solve.
+                    converged = true;
+                    return MinimumArcSeconds;
+                }
             }
 
             double tolerance = cheap ? 1e-3 * high : 1e-6 * high;
@@ -4080,6 +4463,7 @@ namespace TimeToExplore.Simulation
                 else low = middle;
             }
 
+            converged = true;
             return Math.Clamp(high, MinimumArcSeconds, cap);
         }
 
@@ -4354,6 +4738,26 @@ namespace TimeToExplore.Simulation
         /// share of the 50 ms budget.</summary>
         private const int DepartureSplitRefinements = 1;
 
+        /// <summary>The reported duration of a break whose solve never crosses
+        /// the drive, as a fraction of the departure body's parking-orbit period
+        /// at the ship's radius. <see cref="BreakEndpoint"/> advances the parking
+        /// position by <c>angularRate × seconds</c>, and an honest forced break
+        /// may sweep several turns: the Mars 54.32 d floor's 13 km/s climb breaks
+        /// for 2.478 turns, and the matrix's longest is 10.44 turns. Capping the
+        /// solve at a fraction of a period would therefore move existing plans,
+        /// so the solve keeps its whole-trip cap and this fraction bounds only
+        /// the duration reported when no crossing exists. Half a period puts the
+        /// failed break below one turn and keeps the trip-cap sentence out of the
+        /// refusal; it never shortens a break that solved.</summary>
+        private const double BreakPeriodFraction = 0.5;
+
+        /// <summary>How far past the parking period the failed-solve diagnosis
+        /// looks for a crossing before it calls the break over-thrust. The
+        /// measured honest breaks reach 10.44 turns, so 16 is above every one
+        /// and a peak still above the drive at 16 turns cannot be a short trip
+        /// hiding a longer honest break.</summary>
+        private const double BreakDiagnosticTurns = 16.0;
+
         /// <summary>The rank-only candidate cost. It is built once per search
         /// from the geometry every candidate shares — the terminal's entry state,
         /// the departure body and the bands — and then costs each excess speed
@@ -4458,7 +4862,7 @@ namespace TimeToExplore.Simulation
                 if (!_planner.TryBuildDepartureClimb(_ship, _departureBody,
                         _departureBand.DepartureRadiusM, available,
                         ClimbSeedSeconds(available), cheap: true,
-                        out DepartureClimb climb, out _, vInfinityMps,
+                        out DepartureClimb climb, out _, out _, out _, vInfinityMps,
                         rankOnly: true))
                     return double.PositiveInfinity;
 
@@ -4492,6 +4896,11 @@ namespace TimeToExplore.Simulation
             /// quality, so this number never reaches a plan.</summary>
             private double BreakCost(DepartureClimb climb)
             {
+                // A powered climb has no break: its cost is the finite burn
+                // itself, at the commanded level for its whole duration.
+                if (climb.IsPowered)
+                    return climb.BreakPeakMps2 * climb.EscapeSeconds;
+
                 _planner._model.ComputeState(_departureBody, climb.BreakEndJulianDate,
                     out Vector3d bodyAtEnd, out Vector3d bodyVelocityAtEnd);
                 Vector3d endPosition = bodyAtEnd + climb.BreakEndLocalPositionM;
@@ -4669,10 +5078,13 @@ namespace TimeToExplore.Simulation
         private bool TryBuildDepartureClimb(ShipState ship, BodyRuntime body,
             double ceilingRadiusM, double availableSeconds, double seedBreakSeconds,
             bool cheap, out DepartureClimb climb, out string reason,
+            out double? availableReportedSeconds, out double? climbReportedSeconds,
             double forcedVInfinityMps = -1.0, bool rankOnly = false)
         {
             climb = default;
             reason = null;
+            availableReportedSeconds = availableSeconds;
+            climbReportedSeconds = null;
 
             if (!TryDepartureBasis(ship, body, out Vector3d radial, out Vector3d tangent,
                     out Vector3d normal, out double radius, out double angularRate))
@@ -4696,12 +5108,113 @@ namespace TimeToExplore.Simulation
                                                          - BodyVelocity(body, ship.JulianDate),
                                               tangent));
             double seed = Math.Max(seedBreakSeconds, speedChange / FixedBurnAccelerationMps2);
+            double breakPeriodCap = BreakPeriodFraction
+                                    * TwoBody.PeriodSeconds(body.Gm, radius);
             double cap = Math.Max(MinimumArcSeconds, availableSeconds);
+
+            // A solve that hits the trip cap may be over-thrust or simply short
+            // of time. Look beyond every honest break before calling it
+            // over-thrust: a peak still above the drive at 16 periods cannot be
+            // rescued by a longer break.
+            bool BreakCrossesBeyondTheTrip(double periapsisSpeedForProbe)
+            {
+                double seconds = Math.Max(MinimumArcSeconds,
+                    BreakDiagnosticTurns * TwoBody.PeriodSeconds(body.Gm, radius));
+                return BreakPeakToEndpoint(ship, body, radial, tangent, normal,
+                           radius, angularRate, periapsisSpeedForProbe, seconds,
+                           cheap, rankOnly)
+                       <= FixedBurnAccelerationMps2;
+            }
 
             double periapsisSpeed = escapeSpeed;
             double breakSeconds = SolveBreakSecondsToEscapeState(ship, body, radial,
                 tangent, normal, radius, angularRate, periapsisSpeed, seed, cap, cheap,
-                rankOnly);
+                rankOnly, out bool breakConverged);
+
+            if (!breakConverged)
+            {
+                if (BreakCrossesBeyondTheTrip(periapsisSpeed))
+                {
+                    if (rankOnly)
+                    {
+                        reason = "the break does not fit the trip's time";
+                        return false;
+                    }
+
+                    // A longer break would cross; the trip simply does not
+                    // leave it. This is the old climb-time refusal, not a
+                    // drive failure.
+                    breakSeconds = cap;
+                    reason = $"the trip leaves {availableSeconds / SecondsPerDay:F5} d " +
+                             $"for the break and the escape climb, and the break alone " +
+                             $"needs {breakSeconds / SecondsPerDay:F5} d at the " +
+                             $"{FixedBurnAccelerationMps2:F3} m/s² level";
+                    climbReportedSeconds = breakSeconds;
+                    return false;
+                }
+
+                if (rankOnly)
+                {
+                    reason = $"the departure break stays above the " +
+                             $"{FixedBurnAccelerationMps2:F3} m/s² drive for " +
+                             $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit";
+                    return false;
+                }
+
+                // The solve walked to the trip cap without a crossing: the
+                // climb is over-thrust at every duration it was given. Report
+                // the bounded break it would need rather than the whole trip,
+                // and refuse. Building the plan from a shortened break would
+                // fly a path the solve says cannot exist.
+                breakSeconds = Math.Max(MinimumArcSeconds,
+                    Math.Min(cap, breakPeriodCap));
+                if (!rankOnly)
+                {
+                    // A second departure model stands beside the ballistic one.
+                    // When the drive is weaker than the local gravity at the
+                    // parking radius, no break can lift the ship, so one finite
+                    // prograde burn through the sphere of influence replaces
+                    // the break and the conic.
+                    if (TryBuildPoweredClimb(ship, body, radius, ceilingRadiusM,
+                            availableSeconds, cheap, out climb,
+                            out string poweredReason, out double? poweredSeconds))
+                        return true;
+
+                    if (!string.IsNullOrEmpty(poweredReason))
+                    {
+                        reason = poweredReason;
+                        climbReportedSeconds = poweredSeconds;
+                        return false;
+                    }
+                }
+
+                reason = $"the departure break stays above the " +
+                         $"{FixedBurnAccelerationMps2:F3} m/s² drive after " +
+                         $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit " +
+                         $"({breakSeconds / SecondsPerDay:F5} d)";
+                try
+                {
+                    if (TryEscapeCeilingState(body, radial, tangent, radius,
+                            periapsisSpeed, ceilingRadiusM, out _, out _,
+                            out double escapeAtCap, out _, out _))
+                        climbReportedSeconds = breakSeconds + escapeAtCap;
+                    else
+                        climbReportedSeconds = breakSeconds;
+                }
+                catch (Exception)
+                {
+                    climbReportedSeconds = breakSeconds;
+                }
+
+                return false;
+            }
+
+            if (!rankOnly)
+            {
+                Trace?.Invoke($"break {breakSeconds:F1} s (" +
+                              $"{Math.Abs(angularRate * breakSeconds) / (2.0 * Math.PI):F3} " +
+                              $"turns) against cap {cap:F1} s and seed {seed:F1} s");
+            }
 
             if (!TryEscapeCeilingState(body, radial, tangent, radius, periapsisSpeed,
                     ceilingRadiusM, out ConicElements parabolicElements,
@@ -4737,7 +5250,58 @@ namespace TimeToExplore.Simulation
                                            + vInfinity * vInfinity);
                 breakSeconds = SolveBreakSecondsToEscapeState(ship, body, radial,
                     tangent, normal, radius, angularRate, periapsisSpeed, seed, cap,
-                    cheap, rankOnly);
+                    cheap, rankOnly, out bool forcedConverged);
+                if (!forcedConverged)
+                {
+                    if (BreakCrossesBeyondTheTrip(periapsisSpeed))
+                    {
+                        if (rankOnly)
+                        {
+                            reason = "the chosen escape climb does not fit the trip's time";
+                            return false;
+                        }
+
+                        breakSeconds = cap;
+                        reason = $"the chosen {vInfinity / 1000.0:F3} km/s escape climb " +
+                                 $"needs {(breakSeconds + escapeSeconds) / SecondsPerDay:F5} d " +
+                                 $"at the {FixedBurnAccelerationMps2:F3} m/s² level, and the " +
+                                 $"trip leaves {availableSeconds / SecondsPerDay:F5} d";
+                        climbReportedSeconds = breakSeconds;
+                        return false;
+                    }
+
+                    if (rankOnly)
+                    {
+                        reason = $"the departure break stays above the " +
+                                 $"{FixedBurnAccelerationMps2:F3} m/s² drive for " +
+                                 $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit";
+                        return false;
+                    }
+
+                    breakSeconds = Math.Max(MinimumArcSeconds,
+                        Math.Min(cap, breakPeriodCap));
+                    if (!rankOnly)
+                    {
+                        if (TryBuildPoweredClimb(ship, body, radius, ceilingRadiusM,
+                                availableSeconds, cheap, out climb,
+                                out string poweredReason, out double? poweredSeconds))
+                            return true;
+
+                        if (!string.IsNullOrEmpty(poweredReason))
+                        {
+                            reason = poweredReason;
+                            climbReportedSeconds = poweredSeconds;
+                            return false;
+                        }
+                    }
+
+                    reason = $"the departure break stays above the " +
+                             $"{FixedBurnAccelerationMps2:F3} m/s² drive after " +
+                             $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit " +
+                             $"({breakSeconds / SecondsPerDay:F5} d)";
+                    climbReportedSeconds = breakSeconds;
+                    return false;
+                }
 
                 if (!TryEscapeCeilingState(body, radial, tangent, radius, periapsisSpeed,
                         ceilingRadiusM, out elements, out anomaly, out escapeSeconds,
@@ -4753,6 +5317,7 @@ namespace TimeToExplore.Simulation
                              $"needs {(breakSeconds + escapeSeconds) / SecondsPerDay:F5} d " +
                              $"at the {FixedBurnAccelerationMps2:F3} m/s² level, and the " +
                              $"trip leaves {availableSeconds / SecondsPerDay:F5} d";
+                    climbReportedSeconds = breakSeconds + escapeSeconds;
                     return false;
                 }
             }
@@ -4777,6 +5342,7 @@ namespace TimeToExplore.Simulation
                               $"{FixedBurnAccelerationMps2:F3} m/s² level"
                             : $"the trip time leaves no room for the break and the " +
                               $"escape climb at the {FixedBurnAccelerationMps2:F3} m/s² level";
+                        climbReportedSeconds = breakSeconds;
                         return false;
                     }
 
@@ -4787,12 +5353,13 @@ namespace TimeToExplore.Simulation
                         reason = $"the trip leaves {target / SecondsPerDay:F5} d for the " +
                                  $"escape climb from {body.Name}, which needs a hyperbolic " +
                                  "excess speed beyond the break's range";
+                        availableReportedSeconds = target;
                         return false;
                     }
 
                     breakSeconds = SolveBreakSecondsToEscapeState(ship, body, radial,
                         tangent, normal, radius, angularRate, periapsisSpeed, seed, cap,
-                        cheap, rankOnly);
+                        cheap, rankOnly, out _);
 
                     if (breakSeconds + escapeSeconds <= availableSeconds + 1e-6) break;
                 }
@@ -4803,6 +5370,7 @@ namespace TimeToExplore.Simulation
                              $"{(breakSeconds + escapeSeconds) / SecondsPerDay:F5} d at " +
                              $"the {FixedBurnAccelerationMps2:F3} m/s² level, and the trip " +
                              $"leaves {availableSeconds / SecondsPerDay:F5} d";
+                    climbReportedSeconds = breakSeconds + escapeSeconds;
                     return false;
                 }
 
@@ -4850,7 +5418,273 @@ namespace TimeToExplore.Simulation
                     rankOnly: rankOnly),
                 breakEndJd, burnStartJd, breakLocalPosition, breakLocalVelocity,
                 escapePosition, escapeVelocity);
+
+            if (!rankOnly)
+            {
+                double turns = Math.Abs(angularRate * breakSeconds) / (2.0 * Math.PI);
+                Trace?.Invoke($"climb v∞ {vInfinity / 1000.0:F3} km/s: break " +
+                              $"{breakSeconds:F1} s ({turns:F3} turns), escape " +
+                              $"{escapeSeconds / SecondsPerDay:F4} d, cap " +
+                              $"{availableSeconds / SecondsPerDay:F4} d");
+            }
+
             return true;
+        }
+
+        /// <summary>Integration samples for a cheap powered-climb search probe.
+        /// The climb is one smooth burn, and the coarse table is a search input
+        /// only; the reported climb is rebuilt at the certified count.</summary>
+        private const int PoweredClimbSearchSamples = 256;
+
+        /// <summary>Integration samples for the reported powered climb. The same
+        /// count builds the arc, so the solve's end state and the plan's arc end
+        /// are the same arithmetic and the climb-to-burn seam is structural.</summary>
+        private const int PoweredClimbCertifiedSamples = 1_024;
+
+        /// <summary>How far past the ceiling the solve may stop, as a fraction of
+        /// the ceiling. At a giant the radius grows by millions of metres per
+        /// RK4 step, so the crossing is a band; 0.2% of Jupiter's 48-million-km
+        /// ceiling is 100,000 km, far inside the handover band's own scale.</summary>
+        private const double PoweredClimbOvershootFraction = 0.002;
+
+        /// <summary>The lowest commanded level that offers the powered climb.
+        /// The climb is the 1 g fallback the route-options plan targeted: at
+        /// 0.3 g the matrix already reaches Venus, Saturn, Uranus and Neptune
+        /// with its measured 1 g retry, and taking the powered spiral there would
+        /// move those plots. Jupiter stays refused at 0.3 g, which the plan
+        /// allows. Lowering this gate is a deliberate re-baseline of those rows,
+        /// not a tweak.</summary>
+        private const double PoweredClimbMinimumLevelG = 1.0;
+
+        private DepartureClimb _poweredClimb;
+        private bool _poweredClimbSolved;
+        private bool _poweredClimbCheap;
+        private string _poweredClimbBodyId;
+        private double _poweredClimbJulianDate;
+        private double _poweredClimbRadiusM;
+        private double _poweredClimbCeilingM;
+        private double _poweredClimbAccelerationMps2;
+        private Vector3d _poweredClimbLocalPositionM;
+        private Vector3d _poweredClimbLocalVelocityMps;
+
+        /// <summary>
+        /// The powered climb: one finite burn out of a well the ballistic break
+        /// cannot lift through. It applies only after the break solve has failed
+        /// for want of thrust, and only when the drive is weaker than the local
+        /// gravity at the ship's parking radius — the condition that makes the
+        /// break impossible in the first place. Every body the break can lift
+        /// keeps the break and the escape conic unchanged.
+        ///
+        /// The burn thrusts prograde along the instantaneous velocity, is
+        /// integrated through the summed field, and ends where the radius
+        /// reaches the departure handover ceiling. The crossing time is an
+        /// output of the simulation, not a share of the trip. The solved end
+        /// state is the departure burn's start, exactly as the escape conic's
+        /// ceiling state is on the ballistic path.
+        /// </summary>
+        private bool TryBuildPoweredClimb(ShipState ship, BodyRuntime body,
+            double radiusM, double ceilingRadiusM, double availableSeconds, bool cheap,
+            out DepartureClimb climb, out string reason, out double? climbReportedSeconds)
+        {
+            climb = default;
+            reason = null;
+            climbReportedSeconds = null;
+
+            if (!UsePoweredClimb) return false;
+
+            // Scope gate: the powered climb is the 1 g fallback. See
+            // PoweredClimbMinimumLevelG for why 0.3 g stays on the ballistic
+            // refusal even where the spiral would physically fly.
+            if (BurnLevelG < PoweredClimbMinimumLevelG - 1e-9) return false;
+
+            double acceleration = FixedBurnAccelerationMps2;
+            if (!(acceleration > 0.0) || !(radiusM > 0.0)) return false;
+
+            // The measured criterion: the drive cannot hold the ship up at the
+            // parking radius, so no quintic break can ever cross. A body whose
+            // local gravity is below the drive is lifted by the shipped climb.
+            double localGravity = body.Gm / (radiusM * radiusM);
+            if (!(localGravity > acceleration)) return false;
+
+            _model.ComputeState(body, ship.JulianDate,
+                out Vector3d bodyPosition, out Vector3d bodyVelocity);
+            Vector3d localPosition = ship.PositionM - bodyPosition;
+            Vector3d localVelocity = ship.VelocityMps - bodyVelocity;
+
+            bool cached = _poweredClimbSolved
+                          && _poweredClimbCheap == cheap
+                          && string.Equals(_poweredClimbBodyId, body.Id,
+                              StringComparison.Ordinal)
+                          && Math.Abs(_poweredClimbJulianDate - ship.JulianDate) <= 1e-9
+                          && Math.Abs(_poweredClimbRadiusM - radiusM) <= 1.0
+                          && Math.Abs(_poweredClimbCeilingM - ceilingRadiusM) <= 1.0
+                          && Math.Abs(_poweredClimbAccelerationMps2 - acceleration) <= 1e-9
+                          && Vector3d.Distance(_poweredClimbLocalPositionM,
+                              localPosition) <= 1.0
+                          && (_poweredClimbLocalVelocityMps - localVelocity).Magnitude
+                          <= 1e-6;
+
+            if (!cached)
+            {
+                if (!TrySolvePoweredClimb(ship, body, localPosition, localVelocity,
+                        radiusM, ceilingRadiusM, acceleration, cheap,
+                        out DepartureClimb solved, out string failure))
+                {
+                    reason = failure;
+                    return false;
+                }
+
+                _poweredClimb = solved;
+                _poweredClimbSolved = true;
+                _poweredClimbCheap = cheap;
+                _poweredClimbBodyId = body.Id;
+                _poweredClimbJulianDate = ship.JulianDate;
+                _poweredClimbRadiusM = radiusM;
+                _poweredClimbCeilingM = ceilingRadiusM;
+                _poweredClimbAccelerationMps2 = acceleration;
+                _poweredClimbLocalPositionM = localPosition;
+                _poweredClimbLocalVelocityMps = localVelocity;
+            }
+
+            climb = _poweredClimb;
+            if (climb.ClimbSeconds > availableSeconds + 1e-6)
+            {
+                reason = $"the powered climb needs " +
+                         $"{climb.ClimbSeconds / SecondsPerDay:F5} d at the " +
+                         $"{acceleration:F3} m/s² level, and the trip leaves " +
+                         $"{availableSeconds / SecondsPerDay:F5} d";
+                climbReportedSeconds = climb.ClimbSeconds;
+                return false;
+            }
+
+            Trace?.Invoke($"powered climb about {body.Name}: " +
+                          $"{climb.ClimbSeconds:F1} s " +
+                          $"({climb.ClimbSeconds / SecondsPerDay:F4} d), " +
+                          $"commanded {acceleration:F3} m/s²");
+            return true;
+        }
+
+        /// <summary>
+        /// Solve the powered climb's crossing: the burn duration at which the
+        /// radius first reaches the ceiling. The seed is the kinematic
+        /// two-phase estimate — thrust to escape speed, then accelerate out —
+        /// and the correction reads the end state's own outward speed, so each
+        /// pass moves the crossing by roughly its residual. The final state is
+        /// the one the plan's arc reproduces: both integrate the same start,
+        /// duration, sample count, and field.
+        /// </summary>
+        private bool TrySolvePoweredClimb(ShipState ship, BodyRuntime body,
+            Vector3d localPosition, Vector3d localVelocity, double radiusM,
+            double ceilingRadiusM, double acceleration, bool cheap,
+            out DepartureClimb climb, out string reason)
+        {
+            climb = default;
+            reason = null;
+
+            int samples = cheap
+                ? PoweredClimbSearchSamples
+                : PoweredClimbCertifiedSamples;
+            double seconds = EstimatePoweredClimbSeconds(body.Gm, radiusM,
+                localVelocity.Magnitude, acceleration, ceilingRadiusM);
+            double band = ceilingRadiusM * PoweredClimbOvershootFraction;
+
+            double bestSeconds = 0.0;
+            double bestOvershoot = double.PositiveInfinity;
+            Vector3d bestPosition = Vector3d.Zero;
+            Vector3d bestVelocity = Vector3d.Zero;
+            bool haveBest = false;
+
+            for (int pass = 0; pass < 10; pass++)
+            {
+                SimulatePoweredClimb(ship, body, localPosition, localVelocity,
+                    acceleration, seconds, samples, cheap,
+                    out Vector3d endPosition, out Vector3d endVelocity, out _);
+                double endRadius = endPosition.Magnitude;
+                double overshoot = endRadius - ceilingRadiusM;
+
+                if (overshoot >= 0.0)
+                {
+                    if (overshoot < bestOvershoot)
+                    {
+                        bestOvershoot = overshoot;
+                        bestSeconds = seconds;
+                        bestPosition = endPosition;
+                        bestVelocity = endVelocity;
+                        haveBest = true;
+                    }
+
+                    if (overshoot <= band) break;
+                }
+
+                double outward = Vector3d.Dot(endVelocity, endPosition.Normalized);
+                if (!(outward > 1.0))
+                    outward = Math.Max(endRadius / Math.Max(seconds, 1.0), 1.0);
+
+                double delta = (ceilingRadiusM - endRadius) / outward;
+                if (delta >= 0.0)
+                    delta = Math.Clamp(delta, 1e-4 * seconds, 0.25 * seconds);
+                else
+                    delta = Math.Clamp(delta, -0.25 * seconds, -1e-4 * seconds);
+
+                seconds += delta;
+                if (!(seconds > MinimumArcSeconds))
+                {
+                    reason = "the powered climb has no burn duration that " +
+                             "reaches the departure ceiling";
+                    return false;
+                }
+            }
+
+            if (!haveBest)
+            {
+                reason = $"the powered climb cannot reach {body.Name}'s " +
+                         $"{ceilingRadiusM / 1000.0:F0} km departure ceiling " +
+                         $"from the {radiusM / 1000.0:F0} km parking radius";
+                return false;
+            }
+
+            climb = DepartureClimb.Powered(radiusM, bestSeconds, acceleration,
+                ship.JulianDate,
+                ship.JulianDate + bestSeconds / SecondsPerDay,
+                localPosition, localVelocity, bestPosition, bestVelocity, samples);
+            return true;
+        }
+
+        private void SimulatePoweredClimb(ShipState ship, BodyRuntime body,
+            Vector3d localPosition, Vector3d localVelocity, double acceleration,
+            double seconds, int samples, bool cheap,
+            out Vector3d endPosition, out Vector3d endVelocity,
+            out double minimumRadius)
+        {
+            if (cheap)
+            {
+                FiniteBurnArc.Simulate(body, localPosition, localVelocity,
+                    acceleration, retrograde: false, seconds, samples,
+                    out endPosition, out endVelocity, out minimumRadius);
+                return;
+            }
+
+            FiniteBurnArc.Simulate(_model, _gravity, body, ship.JulianDate,
+                localPosition, localVelocity, acceleration, retrograde: false,
+                seconds, samples, out endPosition, out endVelocity,
+                out minimumRadius);
+        }
+
+        /// <summary>The two-phase kinematic seed for the powered climb: the time
+        /// to thrust from the parking speed to escape, then the time to
+        /// accelerate from the parking radius to the ceiling at the residual
+        /// speed. It lands within a few percent, and the solver's own correction
+        /// closes the rest.</summary>
+        private static double EstimatePoweredClimbSeconds(double mu, double radiusM,
+            double speedMps, double accelerationMps2, double ceilingRadiusM)
+        {
+            double escapeSpeed = Math.Sqrt(2.0 * mu / radiusM);
+            double toEscape = Math.Max(0.0, escapeSpeed - speedMps) / accelerationMps2;
+            double remaining = Math.Max(0.0, ceilingRadiusM - radiusM);
+            double discriminant = escapeSpeed * escapeSpeed
+                                  + 2.0 * accelerationMps2 * remaining;
+            double coast = (-escapeSpeed + Math.Sqrt(discriminant)) / accelerationMps2;
+            return Math.Max(MinimumArcSeconds, toEscape + Math.Max(coast, 0.0));
         }
 
         /// <summary>The departure body's velocity at a date, in the heliocentric
@@ -4869,6 +5703,27 @@ namespace TimeToExplore.Simulation
         private void AppendDepartureClimb(List<PlanArc> arcs, ShipState ship,
             BodyRuntime body, DepartureClimb climb, bool fast)
         {
+            if (climb.IsPowered)
+            {
+                // The powered climb is one finite burn at the commanded level,
+                // prograde along the instantaneous velocity, from the ship's
+                // parking state to the departure ceiling. It is integrated with
+                // the same samples and the same field the solve used, so its own
+                // end state is exactly the departure burn's start state.
+                _model.ComputeState(body, ship.JulianDate,
+                    out Vector3d bodyAtClimbStart, out Vector3d bodyVelocityAtClimbStart);
+                FiniteBurnArc powered = FiniteBurnArc.Create(_model, body,
+                    ship.JulianDate, climb.EscapeSeconds,
+                    ship.PositionM - bodyAtClimbStart,
+                    ship.VelocityMps - bodyVelocityAtClimbStart,
+                    FixedBurnAccelerationMps2, retrograde: false,
+                    samples: climb.PoweredSamples,
+                    gravity: fast ? null : _gravity);
+                arcs.Add(MakeFiniteBurnArc(FlightPhase.Climb, body.Id, ship.JulianDate,
+                    climb.BurnStartJulianDate, powered, fast));
+                return;
+            }
+
             _model.ComputeState(body, climb.BreakEndJulianDate,
                 out Vector3d bodyAtBreakEnd, out Vector3d bodyVelocityAtBreakEnd);
             Vector3d breakEndPosition = bodyAtBreakEnd + climb.BreakEndLocalPositionM;
@@ -6509,24 +7364,27 @@ namespace TimeToExplore.Simulation
         /// as a geometry failure.</summary>
         private BuildResult StretchedPlan(ShipState ship, BodyRuntime target,
             double totalSeconds, string reason, bool pinStalled = false,
-            bool shortCoastWorthy = false)
+            bool shortCoastWorthy = false, double? transferAngleRad = null,
+            double? availableSeconds = null, double? climbSeconds = null)
         {
-            BuildResult result = InfeasiblePlan(ship, target, totalSeconds, reason);
+            BuildResult result = InfeasiblePlan(ship, target, totalSeconds, reason,
+                transferAngleRad, availableSeconds, climbSeconds);
             return new BuildResult(result.Plan, Math.Max(totalSeconds * 1.5,
                 totalSeconds + MinimumCoastSeconds), pinStalled, shortCoastWorthy);
         }
 
         private BuildResult InfeasiblePlan(ShipState ship, BodyRuntime target,
-            double totalSeconds, string reason)
+            double totalSeconds, string reason, double? transferAngleRad = null,
+            double? availableSeconds = null, double? climbSeconds = null)
         {
             double end = ship.JulianDate + MinimumArcSeconds / SecondsPerDay;
             PlanArc dummy = MakeArc(FlightPhase.Capture, target.Id, ship.JulianDate, end,
                 ship.PositionM, ship.VelocityMps, ship.PositionM, ship.VelocityMps);
             var plan = new TrajectoryPlan(target.Id, MaxAccelerationMps2,
-                new List<PlanArc> { dummy }, ship, ship)
-            {
-                InfeasibleReason = reason
-            };
+                new List<PlanArc> { dummy }, ship, ship);
+            plan.SetRefusal(reason, new CoastRefusalInfo(
+                CoastRefusalClassifier.Classify(reason), transferAngleRad,
+                availableSeconds, climbSeconds));
             return new BuildResult(plan, totalSeconds);
         }
 
@@ -6739,7 +7597,8 @@ namespace TimeToExplore.Simulation
                 double escapeSeconds, double breakPeakMps2,
                 double breakEndJulianDate, double burnStartJulianDate,
                 Vector3d breakEndLocalPositionM, Vector3d breakEndLocalVelocityMps,
-                Vector3d escapeEndLocalPositionM, Vector3d escapeEndLocalVelocityMps)
+                Vector3d escapeEndLocalPositionM, Vector3d escapeEndLocalVelocityMps,
+                bool powered = false, int poweredSamples = 0)
             {
                 ParkingRadiusM = parkingRadiusM;
                 PeriapsisSpeedMps = periapsisSpeedMps;
@@ -6754,7 +7613,23 @@ namespace TimeToExplore.Simulation
                 BreakEndLocalVelocityMps = breakEndLocalVelocityMps;
                 EscapeEndLocalPositionM = escapeEndLocalPositionM;
                 EscapeEndLocalVelocityMps = escapeEndLocalVelocityMps;
+                IsPowered = powered;
+                PoweredSamples = poweredSamples;
             }
+
+            /// <summary>One finite burn from the ship's parking state to the
+            /// departure ceiling at the commanded level, thrust prograde along
+            /// the instantaneous velocity. It replaces the break and the
+            /// ballistic conic; the departure burn starts at its end state.</summary>
+            public static DepartureClimb Powered(double parkingRadiusM, double seconds,
+                double accelerationMps2, double startJulianDate, double endJulianDate,
+                Vector3d startLocalPositionM, Vector3d startLocalVelocityMps,
+                Vector3d endLocalPositionM, Vector3d endLocalVelocityMps, int samples) =>
+                new DepartureClimb(parkingRadiusM, startLocalVelocityMps.Magnitude, 0.0,
+                    false, 0.0, seconds, accelerationMps2, startJulianDate,
+                    endJulianDate, startLocalPositionM, startLocalVelocityMps,
+                    endLocalPositionM, endLocalVelocityMps, powered: true,
+                    poweredSamples: samples);
 
             public double ParkingRadiusM { get; }
             public double PeriapsisSpeedMps { get; }
@@ -6765,6 +7640,15 @@ namespace TimeToExplore.Simulation
             public double BreakPeakMps2 { get; }
             public double BreakEndJulianDate { get; }
             public double BurnStartJulianDate { get; }
+
+            /// <summary>True when the climb is one finite burn out of a well the
+            /// break cannot lift through; the break and the escape conic are
+            /// absent.</summary>
+            public bool IsPowered { get; }
+
+            /// <summary>Integration samples the powered climb's finite burn uses,
+            /// so the reported arc reproduces the solved end state exactly.</summary>
+            public int PoweredSamples { get; }
 
             /// <summary>Break end state, relative to the departure body at the
             /// break's end. This is the escape conic's start state.</summary>
@@ -7008,6 +7892,14 @@ namespace TimeToExplore.Simulation
             /// build, and also tries that build on a Lambert geometry refusal;
             /// only a feasible short coast replaces either answer.</summary>
             public bool ShortCoastWorthy { get; }
+
+            /// <summary>The refusal class and its diagnostics, read from the
+            /// plan the builder returned. <see cref="CoastRefusal.None"/> on a
+            /// plan that built.</summary>
+            public CoastRefusalInfo RefusalInfo =>
+                Plan == null ? default : Plan.RefusalInfo;
+
+            public CoastRefusal Refusal => RefusalInfo.Refusal;
         }
 
         /// <summary>A floor search's bracket: the last rejected request, the

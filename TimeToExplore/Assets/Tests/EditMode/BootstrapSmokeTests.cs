@@ -528,6 +528,71 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         [Test]
+        public void TheRouteListSelectsAndBeginsThroughTheRealFrameLoop()
+        {
+            Build();
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            _bootstrap.Select(mars);
+            SolarSystemHud hud = _root.GetComponent<SolarSystemHud>();
+            hud.OpenDetails();
+            _bootstrap.PlotRoute(mars);
+            WaitForPreview();
+
+            InvokeHud("Update");
+            InvokeHud("Update");
+
+            Assert.That(hud.RouteListVisible, Is.True,
+                "the plotted details panel carries the route list");
+            Assert.That(hud.RouteRowCount, Is.GreaterThanOrEqualTo(2));
+
+            Button cheapest = ButtonNamed(hud, "RouteRow1");
+            Assert.That(cheapest.interactable, Is.True);
+            cheapest.onClick.Invoke();
+            InvokeHud("Update");
+
+            Assert.That(_bootstrap.Flight.SelectedRoute, Is.EqualTo(RouteKind.Cheapest));
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (_bootstrap.Flight.IsRoutePending)
+            {
+                _bootstrap.ApplyPreviewIfReady();
+                if (watch.Elapsed.TotalSeconds > 20.0)
+                    Assert.Fail("the cheapest route was never published");
+                System.Threading.Thread.Sleep(1);
+            }
+
+            InvokeHud("Update");
+            TrajectoryPlan selected = _bootstrap.Flight.Preview;
+            Assert.That(selected, Is.Not.Null);
+            Assert.That(selected.FlightTimeSeconds,
+                Is.EqualTo(_bootstrap.Flight.PreviewMaximumSeconds).Within(1e-3));
+            Assert.That(_bootstrap.Trajectory.Plan, Is.SameAs(selected),
+                "the frame pump drew the selected route");
+
+            for (int frame = 0; frame < 4; frame++)
+            {
+                Invoke("Update");
+                Invoke("LateUpdate");
+                InvokeHud("Update");
+            }
+
+            Button begin = ButtonNamed(hud, "BeginButton");
+            Assert.That(begin.interactable, Is.True);
+            begin.onClick.Invoke();
+
+            for (int frame = 0; frame < 4; frame++)
+            {
+                Invoke("Update");
+                Invoke("LateUpdate");
+            }
+
+            Assert.That(_bootstrap.Flight.IsFlying, Is.True,
+                "Begin flies the selected route through the real frame loop");
+            Assert.That(_bootstrap.Flight.Plan, Is.SameAs(selected));
+            Assert.That(_bootstrap.Trajectory.IsShowing, Is.True);
+        }
+
+        [Test]
         public void TheClockRunsWhileIdleSoAPlottedPreviewCanAge()
         {
             Build();
@@ -888,6 +953,17 @@ namespace TimeToExplore.Tests.EditMode
                 BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.That(info, Is.Not.Null, $"SolarSystemHud.{method} is missing");
             info.Invoke(hud, null);
+        }
+
+        private static Button ButtonNamed(SolarSystemHud hud, string name)
+        {
+            foreach (Button button in hud.GetComponentsInChildren<Button>(true))
+            {
+                if (button.gameObject.name == name) return button;
+            }
+
+            Assert.Fail("no HUD button named " + name);
+            return null;
         }
 
         /// <summary>Pump the background retime until the session publishes it,

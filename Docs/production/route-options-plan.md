@@ -1,10 +1,10 @@
 ---
 type: Plan
 title: "Route options: refusal-gated transfers and player route choice"
-description: A phased plan to turn refused planet-to-planet plots into classified refusals, a second burn that can accelerate, a geometry-aware floor seed, a prograde long-way branch, a time-aware Jupiter departure, and a small player-facing route choice — all gated on the refusal path so no successful plan or common plot moves.
+description: A phased plan to turn refused planet-to-planet plots into classified refusals, a second burn that can accelerate, a geometry-aware floor seed, a prograde long-way branch, a powered giant-planet departure, and a small player-facing route choice — all gated on the refusal path so no successful plan or common plot moves.
 tags: [plan, planning, navigation, routes, performance, departure, clearance]
-status: ready
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T20:55:00Z }
+status: done
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T13:51:27Z }
 ---
 
 # Goal
@@ -215,6 +215,16 @@ the routes that gain a candidate.
 **Exit:** the outer-target routes either plot a long-way candidate with a stated
 clearance or report the next window; no existing plan moves.
 
+**Outcome (2026-11-28): measured and rejected at the stop condition.** The
+prototype in
+[the long-way research note](/technical/planning-performance.md#the-long-way-prototype-measured-and-rejected-2026-11-28)
+solved the 400 d long-way arc for the 18 coast routes. The **0.05 AU** floor
+rejects **13 of 18** on the conic perihelion and **9 of 17** on the arc's own
+minimum, and it gets worse at the shorter durations the floor search probes
+(12 of 14 at 200 d). No `SolveLongWay`, no clearance constant and no gate change
+shipped. **Phase 2's next-window report is the phase's whole contribution**, and
+the branch stays a research entry point. Phase 4 and 5 are unaffected.
+
 ## Phase 4 — the Jupiter departure
 
 **Goal:** stop flying a 200-day ballistic climb out of a giant planet.
@@ -250,6 +260,37 @@ unchanged. The matrix’s Jupiter row is the exit measurement.
 **Exit:** at least one Jupiter departure plots at a stated level, or the phase
 records why a powered climb is required and stops for the decision.
 
+**Outcome (2026-11-28):** the exit was not met and the phase stopped. The
+Jupiter refusal is now an honest `Thrust` with a break bounded to half the
+parking period instead of a whole-trip `Climb`; the grid was not extended
+because the break fails before the conic. The conic parking orbit at 80,400 km
+sits in 19.6 m/s² against a 9.7 m/s² drive. See [Planning
+performance](/technical/planning-performance.md#the-jupiter-departure-diagnosed-and-the-grid-is-not-the-lever-2026-11-28).
+A powered climb or a drive-ceiling parking orbit is the decision before Phase 5.
+
+### Phase 4b — the powered climb (approved fallback)
+
+The person approved the **powered climb** at the Phase 4 stop. Built as a second
+departure model beside the ballistic one: one finite burn, prograde along the
+instantaneous velocity, integrated through the summed field from the parking
+state to the departure handover ceiling, with its duration the radius crossing
+and its end state starting the existing departure burn. It runs only after the
+ballistic build refuses for want of thrust, only when the drive is weaker than
+the local gravity at the parking radius, and only at **1 g or above**; every
+body the break can lift and every station keeps its shipment. The ballistic
+refusal stands unchanged beside it.
+
+**Outcome (2026-11-28):** met. `Jupiter → Earth` at 1 g, 200 d **plots and
+certifies** — 200.00000 d, 1,936,522.2 m/s, 9.7000 m/s² peak, 8 arcs, 319 km —
+with a 1.1457-day climb to the ceiling. The matrix goes from **36 plots / 20
+refusals** to **39 / 17**; three Jupiter cells flip at their existing 1 g retry
+and no other cell moves. The model is in [The powered
+climb](/simulation/powered-climb.md), the decision in
+[ADR-030](/decisions/adr-030-powered-climb.md), and the measurement in
+[Planning
+performance](/technical/planning-performance.md#the-powered-climb-2026-11-28).
+The drive-ceiling parking orbit was rejected as a separate arrival decision.
+
 ## Phase 5 — route choice
 
 **Goal:** let the player choose between a fast, a cheap, and a next-window route,
@@ -270,6 +311,29 @@ without making the default plot slower or moving its plan.
 * The **default selection is the current `PlanFastest` result**, so a player who
   ignores the list sees no change.
 
+**Outcome (2026-11-28): shipped with the decided shape.** `RouteKind`
+(`Fastest`, `Cheapest`, `NextWindow`), `CoastBranch` (`ShortWay`, `LongWay`),
+`RouteCandidate`, and the UI-facing `RouteOption` are in
+`Assets/Scripts/Simulation/RouteCandidate.cs`. The set is **fastest, cheapest,
+next window** — the decisions above — so the long-way and second-burn candidates
+are not rows: Phase 3 rejected the long-way branch, and Phase 1's accelerating
+burn stays the automatic fallback inside a candidate. `TripPlanner.PlanCandidate`
+builds one row's plan (`PlanFastest`, or a certified `PlanAtDuration` at the
+window's slow end), and `TripPlanner.RouteOptions` generates the list: fastest
+always, cheapest always but unbuilt, next window always but display only (the
+refused fastest plan fills its date). `FlightSession` holds the selection, publishes
+the cheapest plan on the background worker when it is selected, keys the window,
+retime and pin-seed caches by the candidate geometry (branch and second-burn
+sense) beside the existing inputs, arms the prefetch from the selected row, and
+makes every selection bump the generation so latest-wins covers the row as well
+as the request. The plot still publishes the start trip and pays for no cheapest
+build. **No plan moved**: `tools/dotnet-bench.sh --matrix --runs 1` is
+**39 plots / 17 refusals** with every cell's floor, window, delta-v and class
+identical, and `tools/bench.sh`'s phases did not rise: the three Earth plots
+are 0.0%, +0.9% and +0.8% against the committed baseline, and every same-tree
+phase fell by 0.5–8% (machine drift between the two runs, with no rise anywhere).
+5b owns the panel.
+
 ### 5b — the UI
 
 * The details panel gets a compact route list — fastest, cheapest, next window —
@@ -280,8 +344,23 @@ without making the default plot slower or moving its plan.
   labels the second burn by its sense.
 * A route that is refused shows its class and the next-window date, not a blank.
 * The slider’s window belongs to the selected candidate; switching candidates
-  re-solves the window for that candidate.
+  re-solves the window for that candidate. Today every row shares the target’s
+  window, so a switch keeps the same range and moves only the trip.
 * Keep the default plan’s camera and HUD behaviour unchanged.
+
+**Outcome (2026-11-28): shipped.** The details panel carries a three-row list
+between the body rows and the trip-time control, and grows by its height:
+**Fastest**, **Cheapest**, and **Next window**, each with flight time, delta-v,
+and departure/arrival dates. The fastest row carries the **plan the plot
+publishes** — the start trip — not the window's `PlanFastest`, so the selected
+row, the trajectory, the slider, the report, and `Begin` agree; `PlanFastest`
+stays the slider's left end. The cheapest row builds on selection and shows
+**Building…** until it lands; the next-window row is disabled and shows its date
+on a refused route. Rows are real buttons that call `SelectRoute` and never move
+the camera. The list is always three rows so the panel keeps one shape. Tests
+are in `SolarSystemHudTests` and `BootstrapSmokeTests`, and
+`RouteListCaptureTests` writes `Screenshots/route-list.png`. The matrix and the
+six-route bench did not move: **39 plots / 17 refusals**.
 
 ### 5c — future departure (deferred)
 
@@ -372,12 +451,21 @@ Settled 2026-11-27:
    the clock, and `Begin`; the next window can be shown without being selectable.
 6. **Parallelism:** **sequential first**. Parallel workers are not part of this
    plan.
+7. **The Jupiter departure (Phase 4b, 2026-11-28):** the **powered climb**, a
+   second departure model for a body whose gravity exceeds the drive. It is
+   refusal-gated, limited to 1 g and above, and leaves every other plot in
+   place. The drive-ceiling parking orbit was not taken; it is a separate
+   arrival decision. See [ADR-030](/decisions/adr-030-powered-climb.md).
 
 Still open, and to be settled by measurement or a later decision:
 
 * Whether the powered climb is needed after the grid extension is measured.
-* The route-list’s exact HUD shape (list, tabs, or a cycle control) and whether
-  the cheapest and next-window plans are built eagerly or on selection.
+  **Settled 2026-11-28:** the grid cannot fix it and the powered climb is
+  required; see Phase 4b and [ADR-030](/decisions/adr-030-powered-climb.md).
+* The route-list’s exact HUD shape (list, tabs, or a cycle control). **Settled
+  on the build shape:** the cheapest and next-window plans are built **on
+  selection**, not eagerly; the plot builds only the fastest row it already
+  solved (Phase 5a).
 * The future-departure design (waiting, warp, `Begin`, cache).
 
 # Not in this plan

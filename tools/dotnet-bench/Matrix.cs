@@ -56,6 +56,8 @@ namespace TimeToExplore.DotnetBench
             };
             var metrics = new PlanMetrics();
             planner.Metrics = metrics;
+            if (Environment.GetEnvironmentVariable("TTE_MATRIX_TRACE") == "1")
+                planner.Trace = Console.Error.WriteLine;
             var session = new FlightSession(model, gravity, planner);
 
             var run = new MatrixRun
@@ -118,7 +120,7 @@ namespace TimeToExplore.DotnetBench
         /// refused route is refused by the search's duration seed or by the
         /// physics. Prints the verdict rather than timing it.</summary>
         internal static int Probe(string dataPath, string fromId, string toId,
-            double days, double levelG)
+            double days, double levelG, bool trace = false)
         {
             if (!(days > 0.0)) throw new ArgumentException("--probe-days must be positive.");
 
@@ -127,21 +129,33 @@ namespace TimeToExplore.DotnetBench
             var planner = new TripPlanner(model, new GravityField(model))
             {
                 ArrivalStyle = CaptureStyle.Conic,
-                BurnLevelG = levelG
+                BurnLevelG = levelG,
+                Trace = trace ? Console.WriteLine : null
             };
-            ShipState departure = DepartureState(model, DepartureIdFor(fromId),
+
+            // Names are accepted in either case, so the command line can spell a
+            // planet the way the game shows it.
+            BodyRuntime fromBody = model.Get(fromId.Trim().ToLowerInvariant())
+                ?? throw new ArgumentException($"No body '{fromId}'.");
+            BodyRuntime toBody = model.Get(toId.Trim().ToLowerInvariant())
+                ?? throw new ArgumentException($"No body '{toId}'.");
+            string fromKey = fromBody.Id;
+            string toKey = toBody.Id;
+
+            ShipState departure = DepartureState(model, DepartureIdFor(fromKey),
                 EpochJulianDate);
 
             double seconds = days * JulianDate.SecondsPerDay;
-            Console.WriteLine($"{fromId} → {toId}, {days:F2} d at {levelG:0.###} g");
+            Console.WriteLine($"{fromBody.Name} → {toBody.Name}, {days:F2} d at "
+                + $"{levelG:0.###} g");
             long started = Stopwatch.GetTimestamp();
-            TrajectoryPlan coast = planner.PlanCoastAtDuration(departure, toId, seconds);
+            TrajectoryPlan coast = planner.PlanCoastAtDuration(departure, toKey, seconds);
             double coastMs =
                 (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
             Print("coast", coast, coastMs);
 
             started = Stopwatch.GetTimestamp();
-            TrajectoryPlan full = planner.PlanAtDuration(departure, toId, seconds);
+            TrajectoryPlan full = planner.PlanAtDuration(departure, toKey, seconds);
             double fullMs =
                 (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
             Print("full", full, fullMs);
@@ -153,9 +167,34 @@ namespace TimeToExplore.DotnetBench
         {
             Console.WriteLine($"  {label,-5} feasible {plan.IsFeasible,-5} "
                 + $"flight {plan.FlightTimeDays:F5} d, "
-                + $"delta-v {plan.DeltaVMps:F1} m/s, {milliseconds:F0} ms");
+                + $"delta-v {plan.DeltaVMps:F1} m/s, "
+                + $"peak {plan.PeakThrustMps2:F4} m/s2, "
+                + $"{plan.Arcs.Count} arcs, "
+                + $"clearance {Clearance(plan.MinimumClearanceM)}, "
+                + $"{milliseconds:F0} ms");
+            CoastRefusalInfo refusal = plan.RefusalInfo;
+            Console.WriteLine($"        class: {refusal.Refusal}, "
+                + $"transfer angle {Angle(refusal.TransferAngleRad)}, "
+                + $"available {Seconds(refusal.AvailableSeconds)}, "
+                + $"climb {Seconds(refusal.ClimbSeconds)}, "
+                + $"second burn {plan.SecondBurnSense}");
             if (!plan.IsFeasible) Console.WriteLine("        reason: " + plan.InfeasibleReason);
         }
+
+        private static string Angle(double? radians) =>
+            radians.HasValue
+                ? radians.Value.ToString("F4", CultureInfo.InvariantCulture) + " rad"
+                : "-";
+
+        private static string Seconds(double? seconds) =>
+            seconds.HasValue
+                ? seconds.Value.ToString("F0", CultureInfo.InvariantCulture) + " s"
+                : "-";
+
+        private static string Clearance(double metres) =>
+            double.IsFinite(metres)
+                ? (metres / 1000.0).ToString("F0", CultureInfo.InvariantCulture) + " km"
+                : "-";
 
         private static string DepartureIdFor(string bodyId) =>
             string.Equals(bodyId, "earth", StringComparison.Ordinal) ? "gateway" : bodyId;
@@ -182,6 +221,9 @@ namespace TimeToExplore.DotnetBench
             cell.floorDays = Finite(attempt.FloorDays);
             cell.windowDays = Finite(attempt.WindowDays);
             cell.reason = attempt.Reason;
+            cell.refusal = attempt.Refusal;
+            cell.nextWindowKind = attempt.NextWindowKind;
+            cell.nextWindowJulianDate = attempt.NextWindowJulianDate;
             cell.phases = attempt.Phases;
             cell.buildsCertified = attempt.buildsCertified;
             cell.buildsFastProbe = attempt.buildsFastProbe;
@@ -204,6 +246,9 @@ namespace TimeToExplore.DotnetBench
                 cell.retryFloorDays = Finite(retry.FloorDays);
                 cell.retryWindowDays = Finite(retry.WindowDays);
                 cell.retryReason = retry.Reason;
+                cell.retryRefusal = retry.Refusal;
+                cell.retryNextWindowKind = retry.NextWindowKind;
+                cell.retryNextWindowJulianDate = retry.NextWindowJulianDate;
                 cell.retryPhases = retry.Phases;
                 cell.retryBuildsCertified = retry.buildsCertified;
                 cell.retryBuildsFastProbe = retry.buildsFastProbe;
@@ -250,6 +295,16 @@ namespace TimeToExplore.DotnetBench
                         : string.IsNullOrEmpty(plan.InfeasibleReason)
                             ? "infeasible"
                             : plan.InfeasibleReason,
+                Refusal = plan == null || plan.IsFeasible ? null : plan.Refusal.ToString(),
+                NextWindowKind = plan == null || plan.IsFeasible
+                    ? null
+                    : plan.NextWindowKind == TimeToExplore.Simulation.NextWindowKind.None
+                        ? null
+                        : plan.NextWindowKind.ToString(),
+                NextWindowJulianDate = plan == null || plan.IsFeasible
+                    || !double.IsFinite(plan.NextWindowJulianDate)
+                    ? (double?)null
+                    : plan.NextWindowJulianDate,
                 Phases = new List<MatrixPhase>()
             };
 
@@ -392,7 +447,7 @@ namespace TimeToExplore.DotnetBench
                 foreach (MatrixCell cell in refusals)
                 {
                     text.AppendLine("* " + cell.fromName + " → " + cell.toName + ": "
-                        + cell.retryReason + ".");
+                        + cell.retryReason + "." + NextWindowNote(cell));
                 }
 
                 text.AppendLine();
@@ -401,8 +456,18 @@ namespace TimeToExplore.DotnetBench
             return text.ToString();
         }
 
-        private static string CellText(MatrixCell cell)
+        /// <summary>The geometry scan's date on a refused cell, for the reader.
+        /// The retry level's plan is the one that decides the cell, so its date
+        /// is preferred; a cell that plots at neither level carries both.</summary>
+        private static string NextWindowNote(MatrixCell cell)
         {
+            double? date = cell.retryNextWindowJulianDate ?? cell.nextWindowJulianDate;
+            if (date.HasValue)
+                return " Next short-way window: " + JulianDate.FormatShort(date.Value) + ".";
+            return string.Empty;
+        }
+
+        private static string CellText(MatrixCell cell)        {
             if (cell.feasible)
                 return cell.plotMs.ToString("F0", CultureInfo.InvariantCulture) + " ms";
             if (cell.retryFeasible == true)
@@ -433,6 +498,9 @@ namespace TimeToExplore.DotnetBench
             internal double FloorDays;
             internal double WindowDays;
             internal string Reason;
+            internal string Refusal;
+            internal string NextWindowKind;
+            internal double? NextWindowJulianDate;
             internal List<MatrixPhase> Phases;
 
             internal int buildsCertified;
@@ -474,6 +542,9 @@ namespace TimeToExplore.DotnetBench
         public double? floorDays { get; set; }
         public double? windowDays { get; set; }
         public string reason { get; set; }
+        public string refusal { get; set; }
+        public string nextWindowKind { get; set; }
+        public double? nextWindowJulianDate { get; set; }
         public List<MatrixPhase> phases { get; set; }
         public double? retryLevelG { get; set; }
         public bool? retryFeasible { get; set; }
@@ -481,6 +552,9 @@ namespace TimeToExplore.DotnetBench
         public double? retryFloorDays { get; set; }
         public double? retryWindowDays { get; set; }
         public string retryReason { get; set; }
+        public string retryRefusal { get; set; }
+        public string retryNextWindowKind { get; set; }
+        public double? retryNextWindowJulianDate { get; set; }
         public List<MatrixPhase> retryPhases { get; set; }
         public int buildsCertified { get; set; }
         public int buildsFastProbe { get; set; }

@@ -1,10 +1,10 @@
 ---
 type: Architecture
 title: Planning performance
-description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, and the slider's prefetched neighbours), the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
+description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, selected route rows, and the slider's prefetched neighbours), the per-candidate cache key, the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
 tags: [technical, performance, planning, navigation, async]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T21:20:22Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T10:06:13Z }
 ---
 
 # The problem
@@ -1637,7 +1637,12 @@ phase prograde to the planet's own flight. The level is the player's **0.3 g**
 default, and a refusal is retried at **1 g**, the level the existing reverses
 already use where 0.3 g cannot lift out of the well. Each cell is the median of
 three after one untimed call. The JSON keeps every cell's floor, window, refusal
-reason, `PlanMetrics` phase split, build counts and pin passes.
+reason, **refusal class**, `PlanMetrics` phase split, build counts and pin
+passes. The class is the typed `CoastRefusal` the plan carries beside its
+sentence ([Burn–coast–burn trips](/simulation/burn-coast-burn.md#the-typed-refusal)),
+so the 25 refusals can be read and branched on without parsing prose; the
+`--probe` line prints the same class with the Lambert transfer angle and the
+climb's available and needed seconds.
 
 Recorded **2026-11-27 18:56 UTC**, plain .NET 10.0.14 Release on the M4 Max,
 median of three. Milliseconds; `*` is a 1 g plot after the 0.3 g attempt
@@ -1671,7 +1676,9 @@ plot costs. The refusals fall into two messages:
   **not** follow that story: Earth → Saturn still refuses at a fixed **400 d**
   (37.1°), and Earth → Neptune at 400 d (58.0°), at both 0.3 g and 1 g. The
   seed is not the whole cause there, and the refusal needs its own
-  investigation.
+  investigation. Phase 2's geometry scan is that investigation; the flips and
+  the remaining far windows are in [the geometry
+  scan](#the-geometry-scan-2026-11-27).
 
 ### Where the time goes
 
@@ -1708,6 +1715,89 @@ probe read **200 ms** for the vector loop against the documented **184**, about
 *shares* are the stable part, and the Editor's own numbers are about 3.7× these
 — which is why a plot reads as several seconds while flying in the Editor and
 one to three in the player.
+
+## The geometry scan (2026-11-27)
+
+Phase 2 of [the route-options plan](/production/route-options-plan.md) closes the
+short-way refusals that are only a **timing** fault. The coast's Lambert solve
+needs the target 0–180° ahead of the fixed departure point about the ecliptic
+pole. When the floor search's last probe finds the target behind, the search has
+no way to know that the same trip plots a few days or months later: its 20%
+growth steps walk the duration upward, not the target's phase.
+
+**The scan.** `ShortWayWindowScan` samples the target's heliocentric position at
+**64** candidate arrival dates across one target orbital period, starting one
+sample past the duration the search last asked for, and returns the first date
+whose short arc is prograde:
+
+```text
+Dot(Cross(departurePosition, targetPosition), Up) > 0
+```
+
+A pair within `NearCollinearSine = 1e-3` (about 0.06°) is rejected, because the
+cross product's direction is noise there and the first degrees of a window are
+not a usable Lambert arc. Each sample is one `ComputeState`; the scan builds no
+plan. It runs **only** on a plan the search already refused with
+`CoastRefusal.ShortWayGeometry`, so no successful plan and no other refusal
+touches it.
+
+**The seed.** SearchFloor's own bracket is reused. When the window is inside the
+growth cap, the bracket is seeded at the window duration times
+`GeometrySeedMargin = 1.05` and the normal growth, 15% walk-down, bisection and
+certificate follow. The 5% margin is measured, not the crossing itself: Mars →
+Earth's first prograde sample is **55.96 d** and 54 d refuses, so the seed at
+**58.76 d** is what lets the walk-down find the **54.32 d** floor. Neptune →
+Venus's sample is **188.63 d** and the seed at **198.06 d** reaches the
+**185.81 d** floor. No second search algorithm and no tolerance moved.
+
+**The cap.** The guard is the growth loop's own reach from the duration the
+search reached: `max(estimate × 1.2, 1 s) × 1.2¹²`, the last probe the loop can
+ask for. A window beyond it is not chased; the original refusal is returned
+with the date. The cap is computed from the **last requested duration**, not the
+initial kinematic seed, because the scan is for the next window after the one
+the search just missed. That matters at Neptune → Venus: the initial 20.4 d
+probe is already prograde-short, but a trip at 20 d cannot climb; the usable
+window after the 181.6 d probe is 188.6 d. The 5% margin and the walk-down then
+find the measured 186 d plan.
+
+**The metadata.** `TrajectoryPlan.NextWindowJulianDate` is the date (NaN when
+none) and `NextWindowKind` is `None` or `ShortWayGeometry`. A feasible plan
+carries `None`. The flight report adds `next short-way window: <date>` for a
+refused plan with the metadata, and the refusal sentence, so a refused preview
+says both why it cannot fly and when the geometry returns. It does not promise
+a plan at that date; the next-window route candidate is Phase 5's.
+
+**Measured flips.** The matrix at JD 2461359.5, plain .NET Release, median of
+one: **36 plots and 20 refusals**, against 31 and 25 before. Five cells flip
+from refused to plot, and every cell that plotted before keeps its level and
+floor:
+
+| Cell | Level | Published floor | Coast floor |
+|---|---|---:|---:|
+| Mercury → Venus | 0.3 g | 72.46 d | — |
+| Mercury → Earth | 0.3 g | 83.00 d | — |
+| Mars → Earth | 0.3 g | **6.59 d** | **54.32 d** |
+| Venus → Uranus | 1 g | 692.36 d | — |
+| Neptune → Venus | 1 g | **185.81 d** | **185.81 d** |
+
+Mars → Earth's matrix cell publishes `PlanFastest`'s full-blast crossing at
+6.59 d, not the 54.32 d coast floor the geometry seed found; the probe at the
+floor is the anchor. The coast floor of each seeded route is the certified plan
+the search returns: 54.32469 d, **97,157.7 m/s**, 9 arcs, 319 km clearance at
+0.3 g, and 185.81001 d, **981,499.9 m/s**, 8 arcs, 303 km clearance at 1 g.
+
+**Still refused, with a date.** Thirteen of the twenty refusals now carry a
+`ShortWayGeometry` window; the other seven are the Jupiter departure fault. The
+far anchors are Earth → Saturn, next window **2030-05-14 02:43** (1,276.67 d
+after the epoch, against a 1,071.86 d cap), and Earth → Neptune, **2050-07-22
+15:58** (8,651.0 d against 1,941.4 d). Their original sentence and class stand.
+
+**The common path is unchanged.** The scan costs 64 `ComputeState` calls on a
+refused geometry route and nothing on a successful one; `Plan`, `PlanFastest`,
+`PlanAtDuration`, the window probes, the fixed-duration anchors and every plan
+that plotted before are byte-for-byte on their old paths. The matrix run itself
+is slower — **120 s** in this session — only because the refused geometry cells
+now pay their seeded searches; the successful cells are unchanged.
 
 ## Step 8: the plot's start trip and the wider prefetch (2026-11-27)
 
@@ -1751,3 +1841,329 @@ publishes a prefetched neighbour with no build. `SolarSystemHudTests` and
 `BootstrapSmokeTests` pin the handle's opening position and the start trip
 through the real HUD. `tools/check.sh --changed` passed the fast gates and both
 Unity suites with 0 failed and 0 skipped.
+
+## Step 9: the second burn may accelerate (2026-11-27)
+
+**The search, not the physics.** A coast that arrives slower than the target's
+frame used to refuse with `CoastRefusal.BrakeDirection`. The second burn's
+direction is already a free fixed inertial direction the pin solves, so the
+refusal was a **seed basin**: the pin starts retrograde, and a prograde answer is
+outside the basin that seed opens. The variant starts the same pin along the
+arrival velocity instead and suspends the deceleration test for that one build
+(`TripPlanner.BuildBurnCoastBurn`'s `accelerateSecondBurn`). Nothing else moves:
+the same split, the same climb, the same departure solve, the same tolerances,
+the same 1 km / 1 m/s chain gate, and the same measured clearance, peak and
+delta-v.
+
+**Where it runs.** `PlanAtDuration` only, and only after the default build
+refused with `BrakeDirection`; a feasible variant replaces the refusal, a
+different refusal class never starts it, and the short-coast rescue still follows
+on the conditions it had. `PlanFastest`, `Plan`, the floor search,
+`PlanCoastAtDuration` and the default `Build` are untouched, so the plot matrix
+and every existing anchor are unchanged. The variant takes no pin seed: a seed
+belongs to the deceleration basin.
+
+**Measured**, one warm .NET Release probe each, before and after:
+
+| Probe | Before | After |
+|---|---|---|
+| `Mercury → Venus`, 35 d, 0.3 g | refused `BrakeDirection` | **35.00000 d, 105,152.2 m/s, 2.9420 m/s² peak, 9 arcs, 303 km clearance**, sense `Accelerate` |
+| `Mercury → Earth`, 60 d, 0.3 g | refused `BrakeDirection` | **60.00000 d, 113,396.3 m/s, 2.9420 m/s² peak, 9 arcs, 319 km clearance**, sense `Accelerate` |
+
+Both probes still report the coast build as `BrakeDirection`: the window probe
+is deliberately unchanged, and only the full build takes the variant. The probe
+line now carries the peak, the arc count, the clearance and the second burn's
+sense so a refusal is classified and a plan is characterised in one pass.
+
+**Matrix unchanged.** `tools/dotnet-bench.sh --matrix --runs 1` still reports the
+same 31 plots and 25 refusals, because the matrix plots through `PlanFastest`.
+
+## The Jupiter departure: diagnosed, and the grid is not the lever (2026-11-28)
+
+Phase 4 of [the route-options plan](/production/route-options-plan.md) asked to
+diagnose the seven Jupiter refusals before choosing a fix. The probe at the
+epoch says two things were wrong with the report and one thing is wrong with the
+physics.
+
+**The report.** `Jupiter → Earth` at 1 g, 200 d, returned
+`CoastRefusal.Climb` with the break at the whole-trip cap: **17,272,610 s,
+1,357 turns** of the parking orbit, so the sentence said the break alone needed
+199.91 d. At 400 d it was **34,552,610 s, 2,715 turns** and 399.91 d. The trip
+cap is the solver's no-crossing answer, not a break duration.
+
+**The proposed clamp does not fit the evidence.** Honest forced climbs sweep
+several turns: the Mars 54.32469 d floor's 13 km/s climb breaks for **18,306 s,
+2.478 turns**, and the longest break in the 36-plot matrix is **10.44 turns**.
+A cap at half a period moves the Mars floor; a cap above 10.44 turns does not
+prevent wrapping. The shipped rule is therefore: the solve keeps its whole-trip
+cap, so honest breaks are unchanged; a solve that never crosses **refuses** and
+reports a break bounded to **half the ship's parking period**. The split's
+rank-only cost also rejects a candidate whose break did not cross, so the search
+cannot pick an unflyable excess speed and then fly it.
+
+**The physics.** With the endpoint rotation removed entirely from
+`BreakEndpoint`, Jupiter still returns the trip cap. The break is not failing
+because it wraps: the conic parking orbit at **80,400 km** has **19.6 m/s²** of
+local gravity against a **9.7 m/s²** drive at 1 g. No quintic break can fall
+below the drive there, and no excess speed helps — the 16 km/s grid point
+already fits the 200 d escape conic in about **34 d**, and a larger v∞ raises the
+break's speed change and its peak. The extended split grid and its time-aware
+cost were therefore not built: the base grid has a candidate that fits the time,
+and the break fails before the conic is reached.
+
+| Probe, 1 g | Before | After |
+|---|---|---|
+| `Jupiter → Earth`, 200 d | `Climb`, break 17,272,610 s (1,357 turns), “break alone needs 199.91 d” | `Thrust`, “stays above the 9.700 m/s² drive after 0.5 of Jupiter's parking orbit (0.07364 d)” |
+| `Jupiter → Earth`, 400 d | `Climb`, break 34,552,610 s (2,715 turns), “break alone needs 399.91 d” | `Thrust`, same bounded break, 0.07364 d |
+
+**The matrix.** `tools/dotnet-bench.sh --matrix --runs 1` is **36 plots /
+20 refusals both before and after**. No cell that plotted before stopped
+plotting, and every plotted floor is byte-identical. **35 cells change their
+refusal class and sentence** from `Climb` with the wrapped whole-trip cap to
+`Thrust` with the honest half-period break — the 0.3 g attempt at Venus,
+Saturn, Uranus, Neptune and Jupiter, plus Jupiter's 1 g retry. Those cells
+already refused at both levels or retried to a 1 g plot, and the change is the
+message and the class, not the verdict. The 13 next-window refusals keep their
+dates.
+
+**Stop.** The phase's exit was at least one Jupiter departure plotting at a
+stated level. It does not plot, and the grid cannot make it: the fault is the
+departure model, not the split cap. A powered climb (a finite burn spiralling
+through the sphere of influence) or a parking orbit at the drive's gravity
+ceiling is the next decision; neither belongs in Phase 4, and a powered climb
+needs its own concept and ADR. Phase 5 does not start until that decision is
+made.
+
+## The powered climb (2026-11-28)
+
+Phase 4b of [the route-options plan](/production/route-options-plan.md) built the
+fallback the diagnosis handed on: a **powered climb** for a body whose gravity
+exceeds the drive. It is one finite burn, prograde along the instantaneous
+velocity, integrated through the summed field from the parking state to the
+departure handover ceiling; its duration is the radius crossing, and its end
+state starts the existing departure burn. The model and its gates are in [The
+powered climb](/simulation/powered-climb.md); the decision is
+[ADR-030](/decisions/adr-030-powered-climb.md).
+
+**Selection.** The ballistic build is tried first, exactly as before. The
+powered climb runs only after that build refuses for want of thrust, only when
+the local gravity at the parking radius exceeds the commanded drive, and only at
+**1 g or above**. The level gate is scope: at 0.3 g the spiral would also fly,
+but the 0.3 g matrix reaches Venus, Saturn, Uranus and Neptune with its measured
+1 g retry, and taking the climb there would move those plots. Jupiter stays
+refused at 0.3 g, which the plan allows.
+
+**Probe, 1 g, `Jupiter → Earth`.** One warm .NET Release probe each, before and
+after:
+
+| Probe | Before | After |
+|---|---|---|
+| 200 d | `Thrust`, break bounded to 0.07364 d | **200.00000 d, 1,936,522.2 m/s, 9.7000 m/s² peak, 8 arcs, 319 km** |
+| 400 d | `Thrust`, same bounded break | still refused, on the short-way geometry (49.4°), not the departure |
+
+The climb itself is **98,986.4 s (1.1457 d)** and ends at Jupiter's
+**49,169,399 km** ceiling. The climb's peak is the commanded level by
+construction: the arc is a finite burn, so the plan's measured acceleration
+minus gravity is exactly the 9.7 m/s² thrust, and its spend is exactly `a × T`.
+The solve and the reported arc use the same start, duration, sample count and
+field, so the climb-to-burn seam is structural and the plan closes the same
+1 km / 1 m/s chain as every other plan.
+
+**The matrix.** `tools/dotnet-bench.sh --matrix --runs 1` goes from **36 plots /
+20 refusals** to **39 / 17**. Exactly **three cells flip**, all Jupiter
+departures at the existing **1 g retry**: Jupiter → **Mercury 7.70427 d**,
+**Venus 45.52876 d** and **Earth 85.47083 d** (1.24, 1.33 and 1.45 s). Every
+cell that plotted before keeps its level, floor, delta-v, arc count and
+clearance byte for byte; the **23** Venus, Saturn, Uranus and Neptune 0.3 g cells
+that refused and plotted at 1 g are unchanged because the level gate leaves
+their 0.3 g refusal alone. The Jupiter row's other four cells still refuse:
+**Mars** on the trip time (“the departure burn has no coast”) and **Saturn,
+Uranus and Neptune** on the short-way geometry (120.2°, 72.0° and 132.7°, with
+their next-window dates now reported). Those four sentences change because the
+departure no longer blocks them, not because another route moved. No refusal
+sentence outside the Jupiter row changed.
+
+**Cost.** The matrix's summed plot time rises **59.1 → 63.2 s (+7%)** for three
+more plots; the extra climb solve is cached per build, so the reference
+skeleton's five passes and the pin loop's twelve reuse one solve. The six-route
+benchmark has no Jupiter departure case — Earth leaves from Gateway, and Jupiter
+is only ever a target — so `tools/bench.sh` has no route whose plot changes.
+
+## The long-way prototype: measured and rejected (2026-11-28)
+
+Phase 3 of [the route-options plan](/production/route-options-plan.md) asked for a
+**prograde long-way** Lambert branch, gated on a hard **0.05 AU** minimum solar
+clearance, with the plan's own stop condition: if the clearance floor rejects
+most long-way arcs, the branch does not ship and the phase reduces to Phase 2's
+next-window report. It does. **No planner code changed.**
+
+**The measurement.** A throwaway mode in `tools/dotnet-bench` solved the
+zero-revolution prograde long-way arc — the universal-variable solve with the
+negative classic A term, `A = −√(r₁r₂(1 + cos θ))` — for the 18 coast-geometry
+routes at **400 d**, the duration the plan names. Each departure point is the one
+the matrix uses: the **Gateway** station for Earth, the conic parking orbit for
+the other seven, at JD 2461359.5 with the orbit's phase prograde to the planet's
+flight. The arrival point is the target's state at the epoch + 400 d. Delta-v is
+a **rank-only** estimate, the departure change plus the arrival change against
+the body velocities; it excludes the planetocentric break and the capture, so it
+understates a real plan. Every solution was propagated back onto `r₂` and closed
+within 1 km at 400 d, so the geometry is the solver's, not a plotting artifact.
+The throwaway was deleted before the commit.
+
+| Route | Short θ | Long θ | Perihelion AU | Min arc AU | Departure Δv km/s | Arrival Δv km/s | Sum km/s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Mercury → Venus | 120.0° | 240.0° | 0.3127 | 0.3179 | 9.7 | 27.7 | 37.4 |
+| Mercury → Earth | 19.8° | 340.2° | **0.0341** | **0.0370** | 79.4 | 38.2 | 117.6 |
+| Mercury → Saturn | 80.4° | 279.6° | 0.0620 | 0.0676 | 84.1 | 37.3 | 121.4 |
+| Mercury → Uranus | 39.0° | 321.0° | **0.0056** | **0.0309** | 126.3 | 83.0 | 209.3 |
+| Mercury → Neptune | 101.1° | 258.9° | **0.0232** | **0.0364** | 157.4 | 129.4 | 286.8 |
+| Venus → Saturn | 39.1° | 320.9° | **0.0223** | 0.0557 | 67.9 | 38.3 | 106.2 |
+| Venus → Uranus | 2.4° prograde | n/a | n/a | n/a | n/a | n/a | n/a |
+| Venus → Neptune | 60.1° | 299.9° | **0.0074** | **0.0087** | 144.1 | 130.9 | 275.0 |
+| Earth → Saturn | 26.1° | 333.9° | **0.0108** | **0.0304** | 60.1 | 39.2 | 99.3 |
+| Earth → Neptune | 46.9° | 313.1° | **0.0044** | **0.0401** | 140.6 | 132.0 | 272.6 |
+| Mars → Earth | 19.6° | 340.4° | 0.1996 | 0.2000 | 19.4 | 29.3 | 48.7 |
+| Mars → Saturn | 80.8° | 279.2° | 0.1164 | 0.1184 | 54.3 | 42.2 | 96.6 |
+| Mars → Uranus | 39.3° | 320.7° | **0.0067** | 0.0644 | 97.9 | 88.2 | 186.1 |
+| Mars → Neptune | 101.7° | 258.3° | **0.0269** | **0.0280** | 141.7 | 134.8 | 276.5 |
+| Saturn → Neptune | 7.2° | 352.8° | **0.0001** | **0.0259** | 168.7 | 168.8 | 337.5 |
+| Uranus → Saturn | 36.9° | 323.1° | **0.0032** | 0.0565 | 120.1 | 123.4 | 243.5 |
+| Uranus → Neptune | 57.8° | 302.2° | **0.0028** | 0.0803 | 209.7 | 212.5 | 422.2 |
+| Neptune → Venus | 16.5° | 343.5° | **0.0005** | **0.0095** | 134.1 | 143.7 | 277.8 |
+
+**Bold** is below the 0.05 AU floor. Venus → Uranus has a prograde short arc at
+400 d, so the long way does not apply: the branch is refusal-gated and the short
+way is already the geometry.
+
+**The gate.** The plan gives the branch two floors and the prototype applies
+both:
+
+* the **conic perihelion** — the immediate screen before a candidate is built —
+  is below 0.05 AU on **13 of the 18 routes**;
+* the **arc's own minimum distance**, which is what `PlanArc` would measure, is
+  below 0.05 AU on **9 of the 17 measured arcs**. A long-way conic can pass
+  inside the floor at a perihelion the swept segment never reaches —
+  Mercury → Uranus dips to 0.0056 AU but the arc turns at 0.0309 — so the two
+  counts differ.
+
+Both are a majority, so the stop condition holds. The margin on the arc column
+is **one arc**: 9 of 17 is a bare majority, and the note records it rather than
+rounding it up. The perihelion screen, which the plan says to apply first,
+rejects nearly three quarters.
+
+**Why it is this bad.** A long-way arc sweeps more than π, so it runs in from
+the departure radius to a perihelion inside both planets' orbits and back out to
+the target. The near-360° sweeps are the worst: Saturn → Neptune's 352.8° arc
+reaches **0.0001 AU**, a few solar radii, and Neptune → Venus's 343.5° reaches
+0.0005. Nothing in the route class separates the survivors: the eight that clear
+are Mercury → Venus (120° short), Mercury → Saturn (80°), Venus → Saturn (39°),
+Mars → Earth (20°), Mars → Saturn (81°), Mars → Uranus (39°), Uranus → Saturn
+(37°) and Uranus → Neptune (58°), which is not a family.
+
+**It is not a candidate worth building either.** The cheapest clearing arc is
+**37.4 km/s** and the rest are **48.7–422.2 km/s** before the break and the
+capture are added, for a 400-day trip. Every route that still refuses after
+Phase 2 already has a next-short-way window — 1,276 d at the nearest, Earth →
+Saturn 2030-05-14 — and the short-way plans recorded at these windows cost
+**47–981 km/s**, not 300-plus for a solar-grazing arc. Of the 13 routes still
+refused, the conic perihelion screen rejects **11** and the arc minimum rejects
+**7**.
+
+**The sample is generous, not harsh.** The floor search climbs from a short
+seed, so the durations it probes are shorter than 400 d, and the clearance gets
+worse as the trip shortens:
+
+| Trip time | Arcs measured | Perihelion below 0.05 AU | Arc minimum below 0.05 AU |
+|---|---:|---:|---:|
+| 200 d | 14 | 13 | 12 |
+| 400 d | 17 | 13 | 9 |
+| 800 d | 14 | 9 | 4 |
+| 1,200 d | 13 | 8 | 1 |
+
+At 200 d, which is closer to where a floor search actually looks, **12 of 14**
+arcs pass inside the floor. The 400 d sample the plan chose flatters the branch.
+
+**What this settles.** The 0.05 AU floor is the right rule and it is the reason
+the branch does not ship. No `MinimumSolarClearanceM` constant was added,
+`PlanArc` does not measure a minimum solar distance, and `TrajectoryPlan`
+`IsFeasible` still checks only the thrust limit. The measurement, not a missing
+gate, is the answer: `SolveLongWay` is not in `LambertSolver`. The branch stays a
+research entry point; a future attempt needs a different geometry than
+"the same two points the other way round" — a powered or multi-revolution
+option, or a departure window that puts the perihelion outside the floor — and
+must start by re-measuring this table.
+
+**Verification.** No production file changed in this step, but the branch's
+Phase 0–2 code is in the diff against `main`, so `tools/check.sh --changed` ran
+the branch's `flight, deep, presentation, smoke` EditMode categories over the
+full tree: **574 tests, 0 failed, 0 skipped in 968 s**, and the OKF bundle
+reported 58 concepts, 0 warnings and 0 errors. `tools/dotnet-bench.sh --matrix
+--runs 1` is unchanged at **36 plots / 20 refusals** (13 at 0.3 g and 23 at the
+1 g retry), which is the proof that no plan moved.
+
+## Route candidates: the per-candidate cache (2026-11-28)
+
+Phase 5a of [the route-options plan](/production/route-options-plan.md) gave the
+session a **route list** — fastest, cheapest, next window — and the plot still
+solves only the fastest row it already had. Two things in this note's subject
+changed, and neither is a phase:
+
+* **The cache key carries the candidate's geometry.** The preview window, the
+  retimed plan and the pin seed are now keyed by the coast branch and the
+  second-burn sense beside the departure date, target, burn level and arrival
+  style. Every shipped row is short way and braking, so the default path looks
+  up the keys it always did; the added fields are what stop a long-way or
+  accelerating plan — or its pin seed, which is the basin a build starts in —
+  from ever seeding a short-way one.
+* **The cheapest row is one build, on selection.** Selecting it runs one
+  certified `PlanAtDuration` at the window's slow end on the background worker,
+  the same call the `retime max` phase times. The plot builds no cheapest plan:
+  `RouteBuilds` stays at zero until a player selects the row, so the plot's own
+  cost is the route it already solved and the row it already drew.
+
+The prefetch is armed from the selected row — its departure, burn level,
+arrival style, window and geometry — and still never publishes. The 64-slot
+retime bound and the 8-window bound are unchanged.
+
+**The route matrix did not move.** `tools/dotnet-bench.sh --matrix --runs 1` is
+**39 plots / 17 refusals**, and every cell's level, floor, window, delta-v,
+refusal class, next-window date and build counts are identical to the Phase 4b
+record: the geometry key changes which dictionary a plan is found in, not which
+plan is built.
+
+### The six-route benchmark
+
+The committed baseline (`2026-11-27`) predates three changes on `main`: Phase 2's
+geometry scan (Mars → Earth is recorded as a **refusal** at 722 ms and now plots
+in 5.8 s), ADR-026's reverse-route window probe (Venus → Earth 38.6 s and Uranus
+→ Earth 36.6 s are pre-fix), and the start-trip drag policy (its drag starts at
+the window minimum, not the start step). Its deltas are therefore not this
+step's. The controlled comparison is the **same tree either side of the
+change** — `main`'s tip `9af9e2e` and this branch — on the warm test project,
+median of three, M4 Max, Unity 7000.0.0a22, 2026-11-28:
+
+| Route | Plot | Retime mid | Retime max | Drag median / worst | Begin | Begin @max |
+|---|---|---|---|---|---|---|
+| Earth → Mars | 3,175 → **3,133** (−1.3%) | 297 → **294** (−0.9%) | 297 → **293** (−1.1%) | 0 / 260 → 0 / **259** | 3,125 → **3,110** (−0.5%) | 0 → 0 |
+| Earth → Venus | 2,813 → **2,790** (−0.8%) | 355 → **352** (−0.8%) | 296 → **283** (−4.0%) | 0 / 264 → 0 / **261** | 3,415 → **3,339** (−2.2%) | 0 → 0 |
+| Earth → Uranus | 4,897 → **4,787** (−2.2%) | 332 → **321** (−3.4%) | 384 → **373** (−2.9%) | 0 / 260 → 0 / **254** | 0 → **0** | 0 → **0** |
+| Mars → Earth | 6,015 → **5,849** (−2.8%) | 348 → **336** (−3.4%) | 413 → **403** (−2.4%) | — | 4,728 → **4,553** (−3.7%) | 12 → **1** |
+| Venus → Earth | 8,416 → **7,937** (−5.7%) | 5,144 → **4,889** (−5.0%) | 477 → **454** (−4.8%) | — | 5,152 → **4,908** (−4.7%) | 6 → 20 |
+| Uranus → Earth | 8,050 → **7,497** (−6.9%) | 429 → **394** (−8.1%) | 392 → **373** (−4.8%) | — | 4,395 → **4,041** (−8.1%) | 7 → 128 |
+
+Every phase fell, by 0.5–8%, and none rose; the uniform direction is drift between
+the two runs rather than the code, whose only added plot work is a three-row
+list. Against the **committed** baseline the three Earth plots — the phases this
+step has to protect — are **0.0%, +0.9% and +0.8%**, and the drags are unchanged
+in behaviour: **0 ms median, 254–261 ms worst, 0 built, 8 from the cache, 2
+prefetched**, the same counts in both runs.
+
+The instrument flags phases at or above 25%, and against the stale baseline it
+flags five: **Mars → Earth / plot +710.2%** (a refusal becoming a plot, Phase
+2), **Venus → Earth / plot −79.5%** and **Uranus → Earth / plot −79.5%**
+(ADR-026), and **Venus → Earth / begin-retime +300.5%** with **Uranus → Earth /
+begin-retime +499.4%**. The last two are differences between two Begin medians
+of about five seconds — **5.6 → 19.5 ms** and **7.0 → 128.0 ms** — so they are
+0.1–3% of the phase they are subtracted from, not a cost that was added. The
+baseline is worth re-recording on a quiet machine; this step did not re-record
+it, so the stale cells stay visible.

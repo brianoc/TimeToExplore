@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using TimeToExplore.Core;
 using TimeToExplore.Simulation;
+using TimeToExplore.UI;
 
 namespace TimeToExplore.Tests.EditMode
 {
@@ -55,6 +58,27 @@ namespace TimeToExplore.Tests.EditMode
             _planner.PlanAtDuration(FlightFixture.ShipAt(_model, "gateway"), targetId,
                 days * JulianDate.SecondsPerDay);
 
+        /// <summary>The plot matrix's departure from a planet: the conic parking
+        /// orbit a capture parks in, phased prograde to the body's own flight.
+        /// The probes this phase is measured against leave Mercury that way.</summary>
+        private ShipState PlanetDeparture(string bodyId)
+        {
+            BodyRuntime body = _model.Get(bodyId);
+            _model.ComputeState(body, _model.CurrentJulianDate,
+                out Vector3d bodyPosition, out Vector3d bodyVelocity);
+            double radius = ParkingOrbit.ConicRadiusM(body);
+            double speed = TwoBody.CircularSpeedMps(body.Gm, radius);
+            Vector3d planeVelocity = bodyVelocity
+                - body.PoleEcliptic * Vector3d.Dot(bodyVelocity, body.PoleEcliptic);
+            Vector3d tangent = planeVelocity.SqrMagnitude > 1.0
+                ? planeVelocity.Normalized
+                : body.EquatorY;
+            Vector3d radial = Vector3d.Cross(tangent, body.PoleEcliptic).Normalized;
+            return new ShipState(_model.CurrentJulianDate,
+                bodyPosition + radial * radius,
+                bodyVelocity + tangent * speed);
+        }
+
         private static void PrintPlan(TrajectoryPlan plan)
         {
             TestContext.WriteLine(plan.ToString());
@@ -80,6 +104,23 @@ namespace TimeToExplore.Tests.EditMode
             }
 
             return null;
+        }
+
+        /// <summary>The geometry seed's duration in days, read from the scan's
+        /// trace line. The plan does not carry the seed, and the flight time it
+        /// returns is the walk-down's floor.</summary>
+        private static double SeedDays(List<string> trace)
+        {
+            foreach (string line in trace)
+            {
+                Match match = Regex.Match(line, @"geometry window .* seed ([\d.]+) d");
+                if (match.Success)
+                    return double.Parse(match.Groups[1].Value,
+                        CultureInfo.InvariantCulture);
+            }
+
+            Assert.Fail("the geometry scan logged no seed");
+            return double.NaN;
         }
 
         [Category("flight")]
@@ -1019,6 +1060,389 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(Math.Round(plan.DeltaVMps / 1000.0, 4),
                 Is.EqualTo(expectedKmPerSecond),
                 "the fixed-duration delta-v anchor is the measured value");
+        }
+
+        /// <summary>
+        /// The deceleration path refused Mercury → Venus at 35 days and
+        /// Mercury → Earth at 60: the coast arrives slower than the target's
+        /// frame, so the crossing needs a second burn that **accelerates**. The
+        /// variant is the same profile with the second burn seeded prograde
+        /// instead of retrograde, and it closes the same 1 km / 1 m/s chain at
+        /// the same level. Measured at the epoch from the planet's conic parking
+        /// orbit, the matrix's departure.
+        /// </summary>
+        [Category("flight")]
+        [TestCase("venus", 35.0, 105.1522)]
+        [TestCase("earth", 60.0, 113.3963)]
+        public void AProgradeSecondBurnClosesTheChain(string targetId, double days,
+            double expectedKmPerSecond)
+        {
+            _planner.BurnLevelG = 0.3;
+            var trace = new List<string>();
+            _planner.Trace = trace.Add;
+            TrajectoryPlan plan = _planner.PlanAtDuration(
+                PlanetDeparture("mercury"), targetId,
+                days * JulianDate.SecondsPerDay);
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.SecondBurnSense, Is.EqualTo(SecondBurnSense.Accelerate));
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(days).Within(1e-3),
+                "the requested time is the plan's time");
+            Assert.That(plan.PeakThrustMps2,
+                Is.LessThanOrEqualTo(_planner.MaxAccelerationMps2 * (1.0 + 1e-6)),
+                "the plan peaks at or under the commanded level");
+            Assert.That(double.IsFinite(plan.MinimumClearanceM), Is.True);
+            Assert.That(plan.MinimumClearanceM, Is.GreaterThan(0.0),
+                "the clearance is measured, not a placeholder");
+            Assert.That(plan.DeltaVMps / 1000.0,
+                Is.EqualTo(expectedKmPerSecond).Within(0.001),
+                "the accelerated plan's delta-v is the measured anchor");
+
+            PlanArc secondBurn = FindArc(plan, FlightPhase.Capture, finiteBurn: true);
+            Assert.That(secondBurn, Is.Not.Null,
+                "the profile still ends on its second fixed burn");
+            Assert.That(((FiniteBurnArc)secondBurn.Path).IsRetrograde, Is.False,
+                "an accelerating second burn agrees with its sense");
+
+            Assert.That(trace.Exists(line =>
+                    line.Contains("second burn accelerates") && line.EndsWith("built")),
+                Is.True, "the variant ran only after the brake-direction refusal");
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// The successful deceleration path is untouched: the existing
+        /// fixed-duration anchors keep their delta-v and their <b>Brake</b> sense,
+        /// and their second burn stays retrograde. The accelerating variant is
+        /// gated on a refusal, so none of these plans can take it.
+        /// </summary>
+        [Category("flight")]
+        [TestCase("mars", 0.3, 90.0, 38.5411)]
+        [TestCase("mercury", 1.0, 8.0, 526.7435)]
+        [TestCase("uranus", 1.0, 35.0, 1951.8556)]
+        [TestCase("uranus", 1.0, 400.0, 178.7042)]
+        public void TheDecelerationPathKeepsItsBrakeAndItsDeltaV(string targetId,
+            double level, double days, double expectedKmPerSecond)
+        {
+            _planner.BurnLevelG = level;
+            TrajectoryPlan plan = PlanTo(targetId, days);
+
+            TestContext.WriteLine($"{targetId} {days} d at {level} g: " +
+                                  $"{plan.DeltaVMps / 1000.0:F4} km/s, " +
+                                  $"{plan.SecondBurnSense}");
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.SecondBurnSense, Is.EqualTo(SecondBurnSense.Brake));
+            Assert.That(plan.DeltaVMps / 1000.0,
+                Is.EqualTo(expectedKmPerSecond).Within(0.005 * expectedKmPerSecond),
+                "the deceleration anchor does not move");
+
+            PlanArc secondBurn = FindArc(plan, FlightPhase.Capture, finiteBurn: true);
+            Assert.That(secondBurn, Is.Not.Null);
+            Assert.That(((FiniteBurnArc)secondBurn.Path).IsRetrograde, Is.True,
+                "a braking second burn stays retrograde");
+        }
+
+        /// <summary>
+        /// The variant is gated on <see cref="CoastRefusal.BrakeDirection"/>
+        /// alone. A geometry refusal never takes it, even though a prograde
+        /// second burn would be built; the coast's own reason stands, and the
+        /// trace shows no accelerated attempt.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void AGeometryRefusalDoesNotTakeTheAcceleratingVariant()
+        {
+            _planner.BurnLevelG = 0.3;
+            var trace = new List<string>();
+            _planner.Trace = trace.Add;
+            TrajectoryPlan plan = _planner.PlanAtDuration(
+                PlanetDeparture("mars"), "earth",
+                54.0 * JulianDate.SecondsPerDay);
+
+            TestContext.WriteLine("reason: " + plan.InfeasibleReason);
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.ShortWayGeometry));
+            Assert.That(plan.SecondBurnSense, Is.EqualTo(SecondBurnSense.Brake));
+            Assert.That(trace.Exists(line => line.Contains("second burn accelerates")),
+                Is.False, "the variant is gated on the brake-direction refusal");
+        }
+
+        /// <summary>A feasible plan flies now, so it carries no next window:
+        /// <see cref="NextWindowKind.None"/> and a <c>NaN</c> date.</summary>
+        [Category("flight")]
+        [Test]
+        public void ASuccessfulPlanCarriesNoNextWindow()
+        {
+            TrajectoryPlan plan = _planner.Plan(
+                FlightFixture.ShipAt(_model, "gateway"), "mars");
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.NextWindowKind, Is.EqualTo(NextWindowKind.None));
+            Assert.That(double.IsNaN(plan.NextWindowJulianDate), Is.True);
+            Assert.That(FlightReport.NextWindowNote(plan), Is.Null);
+        }
+
+        /// <summary>
+        /// Mars → Earth's floor search used to exhaust its growth cap at
+        /// 38.84 d with every short arc retrograde, so the route refused even
+        /// though 60 d plots. The refusal now runs the geometry scan, finds the
+        /// next prograde-short arrival date and seeds the ordinary bracket
+        /// there; the walk-down finds the true floor at about 54.3 d and the
+        /// certified plan closes the same chain. The seed is the 55.96 d sample
+        /// times the 5% margin, about 58.8 d.
+        /// </summary>
+        [Category("deep")]
+        [Test]
+        public void TheGeometrySeedFindsTheNextMarsToEarthWindow()
+        {
+            _planner.BurnLevelG = 0.3;
+            var trace = new List<string>();
+            _planner.Trace = trace.Add;
+            TrajectoryPlan plan = _planner.Plan(PlanetDeparture("mars"), "earth");
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(54.3).Within(1.0),
+                "the seeded walk-down reaches the coast floor, not the seed");
+            Assert.That(SeedDays(trace), Is.EqualTo(58.8).Within(1.5),
+                "the seed sits 5% past the scan's 55.96 d window");
+            Assert.That(plan.Arcs.Count, Is.EqualTo(9));
+            Assert.That(plan.SecondBurnSense, Is.EqualTo(SecondBurnSense.Brake));
+            Assert.That(plan.NextWindowKind, Is.EqualTo(NextWindowKind.None),
+                "a plan that plots carries no window");
+            Assert.That(plan.MinimumClearanceM, Is.GreaterThan(0.0));
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// Neptune → Venus at 1 g is the same fault one orbit further out: the
+        /// search's last probe is 181.6 d and the next prograde-short window is
+        /// at 188.6 d, so the 5% seed at about 198 d lets the walk-down find the
+        /// 185.8 d floor. The 0.3 g attempt refuses for the climb, not the
+        /// geometry, so it never scans.
+        /// </summary>
+        [Category("deep")]
+        [Test]
+        public void TheGeometrySeedFindsTheNextNeptuneToVenusWindow()
+        {
+            _planner.BurnLevelG = 1.0;
+            var trace = new List<string>();
+            _planner.Trace = trace.Add;
+            TrajectoryPlan plan = _planner.Plan(PlanetDeparture("neptune"), "venus");
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(185.8).Within(2.0),
+                "the seeded search reaches the measured 186 d window");
+            Assert.That(SeedDays(trace), Is.EqualTo(198.1).Within(3.0),
+                "the seed sits 5% past the scan's 188.6 d window");
+            Assert.That(plan.NextWindowKind, Is.EqualTo(NextWindowKind.None));
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// The ballistic departure still refuses at Jupiter: the conic parking
+        /// orbit at 80,400 km sits in about 19.6 m/s² of gravity, twice the 1 g
+        /// drive, so the break solve never crosses the commanded level. With the
+        /// powered climb switched off, the refusal is the honest
+        /// <see cref="CoastRefusal.Thrust"/> with a break bounded below the
+        /// parking period rather than the whole trip. That is the path the
+        /// powered climb sits beside, unchanged.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void TheBallisticDepartureStillRefusesAtJupiter()
+        {
+            _planner.BurnLevelG = 1.0;
+            _planner.UsePoweredClimb = false;
+            BodyRuntime jupiter = _model.Get("jupiter");
+            TrajectoryPlan plan = _planner.PlanAtDuration(PlanetDeparture("jupiter"),
+                "earth", 200.0 * JulianDate.SecondsPerDay);
+            TestContext.WriteLine(plan.InfeasibleReason);
+
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.Thrust),
+                plan.InfeasibleReason);
+            Assert.That(plan.InfeasibleReason, Does.Contain("stays above the"));
+            Assert.That(plan.InfeasibleReason, Does.Contain("drive"));
+            Assert.That(plan.InfeasibleReason, Does.Contain("of Jupiter's parking orbit"));
+
+            Match match = Regex.Match(plan.InfeasibleReason, @"\(([\d.]+) d\)");
+            Assert.That(match.Success, Is.True, plan.InfeasibleReason);
+            double breakDays = double.Parse(match.Groups[1].Value,
+                CultureInfo.InvariantCulture);
+
+            double periodDays = TwoBody.PeriodSeconds(jupiter.Gm,
+                ParkingOrbit.ConicRadiusM(jupiter)) / JulianDate.SecondsPerDay;
+            Assert.That(breakDays, Is.LessThan(periodDays),
+                "the refusal reports a break inside the parking orbit, not the trip");
+            Assert.That(breakDays, Is.EqualTo(0.5 * periodDays).Within(1e-3),
+                "the reported break is half the ship's parking period");
+        }
+
+        /// <summary>
+        /// The powered climb plots a Jupiter departure at 1 g. The conic parking
+        /// orbit sits in twice the drive's gravity, so the break solve refuses;
+        /// the second departure model replaces the break and the escape conic
+        /// with one finite burn through the sphere of influence. The plan is
+        /// certified full-field, measured, and gated by the same 1 km / 1 m/s
+        /// chain. Measured at the epoch, 200 d, conic capture.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void AJupiterDepartureAtOneGPlotsACertifiedPoweredClimb()
+        {
+            _planner.BurnLevelG = 1.0;
+            BodyRuntime jupiter = _model.Get("jupiter");
+            TrajectoryPlan plan = _planner.PlanAtDuration(PlanetDeparture("jupiter"),
+                "earth", 200.0 * JulianDate.SecondsPerDay);
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(plan.FlightTimeSeconds,
+                Is.EqualTo(200.0 * JulianDate.SecondsPerDay).Within(1.0),
+                "the requested time is the plan's time");
+
+            PlanArc climb = FindArc(plan, FlightPhase.Climb, finiteBurn: true);
+            Assert.That(climb, Is.Not.Null, "the powered climb is one finite burn");
+            Assert.That(plan.ArcForPhase(FlightPhase.Escape), Is.Null,
+                "the ballistic escape conic is replaced");
+            Assert.That(plan.ArcForPhase(FlightPhase.Departure), Is.Null,
+                "and the quintic break is replaced");
+            Assert.That(((FiniteBurnArc)climb.Path).IsRetrograde, Is.False,
+                "the climb holds the velocity direction");
+
+            double level = _planner.FixedBurnAccelerationMps2;
+            Assert.That(climb.PeakThrustMps2, Is.EqualTo(level).Within(1e-6),
+                "the climb's peak is the commanded level by construction");
+            Assert.That(climb.DeltaVMps,
+                Is.EqualTo(level * climb.DurationSeconds)
+                    .Within(1e-6 * level * climb.DurationSeconds),
+                "a finite burn spends a × T");
+
+            _model.ComputeState(jupiter, climb.EndJulianDate,
+                out Vector3d jupiterAtEnd, out _);
+            double endRadius = Vector3d.Distance(climb.Path.PositionAt(1.0), jupiterAtEnd);
+            double ceiling = HandoverBand.For(jupiter, level).DepartureRadiusM;
+            TestContext.WriteLine($"climb {climb.DurationSeconds / JulianDate.SecondsPerDay:F5} d, " +
+                                  $"end radius {endRadius / 1000.0:F0} km, " +
+                                  $"ceiling {ceiling / 1000.0:F0} km");
+            Assert.That(endRadius, Is.GreaterThanOrEqualTo(ceiling * (1.0 - 1e-9)),
+                "the burn reaches the departure handover ceiling");
+            Assert.That(endRadius, Is.LessThanOrEqualTo(ceiling * 1.002),
+                "and stops there, not far outside it");
+
+            Assert.That(plan.PeakThrustMps2,
+                Is.LessThanOrEqualTo(level * (1.0 + 1e-6)),
+                "the plan peaks at the commanded level");
+            Assert.That(double.IsFinite(plan.MinimumClearanceM), Is.True);
+            Assert.That(plan.MinimumClearanceM, Is.GreaterThan(0.0));
+
+            Assert.That(FlightReport.PhaseLabel(climb.Phase), Is.EqualTo("Climb"));
+            Assert.That(FlightReport.DriveLabel(climb, _model),
+                Is.EqualTo("powered climb"));
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// The powered climb is a fallback for a well the break cannot lift
+        /// through, not a change to every departure. Mars at 0.3 g sits in about
+        /// 2.8 m/s² of gravity, below the 2.95 m/s² drive, so the planet keeps
+        /// the quintic break and the escape conic. Uranus at 1 g is the same
+        /// case: its well is shallow enough for the shipped break.
+        /// </summary>
+        [Category("flight")]
+        [TestCase("mars", 0.3)]
+        [TestCase("uranus", 1.0)]
+        public void ADriveThatCanLiftKeepsTheBallisticDeparture(string bodyId,
+            double level)
+        {
+            _planner.BurnLevelG = level;
+            TrajectoryPlan plan = _planner.Plan(PlanetDeparture(bodyId), "earth");
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.ArcForPhase(FlightPhase.Climb), Is.Null,
+                "the drive can lift, so there is no powered climb");
+            Assert.That(plan.Arcs[0].Phase, Is.EqualTo(FlightPhase.Departure));
+            Assert.That(plan.Arcs[1].Phase, Is.EqualTo(FlightPhase.Escape));
+        }
+
+        /// <summary>
+        /// A station's departure keeps the shipped climb: Gateway's orbit sits
+        /// in Earth's field far outside the depth any drive needs a powered
+        /// spiral for. The measured Uranus floor is unchanged.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void AStationDepartureKeepsTheBallisticClimb()
+        {
+            _planner.BurnLevelG = 0.3;
+            TrajectoryPlan plan = _planner.Plan(
+                FlightFixture.ShipAt(_model, "gateway"), "uranus");
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.ArcForPhase(FlightPhase.Climb), Is.Null);
+            Assert.That(plan.Arcs[0].Phase, Is.EqualTo(FlightPhase.Departure));
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(37.0054).Within(0.5),
+                "the Uranus 0.3 g floor does not move");
+        }
+
+        /// <summary>
+        /// The powered climb's level gate: Jupiter at 0.3 g still refuses with
+        /// the ballistic <see cref="CoastRefusal.Thrust"/>. The 0.3 g matrix
+        /// reaches the other giant rows with its measured 1 g retry, so offering
+        /// the spiral below 1 g would move those plots; the phase allows Jupiter
+        /// to stay refused at 0.3 g.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void JupiterAtPointThreeGKeepsTheBallisticRefusal()
+        {
+            _planner.BurnLevelG = 0.3;
+            TrajectoryPlan plan = _planner.PlanAtDuration(PlanetDeparture("jupiter"),
+                "earth", 200.0 * JulianDate.SecondsPerDay);
+            TestContext.WriteLine(plan.InfeasibleReason);
+
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.Thrust),
+                plan.InfeasibleReason);
+            Assert.That(plan.ArcForPhase(FlightPhase.Climb), Is.Null);
+        }
+
+        /// <summary>
+        /// A window years away is reported, not chased. Earth → Saturn's scan
+        /// finds the next prograde-short arrival at about 1,277 d against a
+        /// growth cap of about 1,072 d, so the original geometry refusal stands
+        /// and carries the date for the HUD. The seeded search would also have
+        /// cost a long build with no plan to show.
+        /// </summary>
+        [Category("deep")]
+        [Test]
+        public void AFarGeometryWindowIsReportedNotPlotted()
+        {
+            _planner.BurnLevelG = 0.3;
+            var trace = new List<string>();
+            _planner.Trace = trace.Add;
+            TrajectoryPlan plan = _planner.Plan(
+                FlightFixture.ShipAt(_model, "gateway"), "saturn");
+
+            TestContext.WriteLine("reason: " + plan.InfeasibleReason);
+            TestContext.WriteLine("next window JD " + plan.NextWindowJulianDate +
+                                  " (" + JulianDate.FormatShort(plan.NextWindowJulianDate) + ")");
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.ShortWayGeometry));
+            Assert.That(plan.NextWindowKind, Is.EqualTo(NextWindowKind.ShortWayGeometry));
+            Assert.That(plan.NextWindowJulianDate,
+                Is.EqualTo(_model.CurrentJulianDate + 1276.7).Within(5.0),
+                "the next prograde-short arrival date");
+            Assert.That(trace.Exists(line => line.Contains("beyond the growth cap")),
+                Is.True, "the window is outside the search's reach");
+            Assert.That(FlightReport.NextWindowNote(plan),
+                Does.StartWith("next short-way window: "));
         }
 
         /// <summary>

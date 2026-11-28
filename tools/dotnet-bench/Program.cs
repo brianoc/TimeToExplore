@@ -113,6 +113,7 @@ namespace TimeToExplore.DotnetBench
             string probeTo = null;
             double probeDays = double.NaN;
             double probeLevel = 0.3;
+            bool probeTrace = false;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--data" && i + 1 < args.Length)
@@ -135,6 +136,8 @@ namespace TimeToExplore.DotnetBench
                     probeDays = double.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (args[i] == "--probe-level" && i + 1 < args.Length)
                     probeLevel = double.Parse(args[++i], CultureInfo.InvariantCulture);
+                else if (args[i] == "--probe-trace")
+                    probeTrace = true;
                 else if (args[i] == "--micro")
                     micro = true;
                 else if (args[i] == "--matrix")
@@ -146,7 +149,7 @@ namespace TimeToExplore.DotnetBench
                 if (string.IsNullOrEmpty(probeFrom) || string.IsNullOrEmpty(probeTo))
                     throw new ArgumentException("--probe needs both --probe-from and --probe-to.");
                 return MatrixBench.Probe(dataPath, probeFrom, probeTo, probeDays,
-                    probeLevel);
+                    probeLevel, probeTrace);
             }
 
             if (matrix)

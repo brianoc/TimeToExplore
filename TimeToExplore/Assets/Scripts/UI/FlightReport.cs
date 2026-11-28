@@ -38,7 +38,7 @@ namespace TimeToExplore.UI
                 rows.Add(DetailRow.Of(PhaseLabel(arc.Phase, stationTarget),
                     $"{JulianDate.FormatShort(arc.StartJulianDate)}  ·  " +
                     $"{SolarSystemHud.FormatDuration(arc.DurationSeconds)}  ·  " +
-                    DriveLabel(arc, model, stationTarget)));
+                    DriveLabel(arc, model, stationTarget, plan.SecondBurnSense)));
             }
 
             rows.Add(DetailRow.Of("Arrival", JulianDate.FormatShort(plan.ArrivalJulianDate)));
@@ -60,6 +60,19 @@ namespace TimeToExplore.UI
 
             rows.Add(DetailRow.Of("Delta-v", $"{plan.DeltaVMps / 1000.0:N0} km/s"));
             rows.Add(DetailRow.Of("Fuel", FuelLabel(plan)));
+
+            // A refused plan says why it cannot fly, and a geometry refusal
+            // says when the short arc is prograde again. A preview has no
+            // session failure of its own, so this is where its reason appears;
+            // a rejected flight already reports the same sentence in its Note
+            // row and is not repeated here.
+            if (!plan.IsFeasible && string.IsNullOrEmpty(session.Failure)
+                && !string.IsNullOrEmpty(plan.InfeasibleReason))
+                rows.Add(DetailRow.Of("Note", plan.InfeasibleReason));
+
+            string nextWindow = NextWindowNote(plan);
+            if (!string.IsNullOrEmpty(nextWindow))
+                rows.Add(DetailRow.Of("Next window", nextWindow));
 
             if (!coastProfile)
             {
@@ -152,6 +165,7 @@ namespace TimeToExplore.UI
             {
                 case FlightPhase.Departure: return "Departure";
                 case FlightPhase.Escape: return "Escape";
+                case FlightPhase.Climb: return "Climb";
                 case FlightPhase.Cruise: return "Cruise";
                 case FlightPhase.Approach: return "Approach";
                 case FlightPhase.Coast: return "Coast";
@@ -164,11 +178,15 @@ namespace TimeToExplore.UI
         /// <summary>What the drive is doing on one arc. The same path type reads
         /// differently by phase: a fixed burn on the cruise is the profile's
         /// departure burn, the one at the target's sphere of influence is the
-        /// brake, and the hybrid's is the capture burn. A station's final finite
-        /// burn is a **velocity match** — a rendezvous may add or shed speed —
-        /// so it is never labelled a brake.</summary>
+        /// second burn, and the hybrid's is the capture burn. A station's final
+        /// finite burn is a **velocity match** — a rendezvous may add or shed
+        /// speed — so it is never labelled a brake. The second burn reads
+        /// <b>brake</b> when it sheds speed and <b>second burn</b> when it adds
+        /// it, which is the one automatic variant the planner builds after a
+        /// brake-direction refusal.</summary>
         public static string DriveLabel(PlanArc arc, SolarSystemModel model = null,
-            bool stationTarget = false)
+            bool stationTarget = false,
+            SecondBurnSense secondBurnSense = SecondBurnSense.Brake)
         {
             if (arc == null) return "—";
 
@@ -176,8 +194,12 @@ namespace TimeToExplore.UI
             if (arc.IsFiniteBurn)
             {
                 if (stationTarget && arc.Phase == FlightPhase.Capture) return "match";
+                if (arc.Phase == FlightPhase.Climb) return "powered climb";
                 if (aboutSun && arc.Phase == FlightPhase.Cruise) return "prograde burn";
-                if (aboutSun && arc.Phase == FlightPhase.Capture) return "brake";
+                if (aboutSun && arc.Phase == FlightPhase.Capture)
+                    return secondBurnSense == SecondBurnSense.Accelerate
+                        ? "second burn"
+                        : "brake";
                 return "capture burn";
             }
 
@@ -203,15 +225,20 @@ namespace TimeToExplore.UI
         /// <summary>
         /// The drive summary for a coasting plan: the break out of the departure
         /// well, the coast with the drive off, the fixed departure burn and the
-        /// brake reported separately with their own delta-v and durations, and
-        /// the capture chain's own cost. The brake's direction is the change the
-        /// chain needs, not a velocity-aligned retrograde burn, so the row says
-        /// what it spends and how long it takes, not that it is anti-velocity.
+        /// second burn reported separately with their own delta-v and durations,
+        /// and the capture chain's own cost. The second burn's direction is the
+        /// change the chain needs, not a velocity-aligned retrograde burn, so the
+        /// row says what it spends and how long it takes, not that it is
+        /// anti-velocity; an accelerating one says <b>Second burn</b> instead of
+        /// <b>Brake</b> because the drive is adding speed.
         /// A station target has no capture chain at all: its one terminal burn
         /// is the velocity match that ends the rendezvous, so it is reported as
         /// <b>Match</b> and no chain row is shown.
         /// </summary>
-        private static void AddDriveRows(List<DetailRow> rows, TrajectoryPlan plan,
+        /// <remarks>Public so a caller that holds a plan can report its drive
+        /// rows without a session, which is how the accelerating second burn's
+        /// wording is verified.</remarks>
+        public static void AddDriveRows(List<DetailRow> rows, TrajectoryPlan plan,
             SolarSystemModel model, bool stationTarget)
         {
             rows.Add(DetailRow.Heading("DRIVE"));
@@ -222,6 +249,7 @@ namespace TimeToExplore.UI
             PlanArc coast = null;
             PlanArc approach = null;
             PlanArc escape = null;
+            PlanArc poweredClimb = null;
             int chainStart = plan.Arcs.Count;
 
             for (int i = 0; i < plan.Arcs.Count; i++)
@@ -239,6 +267,8 @@ namespace TimeToExplore.UI
                     approach = arc;
                 else if (arc.Phase == FlightPhase.Escape)
                     escape = arc;
+                else if (arc.Phase == FlightPhase.Climb)
+                    poweredClimb = arc;
 
                 if (chainStart == plan.Arcs.Count && !aboutSun &&
                     (arc.Phase == FlightPhase.Coast || arc.Phase == FlightPhase.Capture ||
@@ -272,6 +302,17 @@ namespace TimeToExplore.UI
                     $"drive off  ·  {SolarSystemHud.FormatDuration(escape.DurationSeconds)}"));
             }
 
+            if (poweredClimb != null)
+            {
+                // The powered climb replaces the break and the escape conic on a
+                // body the drive cannot lift through ballistically: one finite
+                // burn at the commanded level all the way to the ceiling.
+                rows.Add(DetailRow.Of("Powered climb",
+                    $"{poweredClimb.DeltaVMps / 1000.0:F1} km/s  ·  " +
+                    $"{SolarSystemHud.FormatDuration(poweredClimb.DurationSeconds)}  ·  " +
+                    $"{level:0.0} g"));
+            }
+
             if (departureBurn != null)
             {
                 rows.Add(DetailRow.Of("Departure burn",
@@ -294,7 +335,14 @@ namespace TimeToExplore.UI
 
             if (brake != null)
             {
-                rows.Add(DetailRow.Of(stationTarget ? "Match" : "Brake",
+                // An accelerating second burn is the automatic variant of the
+                // profile, not a brake: the row names what the drive does.
+                string label = stationTarget
+                    ? "Match"
+                    : plan.SecondBurnSense == SecondBurnSense.Accelerate
+                        ? "Second burn"
+                        : "Brake";
+                rows.Add(DetailRow.Of(label,
                     $"{brake.DeltaVMps / 1000.0:F1} km/s  ·  " +
                     $"{SolarSystemHud.FormatDuration(brake.DurationSeconds)}  ·  " +
                     $"{level:0.0} g"));
@@ -325,11 +373,23 @@ namespace TimeToExplore.UI
             }
         }
 
+        /// <summary>The panel's next-window sentence for a refused plan:
+        /// <c>next short-way window: 2027-…</c>, or null when the plan has no
+        /// window. It never promises that a plan will exist at that date.</summary>
+        public static string NextWindowNote(TrajectoryPlan plan)
+        {
+            if (plan == null || plan.IsFeasible) return null;
+            if (plan.NextWindowKind != NextWindowKind.ShortWayGeometry) return null;
+            if (!double.IsFinite(plan.NextWindowJulianDate)) return null;
+
+            return "next short-way window: " +
+                   JulianDate.FormatShort(plan.NextWindowJulianDate);
+        }
+
         /// <summary>The fuel readout: propellant in tonnes and the share of the
         /// mass at departure. A readout only — the ship carries no finite tank
         /// yet, so this is what the journey would cost, not what is left.</summary>
-        public static string FuelLabel(TrajectoryPlan plan)
-        {
+        public static string FuelLabel(TrajectoryPlan plan)        {
             if (plan == null) return "—";
 
             double tonnes = plan.PropellantKg / 1000.0;

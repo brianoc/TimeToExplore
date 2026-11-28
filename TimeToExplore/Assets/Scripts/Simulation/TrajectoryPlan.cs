@@ -81,6 +81,43 @@ namespace TimeToExplore.Simulation
         /// and the peak it requires.</summary>
         public string InfeasibleReason { get; internal set; }
 
+        /// <summary>The refusal family beside the sentence: what a search
+        /// branches on. <see cref="CoastRefusal.None"/> on a feasible plan.
+        /// The sentence stays the text the HUD and the flight report show.</summary>
+        public CoastRefusal Refusal => RefusalInfo.Refusal;
+
+        /// <summary>The refusal class and the numbers the probe prints for it.
+        /// <c>default</c> is <see cref="CoastRefusal.None"/> with no numbers,
+        /// which is what a feasible plan carries.</summary>
+        public CoastRefusalInfo RefusalInfo { get; internal set; }
+
+        internal void SetRefusal(string reason, CoastRefusalInfo info)
+        {
+            InfeasibleReason = reason;
+            RefusalInfo = info;
+        }
+
+        /// <summary>The arrival date of the next prograde-short window when the
+        /// geometry scan found one, or <c>NaN</c>. Only a refused plan carries
+        /// a date: a feasible plan flies now, so it has nothing to wait for.
+        /// The HUD reports it as the next short-way window; it does not promise
+        /// that a plan will exist then.</summary>
+        public double NextWindowJulianDate { get; internal set; } = double.NaN;
+
+        /// <summary>What <see cref="NextWindowJulianDate"/> is, when it is
+        /// present. <see cref="TimeToExplore.Simulation.NextWindowKind.None"/>
+        /// on a feasible plan and on a refusal a later window cannot fix.</summary>
+        public NextWindowKind NextWindowKind { get; internal set; }
+
+        /// <summary>Attach the geometry scan's next window to a refused plan.
+        /// The refusal sentence and class are untouched: the plan still says
+        /// why it cannot fly, and the date sits beside it.</summary>
+        internal void SetNextWindow(double julianDate)
+        {
+            NextWindowJulianDate = julianDate;
+            NextWindowKind = TimeToExplore.Simulation.NextWindowKind.ShortWayGeometry;
+        }
+
         /// <summary>Name the arc that sets the peak when the plan is over the
         /// drive, and the thrust it needs. The planner calls this on every plan
         /// it returns; the build loop reads <see cref="IsFeasible"/> without it
@@ -94,11 +131,13 @@ namespace TimeToExplore.Simulation
             foreach (PlanArc arc in _arcs)
                 if (worst == null || arc.PeakThrustMps2 > worst.PeakThrustMps2) worst = arc;
 
-            InfeasibleReason = worst == null
+            string reason = worst == null
                 ? $"the plan peaks at {PeakThrustMps2:F1} m/s², above the " +
                   $"{MaxAccelerationMps2:F1} m/s² drive"
                 : $"{ArcLabel(worst)} needs {worst.PeakThrustMps2:F1} m/s², above the " +
                   $"{MaxAccelerationMps2:F1} m/s² drive";
+            SetRefusal(reason,
+                new CoastRefusalInfo(CoastRefusalClassifier.Classify(reason)));
         }
 
         /// <summary>A short name for the arc in a rejection message: the same
@@ -111,6 +150,7 @@ namespace TimeToExplore.Simulation
                 {
                     case FlightPhase.Cruise: return "the departure burn";
                     case FlightPhase.Capture: return "the brake";
+                    case FlightPhase.Climb: return "the powered climb";
                     default: return "the capture burn";
                 }
             }
@@ -200,6 +240,14 @@ namespace TimeToExplore.Simulation
         /// every sphere, or a trip that starts inside the target's sphere). This
         /// is the split the planner chose, not a caller input.</summary>
         public double DepartureVInfinityMps { get; internal set; } = -1.0;
+
+        /// <summary>Which way the profile's second fixed burn points. Every
+        /// build until the refusal-gated retry brakes, so <see cref="SecondBurnSense.Brake"/>
+        /// is the default; only a plan the planner built after the deceleration
+        /// path refused carries <see cref="SecondBurnSense.Accelerate"/>. The
+        /// flight report labels that burn <b>Second burn</b> instead of
+        /// <b>Brake</b>.</summary>
+        public SecondBurnSense SecondBurnSense { get; internal set; }
 
         public double MinimumClearanceM
         {
