@@ -91,7 +91,9 @@ right. [Code review](Docs/technical/code-review.md) is rule 8:
    the step it implements, and the concepts the change edits. It reads; it does
    not edit.
 3. Resolve each finding — fixed, declined with a reason, or deferred to a named
-   follow-up — and fold the fixes into the same commit.
+   follow-up. A fix that changes behaviour, a test, or a doc claim re-runs its
+   gate and goes back to the reviewer first. Fold the fixes into the same
+   commit.
 4. Commit with a `Review:` line: `Review: no findings`, or the counts and any
    declined item. Merges of reviewed commits and reverts are the only exempt
    commits.
