@@ -47,30 +47,19 @@ namespace TimeToExplore.UI
             body == null ? null : DiscResourcePrefix + body.Id;
 
         /// <summary>
-        /// The icon's centre in screen pixels: horizontally on the body, and
-        /// lifted clear of the body's drawn disc so a close pass does not bury
-        /// the medallion in the planet.
+        /// The icon's centre in screen pixels. At a distance the medallion is
+        /// centred on the body, so the planet sits inside the ring the way the
+        /// reference drawing showed. Once the drawn disc grows past the
+        /// medallion it slides up to clear the limb, because a badge parked on
+        /// a close planet hides the thing it marks.
         /// </summary>
         public static Vector2 Center(Vector2 bodyScreen, float bodyRadiusPixels, float scale)
         {
             float half = SizePixels * scale * 0.5f;
-            return new Vector2(
-                bodyScreen.x,
-                bodyScreen.y + bodyRadiusPixels + GapPixels + half);
-        }
-
-        /// <summary>
-        /// Keep the whole icon on screen. A body near an edge, or one whose
-        /// disc fills the view, would otherwise push its icon off the canvas
-        /// exactly when the body is at its most visible.
-        /// </summary>
-        public static Vector2 Clamp(Vector2 centre, float scale, float width, float height,
-            float margin)
-        {
-            float half = SizePixels * scale * 0.5f + margin;
-            return new Vector2(
-                Mathf.Clamp(centre.x, half, Mathf.Max(half, width - half)),
-                Mathf.Clamp(centre.y, half, Mathf.Max(half, height - half)));
+            float clearOfLimb = bodyRadiusPixels + GapPixels + half;
+            float lift = Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(half * 0.8f, half * 1.6f, bodyRadiusPixels));
+            return new Vector2(bodyScreen.x, bodyScreen.y + clearOfLimb * lift);
         }
     }
 }

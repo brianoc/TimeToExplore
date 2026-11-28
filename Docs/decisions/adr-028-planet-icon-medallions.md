@@ -13,10 +13,12 @@ generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T13:10:00Z }
 > superseded by [ADR-029](/decisions/adr-029-planet-icon-portraits.md). The
 > planets are now lit spheres rendered from the game's own albedo maps, and the
 > ring is procedural metal, both in numpy; `cairosvg` and the SVG drawings are
-> gone. Everything else here still stands: the medallion at a fixed 36 px above
-> the drawn disc, the selected scale, the one shared ring sprite with a
-> per-body disc, the 256 px PNG format and its GUID-bearing metas, the fast
-> gate, and the text-label fallback. The history below is kept as written.
+> gone. The placement is superseded too: the medallion is now **centred on the
+> body**, so the planet sits inside the ring, and it only lifts clear of the
+> limb once the drawn disc grows past the medallion. Everything else here
+> still stands: the fixed 36 px, the selected scale, the one shared ring sprite
+> with a per-body disc, the 256 px PNG format and its GUID-bearing metas, the
+> fast gate, and the text-label fallback. The history below is kept as written.
 
 The orrery shows a planet as a marker the minimum-apparent-size aid inflates to
 4.5 px, plus a text label. At the wide framing that is the normal view, the

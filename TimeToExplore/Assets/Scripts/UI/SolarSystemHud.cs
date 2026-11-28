@@ -1264,8 +1264,8 @@ namespace TimeToExplore.UI
                 string text = body.Name + "   " + FormatDistance(distance);
                 Color colour = selected ? SelectedLabelColour : LabelColour;
 
-                if (DrawBodyIcon(view, camera, at, focalPixels, viewWidth, viewHeight,
-                        selected, out Vector2 iconCentre, out float iconScale))
+                if (DrawBodyIcon(view, camera, at, focalPixels, selected,
+                        out Vector2 iconCentre, out float iconScale))
                 {
                     // The name sits to the right of the medallion, centred on it,
                     // so the icon owns the space above the planet and the label
@@ -1287,8 +1287,7 @@ namespace TimeToExplore.UI
         /// name to a missing asset.
         /// </summary>
         private bool DrawBodyIcon(BodyView view, Camera camera, Vector2 bodyScreen,
-            float focalPixels, int viewWidth, int viewHeight, bool selected,
-            out Vector2 centre, out float scale)
+            float focalPixels, bool selected, out Vector2 centre, out float scale)
         {
             centre = bodyScreen;
             scale = selected ? BodyIcons.SelectedScale : 1f;
@@ -1302,9 +1301,7 @@ namespace TimeToExplore.UI
                 ? view.VisualRadiusUnits / cameraDistance * focalPixels
                 : 0f;
 
-            centre = BodyIcons.Clamp(
-                BodyIcons.Center(bodyScreen, Mathf.Max(0f, radiusPixels), scale),
-                scale, viewWidth, viewHeight, 4f);
+            centre = BodyIcons.Center(bodyScreen, Mathf.Max(0f, radiusPixels), scale);
 
             IconView icon = _icons[_iconCursor++];
             if (!icon.Root.gameObject.activeSelf) icon.Root.gameObject.SetActive(true);
