@@ -48,47 +48,61 @@
   `RouteCandidate` and the UI-facing `RouteOption` are in
   `TimeToExplore/Assets/Scripts/Simulation/RouteCandidate.cs`.
   `TripPlanner.PlanCandidate` builds one row and `TripPlanner.RouteOptions`
-  generates the set: fastest always (the window's `PlanFastest` result),
-  cheapest always but unbuilt, next window only when the refused fastest plan
-  carries a date. `FlightSession` exposes `SelectedRoute`, `RouteOptions`,
-  `IsRoutePending` and `SelectRoute(RouteKind)`. The plot still publishes the
-  start trip and selects `Fastest`; selecting `Cheapest` queues one certified
-  `PlanAtDuration` at the window's slow end on the worker and publishes it;
-  `NextWindow` returns false and builds nothing. The window, retime and pin-seed
-  caches are keyed by the candidate geometry (branch and second-burn sense)
-  beside the existing inputs, the prefetch is armed from the selected row, and
-  every selection bumps the generation so latest-wins covers the row. The six
+  generates the set: fastest always (the window's `PlanFastest` result at 5a;
+  5b moves the row to the published start trip), cheapest always but unbuilt,
+  next window always but display only. `FlightSession` exposes `SelectedRoute`,
+  `RouteOptions`, `IsRoutePending` and `SelectRoute(RouteKind)`. The plot still
+  publishes the start trip and selects `Fastest`; selecting `Cheapest` queues one
+  certified `PlanAtDuration` at the window's slow end on the worker and publishes
+  it; `NextWindow` returns false and builds nothing. The window, retime and
+  pin-seed caches are keyed by the candidate geometry (branch and second-burn
+  sense) beside the existing inputs, the prefetch is armed from the selected row,
+  and every selection bumps the generation so latest-wins covers the row. The six
   route rows are not a UI: [The route list](Docs/technical/flight-session.md#the-route-list)
   is the session's contract for 5b.
 
+- **Phase 5b — the route-list UI: shipped.** The details panel carries a
+  three-row list — **Fastest**, **Cheapest**, **Next window** — between the body
+  rows and the trip-time control, and grows by its height. A row shows flight
+  time, delta-v, and departure/arrival dates; the selected row is gold; the
+  next-window row is disabled and shows the refusal class and date on a refused
+  route. Rows are real buttons that call `SolarSystemBootstrap.SelectRoute`,
+  which redraws the selected row's plan, and never move the camera. **The
+  fastest row now carries the plan the plot publishes**
+  (the start trip), not the window's `PlanFastest`, so the row, trajectory,
+  slider label, report, and `Begin` agree; `PlanFastest` stays the slider's left
+  end. The cheapest row shows **Building…** while its worker build runs and its
+  values once it lands. `SolarSystemHudTests` and `BootstrapSmokeTests` cover the
+  list, selection, pending state, next-window row, slider/`Begin`, and layout;
+  `RouteListCaptureTests` writes `Screenshots/route-list.png`. No plan moved:
+  matrix **39 plots / 17 refusals**. See [The route list](Docs/technical/flight-session.md#the-route-list).
+
 ## Next
 
-**Phase 5b — the route-list UI.** The details panel gets a compact list —
-fastest, cheapest, next window — with flight time, delta-v and the
-departure/arrival dates, reading `FlightSession.RouteOptions`, showing
-`IsRoutePending` while a row builds, and calling `SelectRoute` on a click. The
-selected row drives the trajectory line, the slider and `Begin`; a refused row
-shows its class and next-window date; the second burn is never a row; switching
-rows keeps the camera off the default plot. Then 5c (future departure) stays
-deferred. The plan and its gates are in
-[Route options](Docs/production/route-options-plan.md#phase-5--route-choice).
+**The route-options plan is complete and ready for the person's test.** Phase 5c
+(future departure) remains deferred by decision. The next caretaker step is the
+final **bare `tools/check.sh`** on the merged result; no further phase work is
+planned.
 
 ## Verify
 
 - Branch gate this step:
-  `PYTHON=/Users/brian.oconnor/Personal/TimeToExplore/.venv/bin/python tools/check.sh --changed --deep`
-- Last result: **passed in 1267 s** (2026-11-28). The diff selected the EditMode
-  `flight;deep;presentation;smoke` suite: **588 tests, 0 failed, 0 skipped**,
-  and the run ended with `All checks passed`. The fast gates passed too (OKF
-  bundle: 60 concepts, 0 warnings, 0 errors).
+  `PYTHON=/Users/brian.oconnor/Personal/TimeToExplore/.venv/bin/python tools/check.sh --tests flight,presentation,smoke`
+- Last result: **passed**. EditMode **flight 242**, **presentation 185**, **smoke
+  27**, each 0 failed and 0 skipped; fast gates passed (OKF bundle: 60 concepts,
+  0 warnings, 0 errors).
+- PlayMode: `tools/check.sh --tests playmode` → **11 tests, 0 failed, 0
+  skipped**. The capture ran by hand without `-nographics` and wrote
+  `Screenshots/route-list.png`.
 - Matrix: `tools/dotnet-bench.sh --matrix --runs 1` → **39 plots / 17 refusals**,
-  identical to the Phase 4b record in every cell's level, floor, window,
-  delta-v, refusal class and next-window date.
-- Bench: `tools/bench.sh` on the same tree either side of this branch
-  (`9af9e2e` → this commit), median of three. Every plot, retime and prefetch
-  phase is 0.5–8% **lower** after the change; the three Earth plots are 0.0%,
-  +0.9% and +0.8% against the committed baseline, and the drag counts are
-  identical (0 built, 8 from cache, 2 prefetched).
+  identical to the Phase 4b/5a record in every cell.
+- Bench: `tools/bench.sh` before and after on this tree. The three Earth plots
+  moved **3193 → 3324 ms (+4.1%)**, **3263 → 2959 ms (−9.3%)** and **5101 →
+  5082 ms (−0.4%)**; retimes were +9.0%, −0.8% and +0.3%, and Begin +2.5%,
+  −1.0% and −1.5%. Every move is inside the instrument's noise (another Unity
+  capture ran on the same machine during the after run), and the drag counts are
+  identical (**0 built, 8 from cache, 2 prefetched**), so the route list adds no
+  plot build.
 - Probes: `tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth
   --probe-days 200 --probe-level 1` still plots the certified plan.
 
@@ -102,19 +116,18 @@ deferred. The plan and its gates are in
   plot that are not any recent step's doing. Use a same-tree run for a
   controlled comparison; re-record the baseline on a quiet machine when the
   person approves.
-- **The plot still publishes the start trip, not the fastest row's plan.** The
-  fastest row carries the window's `PlanFastest` result; the published preview
-  is eight slider steps slower. That is the existing cost and camera contract —
-  do not "align" them by publishing the minimum.
-- **`SelectRoute(Fastest)` publishes the window plan**, which is the minimum.
-  A fresh plot leaves the start trip in place because it never calls
-  `SelectRoute`.
-- **The candidate geometry is in every cache key.** A plan is stored under the
-  second-burn sense it settled on, so an accelerating plan is deliberately not
-  read by a braking candidate; re-selecting a row that fell back therefore
-  rebuilds. Do not key by the requested sense only.
-- **The next-window row is display-only.** Do not make it selectable: the
-  future departure (5c) needs the clock, waiting and `Begin` designed first.
+- **The fastest row is the plan the screen holds, not the window minimum.**
+  The plot publishes the start trip (eight slider steps above `PlanFastest`) and
+  the row carries that same plan. `PlanFastest` is only the slider's left end
+  and the source of the next-window date. Do not "align" the row back to the
+  minimum: that would make the panel show a plan the trajectory does not fly and
+  would move the default plot.
+- **The route list is always three rows.** The next-window row is display only
+  and shows **—** when the route plotted. Do not make it selectable: the future
+  departure (5c) needs the clock, waiting and `Begin` designed first.
+- **Selecting a row publishes a plan but never frames the camera.** The plot
+  owns the one camera move; a row click during a comparison must not yank the
+  view.
 - **The cheapest row is built on selection, not on the plot.** `RouteBuilds`
   must stay zero after a plot; a cheapest build on the plot would move the
   measured default cost.

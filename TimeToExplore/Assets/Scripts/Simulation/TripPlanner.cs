@@ -1343,13 +1343,15 @@ namespace TimeToExplore.Simulation
         }
 
         /// <summary>
-        /// Build one route candidate. The builder is the single entry point the
-        /// route list uses, so a row and the plan it publishes can never come
-        /// from different code:
+        /// Build one route candidate. The builder is the single entry point a
+        /// candidate's own build uses, so a row and the plan it publishes can
+        /// never come from different code:
         /// <list type="bullet">
         /// <item><see cref="RouteKind.Fastest"/> is <see cref="PlanFastest"/>,
-        /// the nav computer's minimum; the duration is an output and
-        /// <paramref name="durationSeconds"/> is ignored.</item>
+        /// the nav computer's minimum. The plot's fastest row publishes the
+        /// **start trip**, eight slider steps above this minimum; the row
+        /// carries that published plan and this builder remains the floor
+        /// build.</item>
         /// <item><see cref="RouteKind.Cheapest"/> is a certified
         /// <see cref="PlanAtDuration"/> at the window's slow end, which is the
         /// lowest delta-v trip in the measured window.</item>
@@ -1379,50 +1381,59 @@ namespace TimeToExplore.Simulation
         }
 
         /// <summary>
-        /// The route list for a plotted target: **fastest** always,
-        /// **cheapest** always but unbuilt until the player selects it, and
-        /// **next window** only when the refused fastest plan carries a
-        /// short-way window. The cheapest row is generated without a plan on
-        /// purpose: building it on the plot would make the common plot pay for
-        /// a row most players never choose and would move its cost away from
-        /// the measured baseline.
+        /// The route list for a plotted target: **fastest**, **cheapest**, and
+        /// **next window**. The three rows are always present so the panel keeps
+        /// one shape; the next-window row is disabled and carries a date only
+        /// when the refused fastest plan reports a short-way window. The
+        /// cheapest row is generated without a plan on purpose: building it on
+        /// the plot would make the common plot pay for a row most players never
+        /// choose and would move its cost away from the measured baseline.
         /// <para>
-        /// The fastest row carries the plan it was generated from — the
-        /// window's <see cref="PlanFastest"/> result — so a row and the
-        /// planner's answer are the same object. A refused plan makes the
-        /// fastest and cheapest rows unselectable and leaves the next-window
-        /// row's date and refusal class beside it.
+        /// The fastest row carries the fast plan the plot publishes — the start
+        /// trip, eight slider steps above the window's minimum — because a row
+        /// must never show numbers or fly a plan the screen does not hold.
+        /// <paramref name="publishedFastest"/> is that plan; the window's
+        /// <see cref="PlanFastest"/> remains the slider's left end and the
+        /// source of the next-window date. A refused plan makes the fastest and
+        /// cheapest rows unselectable and leaves the next-window row's date and
+        /// refusal class beside it.
         /// </para>
         /// </summary>
-        public IReadOnlyList<RouteOption> RouteOptions(TrajectoryPlan fastest)
+        /// <param name="fastest">The window's <see cref="PlanFastest"/> result.
+        /// It defines the trip-time window and the next-window date.</param>
+        /// <param name="publishedFastest">The plan the fastest row carries, or
+        /// null to use <paramref name="fastest"/> itself.</param>
+        public IReadOnlyList<RouteOption> RouteOptions(TrajectoryPlan fastest,
+            TrajectoryPlan publishedFastest = null)
         {
             if (fastest == null) throw new ArgumentNullException(nameof(fastest));
 
-            bool feasible = fastest.IsFeasible;
+            TrajectoryPlan fastestRow = publishedFastest ?? fastest;
+            bool feasible = fastestRow.IsFeasible;
             var options = new List<RouteOption>(3);
             options.Add(new RouteOption(
                 new RouteCandidate(RouteKind.Fastest, RouteCandidate.LabelFor(RouteKind.Fastest),
-                    fastest.DepartureJulianDate, CoastBranch.ShortWay,
-                    fastest.SecondBurnSense),
-                fastest, feasible, fastest.Refusal, double.NaN));
+                    fastestRow.DepartureJulianDate, CoastBranch.ShortWay,
+                    fastestRow.SecondBurnSense),
+                fastestRow, feasible, fastestRow.Refusal, double.NaN));
 
             options.Add(new RouteOption(
                 new RouteCandidate(RouteKind.Cheapest, RouteCandidate.LabelFor(RouteKind.Cheapest),
                     fastest.DepartureJulianDate, CoastBranch.ShortWay,
                     SecondBurnSense.Brake),
-                null, feasible, CoastRefusal.None, double.NaN));
+                null, fastest.IsFeasible, CoastRefusal.None, double.NaN));
 
-            if (fastest.NextWindowKind == NextWindowKind.ShortWayGeometry
-                && double.IsFinite(fastest.NextWindowJulianDate))
-            {
-                // The next-window candidate names the date the geometry returns,
-                // not a departure: it is shown, never selected or flown.
-                options.Add(new RouteOption(
-                    new RouteCandidate(RouteKind.NextWindow,
-                        RouteCandidate.LabelFor(RouteKind.NextWindow), double.NaN,
-                        CoastBranch.ShortWay, SecondBurnSense.Brake),
-                    null, false, fastest.Refusal, fastest.NextWindowJulianDate));
-            }
+            // The row is always on the list: a future departure is deferred, so
+            // it is display only. A refused fastest plan fills its date; a
+            // successful one leaves it with no window to name.
+            bool hasWindow = fastest.NextWindowKind == NextWindowKind.ShortWayGeometry
+                             && double.IsFinite(fastest.NextWindowJulianDate);
+            options.Add(new RouteOption(
+                new RouteCandidate(RouteKind.NextWindow,
+                    RouteCandidate.LabelFor(RouteKind.NextWindow), double.NaN,
+                    CoastBranch.ShortWay, SecondBurnSense.Brake),
+                null, false, hasWindow ? fastest.Refusal : CoastRefusal.None,
+                hasWindow ? fastest.NextWindowJulianDate : double.NaN));
 
             return options;
         }

@@ -35,6 +35,9 @@ namespace TimeToExplore.UI
         private const float DetailsHeaderHeight = 95f;
         private const float DetailsFooterHeight = 122f;
         private const float DetailsSliderHeight = 124f;
+        private const float DetailsRouteHeadingHeight = 18f;
+        private const float DetailsRouteGap = 4f;
+        private const float DetailsRouteRowHeight = 32f;
         private const float DetailsHeadingHeight = 22f;
         private const float DetailsRowHeight = 17f;
         private const float FlightHeaderHeight = 58f;
@@ -70,6 +73,7 @@ namespace TimeToExplore.UI
         private const int MaxFlightRows = 30;
         private const int MaxLegendRows = 6;
         private const int MaxTradeRows = 6;
+        private const int MaxRouteRows = 3;
         private const int InitialLabelPool = 24;
 
         /// <summary>Distinct trips the time slider offers. The handle is an
@@ -98,6 +102,9 @@ namespace TimeToExplore.UI
         private static readonly Color GhostLabelColour = new Color(0.62f, 0.78f, 1f);
         private static readonly Color ArrivalLabelColour = new Color(0.55f, 1f, 0.72f);
         private static readonly Color ButtonTextColour = new Color(0.92f, 0.95f, 1f);
+        private static readonly Color RouteRowColour = new Color(0.10f, 0.15f, 0.22f, 0.55f);
+        private static readonly Color RouteRowSelectedColour = new Color(0.24f, 0.20f, 0.08f, 0.95f);
+        private static readonly Color RouteRowDisabledColour = new Color(0.08f, 0.10f, 0.13f, 0.45f);
         private static readonly Color CrosshairColour = new Color(1f, 1f, 1f, 0.65f);
         private static readonly Color FallbackAccent = new Color(0.55f, 0.75f, 1f);
 
@@ -179,6 +186,12 @@ namespace TimeToExplore.UI
         private double _sliderMinimumSeconds = double.NaN;
         private double _sliderMaximumSeconds = double.NaN;
 
+        private GameObject _routeListGroup;
+        private Text _routeListHeading;
+        private readonly List<RouteRowView> _routeRows = new List<RouteRowView>();
+        private readonly RouteKind[] _routeRowKinds = new RouteKind[MaxRouteRows];
+        private int _routeRowCount;
+
         private GameObject _flightPanel;
         private RectTransform _flightRect;
         private Image _flightAccent;
@@ -246,6 +259,25 @@ namespace TimeToExplore.UI
 
         public bool RouteLegendIsDashed(int index) =>
             index >= 0 && index < _legendCount && _legendDashed[index];
+
+        /// <summary>True while the compact route list is on screen: a preview
+        /// exists for the selected body.</summary>
+        public bool RouteListVisible =>
+            _routeListGroup != null && _routeListGroup.activeSelf;
+
+        /// <summary>Rows the route list is showing. The three rows are always on
+        /// the list so the panel keeps one shape.</summary>
+        public int RouteRowCount => _routeRowCount;
+
+        public RouteKind RouteRowKind(int index) =>
+            index >= 0 && index < _routeRowCount
+                ? _routeRowKinds[index]
+                : RouteKind.Fastest;
+
+        public bool RouteRowSelected(int index) =>
+            index >= 0 && index < _routeRowCount
+            && _owner?.Flight != null
+            && _owner.Flight.SelectedRoute == _routeRowKinds[index];
 
         /// <summary>Open the details screen for the current selection.</summary>
         public void OpenDetails()
@@ -563,6 +595,14 @@ namespace TimeToExplore.UI
             // valid point target: its route and Begin controls must stay live.
             bool plottable = (body.Gm > 0.0 || body.Data.IsStation) && !rejected;
             bool showSlider = hasPreview;
+            bool showRouteList = hasPreview && flight.RouteOptions.Count > 0;
+            int routeCount = showRouteList
+                ? Math.Min(flight.RouteOptions.Count, MaxRouteRows)
+                : 0;
+            float routeListHeight = showRouteList
+                ? DetailsRouteHeadingHeight + DetailsRouteGap
+                  + routeCount * DetailsRouteRowHeight
+                : 0f;
 
             // The rejected route button says "Plan infeasible"; the row above it
             // carries the cause, so the player is not left guessing which part of
@@ -574,8 +614,9 @@ namespace TimeToExplore.UI
             foreach (DetailRow row in rows)
                 rowsHeight += row.IsHeading ? DetailsHeadingHeight : DetailsRowHeight;
 
-            float height = DetailsHeaderHeight + rowsHeight + DetailsFooterHeight +
-                           (showSlider ? DetailsSliderHeight : 0f);
+            float height = DetailsHeaderHeight + rowsHeight + routeListHeight
+                           + DetailsFooterHeight
+                           + (showSlider ? DetailsSliderHeight : 0f);
             _detailsRect.sizeDelta = new Vector2(DetailsWidth, height);
 
             _detailsTitle.text = body.Name;
@@ -630,6 +671,8 @@ namespace TimeToExplore.UI
                 }
                 y += row.IsHeading ? DetailsHeadingHeight : DetailsRowHeight;
             }
+
+            PlaceRouteList(showRouteList, flight, y, routeCount, contentWidth);
 
             float buttonY = height - 112f;
             PlaceTopLeft(_routeButton.image, 18f, buttonY, contentWidth, 30f);
@@ -835,6 +878,139 @@ namespace TimeToExplore.UI
             rowIndex >= 0 && rowIndex < _tradeRowCommodityId.Length
                 ? _tradeRowCommodityId[rowIndex]
                 : null;
+
+        /// <summary>
+        /// Position and fill the compact route list: fastest, cheapest, and next
+        /// window. It sits between the body rows and the trip-time control, and
+        /// the panel grows by its height so neither the rows nor the slider move
+        /// into it. A row is a real button so a click calls the session's
+        /// <c>SelectRoute</c>; the next-window row is disabled because a future
+        /// departure is deferred.
+        /// </summary>
+        private void PlaceRouteList(bool show, FlightSession flight, float top,
+            int count, float contentWidth)
+        {
+            if (_routeListGroup == null) return;
+
+            if (_routeListGroup.activeSelf != show)
+                _routeListGroup.SetActive(show);
+            _routeRowCount = show ? count : 0;
+            if (!show || flight == null) return;
+
+            float height = DetailsRouteHeadingHeight + DetailsRouteGap
+                           + count * DetailsRouteRowHeight;
+            var group = (RectTransform)_routeListGroup.transform;
+            group.anchoredPosition = new Vector2(18f, -top);
+            group.sizeDelta = new Vector2(contentWidth, height);
+
+            // The click that opened the screen cannot also choose a route.
+            bool interactive = !_detailsOpenedThisFrame;
+
+            _routeListHeading.text = "ROUTES  ·  choose one";
+            for (int i = 0; i < _routeRows.Count; i++)
+            {
+                RouteRowView row = _routeRows[i];
+                bool used = i < count;
+                if (row.Root.activeSelf != used) row.Root.SetActive(used);
+                if (!used) continue;
+
+                RouteOption option = flight.RouteOptions[i];
+                _routeRowKinds[i] = option.Kind;
+                RefreshRouteRow(row, option, flight, interactive);
+            }
+        }
+
+        private void RefreshRouteRow(RouteRowView row, RouteOption option,
+            FlightSession flight, bool interactive)
+        {
+            bool selected = flight.SelectedRoute == option.Kind;
+            bool pending = option.Kind == RouteKind.Cheapest
+                           && selected && flight.IsRoutePending;
+
+            row.Button.interactable = interactive && option.IsSelectable && !pending;
+            row.Background.color = selected
+                ? RouteRowSelectedColour
+                : option.IsSelectable
+                    ? RouteRowColour
+                    : RouteRowDisabledColour;
+            row.Name.text = option.Label;
+            row.Name.color = selected
+                ? SelectedLabelColour
+                : option.IsSelectable ? LabelColour : DimColour;
+
+            TrajectoryPlan plan = option.Plan;
+            Color valueColour = selected ? BurnLabelColour
+                : option.IsSelectable ? RowValueColour : DimColour;
+            Color dateColour = selected ? WrapColour : DimColour;
+
+            if (pending)
+            {
+                row.Value.text = "Building…";
+                row.Dates.text = "the window's slow end";
+                valueColour = SelectedLabelColour;
+            }
+            else if (plan != null && plan.IsFeasible)
+            {
+                row.Value.text = FormatDuration(plan.FlightTimeSeconds)
+                                 + "  ·  " + FormatSpeed(plan.DeltaVMps);
+                row.Dates.text = JulianDate.FormatShort(plan.DepartureJulianDate)
+                                 + "  →  " + JulianDate.FormatShort(plan.ArrivalJulianDate);
+            }
+            else if (plan != null)
+            {
+                CoastRefusal refusal = option.Refusal != CoastRefusal.None
+                    ? option.Refusal
+                    : plan.Refusal;
+                row.Value.text = "Refused  ·  " + RefusalLabel(refusal);
+                row.Dates.text = double.IsFinite(option.NextWindowJulianDate)
+                    ? "next window  " + JulianDate.FormatShort(option.NextWindowJulianDate)
+                    : "no short-way window";
+            }
+            else if (option.Kind == RouteKind.NextWindow)
+            {
+                if (double.IsFinite(option.NextWindowJulianDate))
+                {
+                    row.Value.text = JulianDate.FormatShort(option.NextWindowJulianDate);
+                    row.Dates.text = "display only  ·  departure deferred";
+                }
+                else
+                {
+                    row.Value.text = "—";
+                    row.Dates.text = "no short-way window";
+                }
+            }
+            else
+            {
+                row.Value.text = "Not built";
+                row.Dates.text = "the window's slow end";
+                valueColour = DimColour;
+            }
+
+            row.Value.color = valueColour;
+            row.Dates.color = dateColour;
+        }
+
+        private void OnRouteRowClicked(int index)
+        {
+            if (_detailsOpenedThisFrame || _owner?.Flight == null) return;
+            if (index < 0 || index >= _routeRowCount) return;
+
+            _owner.SelectRoute(_routeRowKinds[index]);
+        }
+
+        private static string RefusalLabel(CoastRefusal refusal)
+        {
+            switch (refusal)
+            {
+                case CoastRefusal.ShortWayGeometry: return "short-way geometry";
+                case CoastRefusal.BrakeDirection: return "brake direction";
+                case CoastRefusal.Approach: return "approach";
+                case CoastRefusal.Climb: return "climb";
+                case CoastRefusal.Thrust: return "thrust";
+                case CoastRefusal.TimeBudget: return "time budget";
+                default: return "unavailable";
+            }
+        }
 
         /// <summary>
         /// Position and fill the trip-time control. It appears only while the
@@ -1481,9 +1657,76 @@ namespace TimeToExplore.UI
             _tradeButton.onClick.AddListener(OnTradeClicked);
             _tradeButton.gameObject.SetActive(false);
 
+            BuildRouteList(parent);
             BuildTimeSlider(parent);
 
             _detailsPanel.SetActive(false);
+        }
+
+        /// <summary>
+        /// Create the route list once: a heading and three row buttons. Rows are
+        /// shown and filled by <see cref="PlaceRouteList"/>; the pool is fixed
+        /// like the details rows so a frame allocates nothing.
+        /// </summary>
+        private void BuildRouteList(Transform parent)
+        {
+            RectTransform group = CreateRect("RouteListGroup", parent,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
+                Vector2.zero, new Vector2(DetailsWidth - 36f, 0f));
+            _routeListGroup = group.gameObject;
+
+            _routeListHeading = CreateText(group, "RouteListHeading", "ROUTES", 10,
+                SectionColour, FontStyle.Bold);
+            PlaceTopLeft(_routeListHeading, 0f, 0f, DetailsWidth - 36f, 16f);
+
+            float width = DetailsWidth - 36f;
+            for (int i = 0; i < MaxRouteRows; i++)
+            {
+                var go = new GameObject("RouteRow" + i, typeof(RectTransform),
+                    typeof(CanvasRenderer), typeof(Image), typeof(Button));
+                go.transform.SetParent(group, false);
+                PlaceTopLeft((RectTransform)go.transform, 0f,
+                    DetailsRouteHeadingHeight + DetailsRouteGap
+                    + i * DetailsRouteRowHeight,
+                    width, DetailsRouteRowHeight - 2f);
+
+                Image background = go.GetComponent<Image>();
+                background.color = RouteRowColour;
+                background.raycastTarget = true;
+
+                Button button = go.GetComponent<Button>();
+                button.targetGraphic = background;
+                button.transition = Selectable.Transition.None;
+
+                int rowIndex = i;
+                button.onClick.AddListener(() => OnRouteRowClicked(rowIndex));
+
+                Text name = CreateText(go.transform, "RouteRow" + i + "Name", "", 11,
+                    LabelColour, FontStyle.Bold);
+                PlaceTopLeft(name, 10f, 3f, 74f, 15f);
+
+                Text value = CreateText(go.transform, "RouteRow" + i + "Value", "", 11,
+                    RowValueColour, FontStyle.Normal, TextAnchor.MiddleRight);
+                PlaceTopLeft(value, 86f, 3f, width - 96f, 15f);
+
+                Text dates = CreateText(go.transform, "RouteRow" + i + "Dates", "", 10,
+                    DimColour);
+                PlaceTopLeft(dates, 10f, 17f, width - 20f, 13f);
+
+                var row = new RouteRowView
+                {
+                    Root = go,
+                    Background = background,
+                    Button = button,
+                    Name = name,
+                    Value = value,
+                    Dates = dates
+                };
+                _routeRows.Add(row);
+                go.SetActive(false);
+            }
+
+            _routeListGroup.SetActive(false);
         }
 
         private void BuildFlightPanel()
@@ -2075,6 +2318,16 @@ namespace TimeToExplore.UI
             public Image Solid;
             public Image[] Dashes;
             public Text Label;
+        }
+
+        private sealed class RouteRowView
+        {
+            public GameObject Root;
+            public Image Background;
+            public Button Button;
+            public Text Name;
+            public Text Value;
+            public Text Dates;
         }
 
         private sealed class TradeRowView

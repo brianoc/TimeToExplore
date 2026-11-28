@@ -4,7 +4,7 @@ title: Testing and verification
 description: The automated checks agents and humans run before calling work done.
 tags: [technical, testing, unity, verification]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:54:11Z }
 ---
 
 # One command
@@ -275,6 +275,7 @@ invocation (`-testPlatform PlayMode`) with its own log and results file.
 | `BodyCaptureTests` | carries only the `capture` category: parks the ship beside Earth, Mars, Jupiter, Saturn, and the Moon, frames each through the live view camera, and writes `body-*.png` into `BODY_CAPTURE_DIR`. Evidence for a look change, not a gate |
 | `BodyFocusCaptureTests` | carries only the `capture` category: writes `focus-before.png` from the ship view with Mars selected and `focus-after.png` from the focused frame at four radii. Evidence for the origin switch, not a gate |
 | `FullBlastCaptureTests` | carries only the `capture` category: plots Gateway → Mars through the real panel, asserts the window is **6.66965–21.50253 d** with a seven-arc no-coast minimum, retimes one slider step and asserts the short coast builds, then writes `full-blast.png`. Evidence for the left end, not a gate |
+| `RouteListCaptureTests` | carries only the `capture` category: plots Gateway → Mars through the real panel, asserts the three-row route list with Fastest selected and the trip-time control below it, then writes `Screenshots/route-list.png` (or `ROUTE_LIST_CAPTURE_DIR`). Evidence for the list's layout, not a gate |
 | `FlightChaseCaptureTests` | carries only the `capture` category: begins Gateway → Mars through the bootstrap and writes `flight-chase.png` six real seconds in, then `flight-arrival.png` on the final approach. Evidence for the chase pose and the warp curve, not a gate |
 
 The deterministic step comes from the same `DeltaTimeSeconds` seam: the PlayMode
@@ -305,7 +306,10 @@ default). `BodyFocusCaptureTests` writes the `focus-before.png` /
 `focus-after.png` pair across the render-origin switch. `FullBlastCaptureTests` writes
 `full-blast.png` with the Mars window at **×1.00** and the **6.7 d · 0.3 g burns
 · no coast** label, after proving the first slider step is a short coast.
-`FlightChaseCaptureTests` writes `flight-chase.png` six real seconds into the
+`RouteListCaptureTests` writes `Screenshots/route-list.png` from the plot's
+default panel: the three route rows with **Fastest** selected, **Cheapest**
+unbuilt, and the disabled **Next window** row. `FlightChaseCaptureTests` writes
+`flight-chase.png` six real seconds into the
 Gateway → Mars flight and `flight-arrival.png` on the final approach, into
 `FLIGHT_CAPTURE_DIR`. All of
 them are session

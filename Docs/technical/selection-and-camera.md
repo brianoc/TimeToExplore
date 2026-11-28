@@ -4,7 +4,7 @@ title: Selection and camera focus
 description: How the game opens on an Earth–Moon shot, how clicking a body opens its details screen, and how the one orbit camera flies to it, zooms toward the pointer, frames a plotted route, and takes the flight chase pose.
 tags: [technical, ui, interaction, camera, unity]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T21:20:22Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:54:11Z }
 ---
 
 # Why selection exists
@@ -116,6 +116,15 @@ route appears in the click's own frame. Selecting another body, `Esc`, or
 **Close** discards a plotted route; the warmed plan is replaced by the next
 body's. The flight panel switches to the PREVIEW rows while a preview exists,
 and **Begin flight** replans from the current state before flying.
+
+A plotted route also grows a **route list** above the trip-time control:
+**Fastest**, **Cheapest**, and **Next window**. Each row shows its flight time,
+delta-v, and departure/arrival dates; the selected row is gold and the
+next-window row is dim and disabled because its future departure is deferred.
+Clicking a row calls `SolarSystemBootstrap.SelectRoute`, which selects the
+session's row and redraws its plan; the fastest row publishes the plan it
+carries, and the cheapest row builds the window's slow end on the worker and
+shows **Building…** until it lands. Selecting a row never moves the camera.
 
 # The camera
 
@@ -273,6 +282,7 @@ second mapping.
 | Left click a body | Select it, warm its route plan in the background, and open the details screen (release inside the 4 px slop); nothing is drawn until Plot route |
 | Left click the same spot again | Cycle to the next body in the stack, in importance order, wrapping at the end |
 | **Plot route …** button | Adopt the warmed plan and draw it in the same frame, then ease the camera to the whole route; a warm-up still building is continued. A retimed or stale preview is replanned at the plot's start trip |
+| **Route list rows** | Select Fastest or Cheapest and publish that row's plan; the fastest row carries the plan the plot published and the cheapest builds the window's slow end. Never moves the camera. The next-window row is display only |
 | **Begin flight** button | Replan from the current state, fly it, and ease the camera to the chase pose |
 | `F` | Ease the camera to the selected body in one second, without moving the ship |
 | **Jump (debug)** button, `J` | Three-second eased debug teleport of the ship to the selected body |

@@ -163,7 +163,8 @@ namespace TimeToExplore.Simulation
 
         /// <summary>The refusal class the row reports. The fastest row carries
         /// its own build's class, the next-window row the class of the refused
-        /// fastest plan it waits on, and an unbuilt cheapest row
+        /// fastest plan it waits on (or <see cref="CoastRefusal.None"/> when
+        /// there is no window), and an unbuilt cheapest row
         /// <see cref="CoastRefusal.None"/>.</summary>
         public CoastRefusal Refusal { get; }
 

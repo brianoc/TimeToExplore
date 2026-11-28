@@ -4,7 +4,7 @@ title: "Route options: refusal-gated transfers and player route choice"
 description: A phased plan to turn refused planet-to-planet plots into classified refusals, a second burn that can accelerate, a geometry-aware floor seed, a prograde long-way branch, a powered giant-planet departure, and a small player-facing route choice — all gated on the refusal path so no successful plan or common plot moves.
 tags: [plan, planning, navigation, routes, performance, departure, clearance]
 status: ready
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T10:06:13Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:54:11Z }
 ---
 
 # Goal
@@ -320,8 +320,8 @@ are not rows: Phase 3 rejected the long-way branch, and Phase 1's accelerating
 burn stays the automatic fallback inside a candidate. `TripPlanner.PlanCandidate`
 builds one row's plan (`PlanFastest`, or a certified `PlanAtDuration` at the
 window's slow end), and `TripPlanner.RouteOptions` generates the list: fastest
-always, cheapest always but unbuilt, next window only when the refused fastest
-plan carries a short-way window. `FlightSession` holds the selection, publishes
+always, cheapest always but unbuilt, next window always but display only (the
+refused fastest plan fills its date). `FlightSession` holds the selection, publishes
 the cheapest plan on the background worker when it is selected, keys the window,
 retime and pin-seed caches by the candidate geometry (branch and second-burn
 sense) beside the existing inputs, arms the prefetch from the selected row, and
@@ -347,6 +347,20 @@ phase fell by 0.5–8% (machine drift between the two runs, with no rise anywher
   re-solves the window for that candidate. Today every row shares the target’s
   window, so a switch keeps the same range and moves only the trip.
 * Keep the default plan’s camera and HUD behaviour unchanged.
+
+**Outcome (2026-11-28): shipped.** The details panel carries a three-row list
+between the body rows and the trip-time control, and grows by its height:
+**Fastest**, **Cheapest**, and **Next window**, each with flight time, delta-v,
+and departure/arrival dates. The fastest row carries the **plan the plot
+publishes** — the start trip — not the window's `PlanFastest`, so the selected
+row, the trajectory, the slider, the report, and `Begin` agree; `PlanFastest`
+stays the slider's left end. The cheapest row builds on selection and shows
+**Building…** until it lands; the next-window row is disabled and shows its date
+on a refused route. Rows are real buttons that call `SelectRoute` and never move
+the camera. The list is always three rows so the panel keeps one shape. Tests
+are in `SolarSystemHudTests` and `BootstrapSmokeTests`, and
+`RouteListCaptureTests` writes `Screenshots/route-list.png`. The matrix and the
+six-route bench did not move: **39 plots / 17 refusals**.
 
 ### 5c — future departure (deferred)
 

@@ -245,6 +245,18 @@ namespace TimeToExplore.Simulation
         /// sees today's plan, cost and camera.</summary>
         private RouteKind _selectedRoute = RouteKind.Fastest;
 
+        /// <summary>The window's <see cref="TripPlanner.PlanFastest"/> result,
+        /// which is the slider's left end and the source of the next-window
+        /// date. It is deliberately not the fastest row's plan: the plot opens
+        /// on the start trip, eight steps above this minimum.</summary>
+        private TrajectoryPlan _routeWindowPlan;
+
+        /// <summary>The plan the fastest row carries: the fast plan the screen
+        /// currently holds, so the row's numbers and Begin always agree. It
+        /// starts as the plot's start trip and follows a retime or a rebuild of
+        /// that row.</summary>
+        private TrajectoryPlan _fastestRoutePlan;
+
         /// <summary>Cheapest plans the worker built. A plot must leave this at
         /// zero: the row is built when it is selected, not when it is
         /// offered.</summary>
@@ -324,9 +336,10 @@ namespace TimeToExplore.Simulation
         public bool IsPreviewing => Preview != null && Plan == null;
 
         /// <summary>The route list for the plotted target, or empty before a
-        /// plot. Fastest and cheapest are always present; the cheapest arrives
-        /// unbuilt and fills when it is selected. The next-window row is added
-        /// only when the refused fastest plan carries a short-way window.</summary>
+        /// plot. Fastest, cheapest and next window are always present, so the
+        /// panel keeps one shape; the cheapest arrives unbuilt and fills when it
+        /// is selected, and the next-window row is display only and carries a
+        /// date only when the refused fastest plan reports one.</summary>
         public IReadOnlyList<RouteOption> RouteOptions =>
             _routeOptions ?? Array.Empty<RouteOption>();
 
@@ -396,10 +409,12 @@ namespace TimeToExplore.Simulation
             _selectedRoute = RouteKind.Fastest;
             Preview = fastest;
             PreviewJulianDate = fastest.DepartureJulianDate;
-            PreviewMinimumSeconds = fastest.FlightTimeSeconds;
+            PreviewMinimumSeconds = _routeWindowPlan != null
+                ? _routeWindowPlan.FlightTimeSeconds
+                : fastest.FlightTimeSeconds;
             _lastPreviewRequestSeconds = fastest.FlightTimeSeconds;
 
-            ArmPrefetch(new CompletedPreview(fastest, fastest,
+            ArmPrefetch(new CompletedPreview(fastest, _routeWindowPlan ?? fastest,
                 PreviewMaximumSeconds, _previewDeparture, BurnLevelG, ArrivalStyle,
                 RouteKind.Fastest, option.Candidate.Geometry));
             return true;
@@ -886,6 +901,7 @@ namespace TimeToExplore.Simulation
                    <= 1e-9 * Math.Max(1.0, duration))
             {
                 Preview = window.Plan;
+                UpdatePublishedRowPlan(Preview);
                 return Preview;
             }
 
@@ -900,6 +916,7 @@ namespace TimeToExplore.Simulation
                     duration, RetimeCacheTolerance, out TrajectoryPlan cached))
             {
                 Preview = cached;
+                UpdatePublishedRowPlan(Preview);
                 return Preview;
             }
 
@@ -908,6 +925,7 @@ namespace TimeToExplore.Simulation
                     duration, minimum, PreviewMaximumSeconds));
             CacheRetime(targetId, julianDate, geometry, burnLevelG, arrival,
                 duration, Preview);
+            UpdatePublishedRowPlan(Preview);
             return Preview;
         }
 
@@ -1052,7 +1070,19 @@ namespace TimeToExplore.Simulation
             plan.RebindGravity(_gravity);
             Preview = plan;
             _requestedPreviewSeconds = plan.FlightTimeSeconds;
+            UpdatePublishedRowPlan(plan);
             return true;
+        }
+
+        /// <summary>Keep the selected row's plan equal to the plan on screen.
+        /// A slider retime changes the trip the fastest row stands for, so the
+        /// row's flight time, delta-v and dates move with it rather than
+        /// disagreeing with the route and Begin.</summary>
+        private void UpdatePublishedRowPlan(TrajectoryPlan plan)
+        {
+            if (plan == null) return;
+            if (_selectedRoute == RouteKind.Fastest) _fastestRoutePlan = plan;
+            OptionFor(_selectedRoute)?.SetPlan(plan);
         }
 
         /// <summary>True while a background retime is queued, building, or
@@ -1346,21 +1376,33 @@ namespace TimeToExplore.Simulation
         {
             if (fastestPlan == null) return;
 
+            // A plot, a prime or a fastest rebuild publishes the fastest row's
+            // own plan and that becomes the row's new trip. A route build or a
+            // rebuild of another row leaves it alone unless the window itself
+            // changed, in which case the old start-trip plan is stale and the
+            // row falls back to the new window's minimum.
+            if (route == RouteKind.Fastest)
+                _fastestRoutePlan = published;
+            else if (!ReferenceEquals(fastestPlan, _routeWindowPlan))
+                _fastestRoutePlan = fastestPlan;
+
+            _routeWindowPlan = fastestPlan;
+
             // Only a new window rebuilds the list: a route build publishes the
             // same window the plot solved, so its row is filled in place and
             // the reference the caller holds stays valid.
             RouteOption fastest = OptionFor(RouteKind.Fastest);
             if (_routeOptions == null || fastest == null
-                || !ReferenceEquals(fastest.Plan, fastestPlan))
+                || !ReferenceEquals(fastest.Plan, _fastestRoutePlan))
             {
-                _routeOptions = _planner.RouteOptions(fastestPlan);
+                _routeOptions = _planner.RouteOptions(fastestPlan, _fastestRoutePlan);
             }
 
             _selectedRoute = route;
 
             RouteOption option = OptionFor(route);
             if (option == null || published == null) return;
-            option.SetPlan(route == RouteKind.Fastest ? fastestPlan : published);
+            option.SetPlan(route == RouteKind.Fastest ? _fastestRoutePlan : published);
         }
 
         /// <summary>The row for a kind, or null when the session has no route
@@ -2382,6 +2424,8 @@ namespace TimeToExplore.Simulation
             PreviewMinimumSeconds = double.NaN;
             PreviewMaximumSeconds = double.NaN;
             _routeOptions = null;
+            _routeWindowPlan = null;
+            _fastestRoutePlan = null;
             _selectedRoute = RouteKind.Fastest;
         }
 

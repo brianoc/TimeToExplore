@@ -1961,11 +1961,12 @@ namespace TimeToExplore.Tests.EditMode
                 RouteCandidate.LabelFor(RouteKind.Cheapest), _epoch, branch, sense);
 
         /// <summary>
-        /// The default route is the fastest row, and that row's plan is the
-        /// planner's own <see cref="TripPlanner.PlanFastest"/> result — the same
-        /// object's numbers, not a copy. The plot still publishes the start trip
-        /// eight steps above it, so a player who ignores the list keeps the
-        /// behaviour and the camera they had.
+        /// The default route is the fastest row, and that row's plan is the plan
+        /// the plot publishes — the start trip, not a separate minimum. The
+        /// window's <see cref="TripPlanner.PlanFastest"/> remains the slider's
+        /// left end, so a player who ignores the list keeps the behaviour and
+        /// the camera they had, and no row shows a plan the screen does not
+        /// hold.
         /// </summary>
         [Test]
         public void TheDefaultRouteIsThePlottedFastest()
@@ -1987,21 +1988,22 @@ namespace TimeToExplore.Tests.EditMode
 
             TestContext.WriteLine($"route fastest {fastest.Plan.FlightTimeDays:F5} d, " +
                 $"{fastest.Plan.DeltaVMps / 1000.0:F1} km/s; " +
-                $"plot publishes {start.FlightTimeDays:F5} d");
+                $"plot publishes {start.FlightTimeDays:F5} d; " +
+                $"window minimum {reference.FlightTimeDays:F5} d");
 
+            Assert.That(fastest.Plan, Is.SameAs(start),
+                "the fastest row is the plan the plot published");
             Assert.That(fastest.Plan.FlightTimeSeconds,
-                Is.EqualTo(reference.FlightTimeSeconds), "bit-identical flight time");
-            Assert.That(fastest.Plan.DeltaVMps, Is.EqualTo(reference.DeltaVMps),
-                "bit-identical delta-v");
+                Is.EqualTo(start.FlightTimeSeconds), "matching flight time");
+            Assert.That(fastest.Plan.DeltaVMps, Is.EqualTo(start.DeltaVMps),
+                "matching delta-v");
             Assert.That(fastest.Plan.ArrivalJulianDate,
-                Is.EqualTo(reference.ArrivalJulianDate), "bit-identical arrival");
-            Assert.That(fastest.Plan.PeakThrustMps2,
-                Is.EqualTo(reference.PeakThrustMps2), "bit-identical peak");
-            Assert.That(fastest.Plan.MinimumClearanceM,
-                Is.EqualTo(reference.MinimumClearanceM), "bit-identical clearance");
-            Assert.That(fastest.Plan.Arcs.Count, Is.EqualTo(reference.Arcs.Count));
+                Is.EqualTo(start.ArrivalJulianDate), "matching arrival");
 
-            Assert.That(start, Is.Not.SameAs(fastest.Plan),
+            Assert.That(_session.PreviewMinimumSeconds,
+                Is.EqualTo(reference.FlightTimeSeconds),
+                "the slider's left end stays the window's PlanFastest");
+            Assert.That(start, Is.Not.SameAs(reference),
                 "the plot publishes the start trip, not the window minimum");
         }
 
@@ -2211,7 +2213,7 @@ namespace TimeToExplore.Tests.EditMode
 
             Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Fastest));
             Assert.That(_session.Preview, Is.SameAs(fastest),
-                "the fastest row publishes the window's own plan");
+                "the fastest row publishes the plan it carries");
             Assert.That(_session.IsRoutePending, Is.False,
                 "the cheaper build was superseded, not left dangling");
 

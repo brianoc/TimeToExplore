@@ -1007,6 +1007,269 @@ namespace TimeToExplore.Tests.EditMode
                 "the nav computer shows the whole reason");
         }
 
+        // --- Route list ---------------------------------------------------------
+
+        [Test]
+        public void TheRouteListAppearsWithAPreviewAndHidesWithoutOne()
+        {
+            Build();
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            _bootstrap.Select(mars);
+            _hud.OpenDetails();
+            Update();
+
+            Assert.That(_hud.RouteListVisible, Is.False,
+                "a body with no plot has no route list");
+
+            _bootstrap.PlotRoute(mars);
+            WaitForPreview();
+            Update();
+            Update();
+
+            Assert.That(_hud.RouteListVisible, Is.True);
+            Assert.That(_hud.RouteRowCount, Is.EqualTo(3),
+                "the list keeps one shape: fastest, cheapest, next window");
+            Assert.That(TextNamed("RouteRow0Name").text, Is.EqualTo("Fastest"));
+            Assert.That(TextNamed("RouteRow1Name").text, Is.EqualTo("Cheapest"));
+            Assert.That(TextNamed("RouteRow2Name").text, Is.EqualTo("Next window"));
+            Assert.That(ButtonNamed("RouteRow2").interactable, Is.False,
+                "a successful route has no next window to select");
+            Assert.That(_hud.RouteRowSelected(0), Is.True,
+                "the plot selects the fastest row by default");
+            Assert.That(TextNamed("RouteRow0Value").text, Does.Contain("km/s"));
+            Assert.That(TextNamed("RouteRow0Dates").text, Does.Contain("→"),
+                "a built row shows its departure and arrival dates");
+
+            _bootstrap.DiscardPreview();
+            Update();
+
+            Assert.That(_hud.RouteListVisible, Is.False,
+                "discarding the route hides the list");
+        }
+
+        [Test]
+        public void ClickingCheapestCallsTheSessionShowsPendingThenValues()
+        {
+            Build();
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            _bootstrap.Select(mars);
+            _hud.OpenDetails();
+            _bootstrap.PlotRoute(mars);
+            WaitForPreview();
+            Update();
+            Update();
+
+            Button cheapest = ButtonNamed("RouteRow1");
+            Assert.That(cheapest.interactable, Is.True);
+
+            cheapest.onClick.Invoke();
+            Update();
+
+            Assert.That(_bootstrap.Flight.SelectedRoute, Is.EqualTo(RouteKind.Cheapest),
+                "the row click calls the session's SelectRoute");
+            Assert.That(_bootstrap.Flight.IsRoutePending, Is.True,
+                "the cheapest row is building");
+            Assert.That(TextNamed("RouteRow1Value").text, Does.Contain("Building"),
+                "the pending row says what it is doing");
+            Assert.That(_hud.RouteRowSelected(1), Is.True);
+
+            PumpUntil(() => !_bootstrap.Flight.IsRoutePending
+                            && _bootstrap.Flight.RouteOptions
+                                .First(option => option.Kind == RouteKind.Cheapest)
+                                .Plan != null,
+                "the cheapest plan was never published");
+
+            Assert.That(TextNamed("RouteRow1Value").text, Does.Contain("km/s"),
+                "the row shows its values once the plan lands");
+            Assert.That(TextNamed("RouteRow1Dates").text, Does.Contain("→"));
+            Assert.That(TextNamed("RouteRow1Value").text, Does.Not.Contain("Building"));
+        }
+
+        [Test]
+        public void ClickingFastestRestoresTheFastestPlan()
+        {
+            Build();
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            _bootstrap.Select(mars);
+            _hud.OpenDetails();
+            _bootstrap.PlotRoute(mars);
+            WaitForPreview();
+            Update();
+            Update();
+
+            TrajectoryPlan fastest = _bootstrap.Flight.RouteOptions
+                .First(option => option.Kind == RouteKind.Fastest).Plan;
+
+            ButtonNamed("RouteRow1").onClick.Invoke();
+            PumpUntil(() => !_bootstrap.Flight.IsRoutePending
+                            && _bootstrap.Flight.SelectedRoute == RouteKind.Cheapest,
+                "the cheapest selection never published");
+            Assert.That(_bootstrap.Flight.Preview,
+                Is.Not.SameAs(fastest), "the cheapest route replaced the fastest plan");
+            Assert.That(_bootstrap.Trajectory.Plan, Is.SameAs(_bootstrap.Flight.Preview),
+                "the drawn route follows the selected row");
+
+            ButtonNamed("RouteRow0").onClick.Invoke();
+            Update();
+
+            Assert.That(_bootstrap.Flight.SelectedRoute, Is.EqualTo(RouteKind.Fastest));
+            Assert.That(_bootstrap.Flight.Preview, Is.SameAs(fastest),
+                "the fastest row republishes the plan it carries");
+            Assert.That(_bootstrap.Trajectory.Plan, Is.SameAs(fastest),
+                "the trajectory line follows the fastest row in the click's frame");
+            Assert.That(_hud.RouteRowSelected(0), Is.True);
+            Assert.That(TextNamed("RouteRow0Value").text, Does.Contain("km/s"));
+        }
+
+        [Test]
+        public void TheNextWindowRowIsDisabledAndShowsItsDate()
+        {
+            Build();
+            BodyRuntime saturn = _bootstrap.Model.Get("saturn");
+            _bootstrap.Select(saturn);
+            _hud.OpenDetails();
+            _bootstrap.PlotRoute(saturn);
+            WaitForPreview();
+            Update();
+            Update();
+
+            Assert.That(_bootstrap.Flight.Preview.IsFeasible, Is.False,
+                "Saturn's plot is the refused short-way geometry");
+            Assert.That(_hud.RouteRowCount, Is.EqualTo(3),
+                "fastest, cheapest, and the next window");
+
+            RouteOption next = _bootstrap.Flight.RouteOptions
+                .First(option => option.Kind == RouteKind.NextWindow);
+            Assert.That(TextNamed("RouteRow2Name").text, Is.EqualTo("Next window"));
+            Assert.That(ButtonNamed("RouteRow2").interactable, Is.False,
+                "a future departure is deferred, so the row is not selectable");
+            Assert.That(TextNamed("RouteRow2Value").text,
+                Is.EqualTo(JulianDate.FormatShort(next.NextWindowJulianDate)),
+                "the row shows the date the geometry returns");
+            Assert.That(TextNamed("RouteRow0Value").text,
+                Does.Contain("Refused").And.Contain("short-way geometry"),
+                "the refused fastest row names its class, not a blank");
+
+            TrajectoryPlan before = _bootstrap.Flight.Preview;
+            ButtonNamed("RouteRow2").onClick.Invoke();
+            Update();
+
+            Assert.That(_bootstrap.Flight.Preview, Is.SameAs(before),
+                "the next-window row never publishes a plan");
+            Assert.That(_bootstrap.Flight.SelectedRoute, Is.EqualTo(RouteKind.Fastest));
+        }
+
+        [Test]
+        public void TheSliderTripTimeAndBeginFollowTheSelectedRoute()
+        {
+            Build();
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            _bootstrap.Select(mars);
+            _hud.OpenDetails();
+            _bootstrap.PlotRoute(mars);
+            WaitForPreview();
+
+            // The plot asks for a camera move; EditMode has no frame time, so
+            // stop it rather than waiting for a transition that cannot tick.
+            // Row selection must leave the camera exactly where the player left
+            // it.
+            _bootstrap.Rig.ClearAuto();
+            Update();
+
+            double minimum = _bootstrap.Flight.PreviewMinimumSeconds;
+            double maximum = _bootstrap.Flight.PreviewMaximumSeconds;
+            Slider slider = SliderNamed("TimeSlider");
+
+            ButtonNamed("RouteRow1").onClick.Invoke();
+            PumpUntil(() => !_bootstrap.Flight.IsRoutePending
+                            && _bootstrap.Flight.SelectedRoute == RouteKind.Cheapest,
+                "the cheapest selection never published");
+
+            TrajectoryPlan cheapest = _bootstrap.Flight.Preview;
+            Assert.That(_bootstrap.Flight.PreviewMinimumSeconds,
+                Is.EqualTo(minimum), "the window belongs to the target, not the row");
+            Assert.That(_bootstrap.Flight.PreviewMaximumSeconds, Is.EqualTo(maximum));
+            Assert.That(slider.value,
+                Is.EqualTo(slider.maxValue).Within(1e-6),
+                "the handle sits at the selected route's slow end");
+            Assert.That(TextNamed("TimeSliderValue").text,
+                Does.Contain(SolarSystemHud.FormatDuration(
+                    cheapest.FlightTimeSeconds)));
+
+            Vector3d before = _bootstrap.ShipPositionM;
+            Quaternion pose = _bootstrap.Rig.PoseRotation;
+            TrajectoryPlan fastest = _bootstrap.Flight.RouteOptions
+                .First(option => option.Kind == RouteKind.Fastest).Plan;
+
+            ButtonNamed("RouteRow0").onClick.Invoke();
+            Update();
+            Assert.That(_bootstrap.Rig.PoseRotation, Is.EqualTo(pose),
+                "selecting a route must not move the camera");
+            Assert.That(Vector3d.Distance(_bootstrap.ShipPositionM, before), Is.Zero);
+            Assert.That(_bootstrap.Trajectory.Plan, Is.SameAs(fastest),
+                "the drawn route follows the fastest row");
+
+            ButtonNamed("RouteRow1").onClick.Invoke();
+            PumpUntil(() => !_bootstrap.Flight.IsRoutePending
+                            && _bootstrap.Flight.SelectedRoute == RouteKind.Cheapest,
+                "the cheapest selection never republished");
+            TrajectoryPlan selected = _bootstrap.Flight.Preview;
+            Assert.That(selected.FlightTimeSeconds, Is.EqualTo(maximum).Within(1e-3));
+            Assert.That(ButtonNamed("BeginButton").interactable, Is.True);
+
+            ButtonNamed("BeginButton").onClick.Invoke();
+            Update();
+
+            Assert.That(_bootstrap.Flight.IsFlying, Is.True);
+            Assert.That(_bootstrap.Flight.Plan, Is.SameAs(selected),
+                "Begin flies the selected route");
+            Assert.That(_bootstrap.Flight.Plan.FlightTimeSeconds,
+                Is.EqualTo(maximum).Within(1e-3));
+            Assert.That(Vector3d.Distance(_bootstrap.ShipPositionM, before), Is.Zero);
+        }
+
+        [Test]
+        public void ThePanelLastRowDoesNotOverlapTheListOrTheSlider()
+        {
+            Build();
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            _bootstrap.Select(mars);
+            _hud.OpenDetails();
+            _bootstrap.PlotRoute(mars);
+            WaitForPreview();
+            Update();
+            Update();
+
+            float lastRowBottom = 0f;
+            foreach (Transform child in _hud.GetComponentsInChildren<Transform>(true))
+            {
+                if (!child.gameObject.name.StartsWith("DetailsRow")) continue;
+                if (!child.gameObject.activeInHierarchy) continue;
+                var rect = (RectTransform)child;
+                if (rect.rect.height <= 0f) continue;
+                lastRowBottom = Mathf.Max(lastRowBottom,
+                    -rect.anchoredPosition.y + rect.rect.height);
+            }
+
+            var listRect = (RectTransform)Child("RouteListGroup").transform;
+            Assert.That(listRect.gameObject.activeSelf, Is.True);
+            float listTop = -listRect.anchoredPosition.y;
+            float listBottom = listTop + listRect.rect.height;
+            Assert.That(listTop, Is.GreaterThanOrEqualTo(lastRowBottom - 0.5f),
+                "the route list must start below the last body row");
+
+            var sliderRect = (RectTransform)Child("TimeSliderGroup").transform;
+            float sliderTop = -sliderRect.anchoredPosition.y;
+            Assert.That(sliderTop, Is.GreaterThanOrEqualTo(listBottom - 0.5f),
+                "the trip-time control must start below the route list");
+
+            var routeRect = (RectTransform)Child("RouteButton").transform;
+            float routeTop = -routeRect.anchoredPosition.y;
+            Assert.That(routeTop,
+                Is.GreaterThanOrEqualTo(sliderTop + sliderRect.rect.height - 0.5f),
+                "the footer buttons must stay below the trip-time control");
+        }
+
         private string RowText(string prefix, string needle)
         {
             foreach (Text value in _hud.GetComponentsInChildren<Text>(true))

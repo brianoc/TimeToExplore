@@ -50,6 +50,11 @@ namespace TimeToExplore.Rendering
 
         public bool IsShowing => _plan != null;
 
+        /// <summary>The plan the line is drawing, for tests and diagnostics. It
+        /// is the same instance the session published, so a caller can check
+        /// that a selection redrew the route it owns.</summary>
+        public TrajectoryPlan Plan => _plan;
+
         /// <summary>Whether the route is allowed to draw. A focused body frame
         /// hides it without discarding the plan, so leaving the focus brings
         /// the same route back.</summary>
