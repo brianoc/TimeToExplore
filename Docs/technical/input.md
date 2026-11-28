@@ -140,7 +140,7 @@ neither reads a device for it.
 
 | Input | Intent | Consumer |
 |---|---|---|
-| `Space` | ease the camera home to the ship | `SolarSystemBootstrap` → `ShipCameraRig` |
+| `Space` | ease the camera home to the ship, or fly back from a focused body | `SolarSystemBootstrap` → `ShipCameraRig` |
 | `P` | pause / resume | `SolarSystemBootstrap` |
 | `1`–`7` | fixed time warp 1× to 1,000,000×; a digit also takes warp off the flight curve for that flight | `SolarSystemBootstrap` |
 | `Tab` | cycle planet/station target | `SolarSystemBootstrap` |
@@ -163,8 +163,9 @@ neither reads a device for it.
 | Panel buttons | plot/replan, begin, jump, close | `SolarSystemHud` → `SolarSystemBootstrap` |
 
 `F` and `J` are different tools. `F` makes the selected body the **render
-origin** and frames it at four radii, so the planet is seen at its true size;
-the ship stays where it is, and `Space` returns to the ship's local view. `J`
+origin** and flies the camera to four radii above it in two tweens, position and
+rotation, so the planet is seen at its true size; the ship stays where it is,
+and `Space` flies the same two tweens back to the ship's local view. `J`
 is the debug jump that moves the **ship** to eight radii from the body. A
 running flight owns the camera, so both are refused while it flies.
 

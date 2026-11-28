@@ -176,12 +176,17 @@ namespace TimeToExplore.Rendering
                 : distance;
 
             // The marker aid reads the body's distance from the render origin,
-            // which is the ship in the ordinary frame. The detail gates read
-            // the camera distance: in a focused frame the body *is* the origin,
-            // so its origin distance is zero while the camera sits four radii
-            // away, and the planet must still sample its map and draw its
-            // atmosphere.
-            float markerAngularSize = (float)(displayRadius / Mathf.Max(distance, 1e-6f));
+            // which is the ship in the ordinary frame. A focused body sits at
+            // the origin, so it reads the camera distance instead: during the
+            // focus dive the camera is still far away, and the aid must keep
+            // the target a visible marker until its true disc is that size.
+            // The detail gates read the camera distance too: in a focused
+            // frame the body *is* the origin, so its origin distance is zero
+            // while the camera sits four radii away, and the planet must still
+            // sample its map and draw its atmosphere.
+            float markerDistance = distance < OriginSnapUnits ? cameraDistance : distance;
+            float markerAngularSize =
+                (float)(displayRadius / Mathf.Max(markerDistance, 1e-6f));
             float viewAngularSize = (float)(displayRadius / Mathf.Max(cameraDistance, 1e-6f));
 
             // The detail gate reads the true angular radius, not the marker the
@@ -209,12 +214,12 @@ namespace TimeToExplore.Rendering
 
             // The aid belongs to the ship frame, where a distant body is a
             // marker. Two things break that frame: a body at the render origin
-            // (the focused subject, which must wear its true radius at once or
-            // the inflated marker swallows the camera), and an origin cut that
-            // changes a body's distance by orders of magnitude in one frame
-            // (focus in or out, a teleport, an extreme warp step). Easing
-            // across either carries the old frame's world size into the new
-            // one, so both snap to this frame's factor instead.
+            // (the focused subject, which reads the camera distance instead)
+            // and an origin cut that changes a body's distance by orders of
+            // magnitude in one frame (focus in or out, a teleport, an extreme
+            // warp step). Easing across either carries the old frame's world
+            // size into the new one, so both snap to this frame's factor
+            // instead.
             bool originCut = _lastDistanceUnits > 0f && distance > 0f &&
                              (distance > _lastDistanceUnits * CutRatio ||
                               distance * CutRatio < _lastDistanceUnits);

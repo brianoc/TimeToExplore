@@ -23,15 +23,5 @@ namespace TimeToExplore.Rendering
         public static float MinimumAngularSize(float minimumPixels, float fieldOfViewDegrees,
             int screenHeightPixels) =>
             fieldOfViewDegrees * Mathf.Deg2Rad * minimumPixels / Mathf.Max(1, screenHeightPixels);
-
-        /// <summary>
-        /// The distance at which a body's true angular radius equals the
-        /// minimum, so the aid stops inflating it. F starts its zoom here: the
-        /// body then begins at the size the marker had, and the origin switch
-        /// keeps its apparent size instead of shrinking it to a speck.
-        /// </summary>
-        public static float MarkerDistanceUnits(double bodyRadiusUnits,
-            float minimumAngularSize) =>
-            (float)(bodyRadiusUnits / Mathf.Max(minimumAngularSize, 1e-9f));
     }
 }

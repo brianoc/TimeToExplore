@@ -591,14 +591,14 @@ replot or begin anyway**. The header line counts down to the planned arrival.
 | **Conic / X g burn** and the burn-level slider on a preview | Switch the arrival style or the burn level, rebuild the preview against it, and reset the trip-time window; the route shows the coast, burn, trim, and parking orbit, and the fixed style steps the throttle instead of blending. The level also drives the profile's two burns and its floor is 0.05 g. A station plan has no arrival style to switch, but its departure burn and velocity match still scale with the level |
 | **Begin flight** | Fly the drawn plan from its own departure while the preview is fresh; replan at the current state and date once it is stale; enabled once a preview exists |
 | **Replan …** (while flying) | Plan and fly a fresh route from the current state, as the old Go To did |
-| `F` | Frame the selected body by making it the render origin, at four radii; the ship does not move, and a flight refuses it |
+| `F` | Fly the camera to the selected body in two tweens, making it the render origin and ending at four radii above it; the ship does not move, and a flight refuses it |
 | **Jump (debug)** / `J` | Three-second eased debug teleport of the ship to the selected body; disabled in flight |
 | `X` | Cancel the flight and discard any preview; the ship keeps its state |
 | `` ` `` | Toggle debug free flight; cancels the flight and preview |
 | `R` | Reset the ship to Gateway, discard the preview, and set warp to 1× |
 | `1`–`7` | Requested warp; the policy may lower the request |
 | `P` | Pause or resume |
-| `Space` | Ease the camera home to the ship |
+| `Space` | Ease the camera home to the ship, or fly back with two tweens from a focused body |
 | `Esc` | Close the details screen and discard a preview / cancel a debug jump |
 | Right-drag, wheel | Orbit and zoom |
 | `W A S D Q E`, `,` `.` | Debug free flight only (move and change speed) |
@@ -619,7 +619,8 @@ looks at `ship + look-at offset` — the ship whenever the offset is zero
   Earth–Moon shot instead;
 * the framing distance is captured once when framing starts and re-captured on
   arrival, so the moving ship does not re-target the zoom every frame;
-* `Space` eases back to the ship in one second and unwinds the look-at offset;
+* `Space` eases back to the ship in one second and unwinds the look-at offset,
+  or from a focused body flies the two focus tweens back to the home view;
 * the auto distance is `clamp(0.6 × ship→target, 3 × radius, 3.3 AU)`, so it
   opens up over a whole plan and closes to three planetary radii at arrival;
 * the near plane scales with the orbit (2%, clamped to 200 m–50 km) so close

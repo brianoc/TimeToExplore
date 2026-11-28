@@ -264,16 +264,30 @@ the origin, so the body sits at `(0,0,0)` at its true size and the camera orbits
 it at four radii. That is the difference between pointing at a planet and
 framing it: at interplanetary distance a body's true radius on a 1,000 km-unit
 grid is far below the float precision available at the ship origin, so no zoom
-can resolve its surface from there. The origin switch is a cut, and it keeps the
-body's apparent size: the camera starts at the distance where the marker aid
-stopped inflating the body — or at the current distance when that is nearer —
-then eases to the four-radius frame. The focused body draws its true radius from
-the first frame, so the ship-frame inflation never swallows the camera. The
-player's yaw and pitch are kept, so the body is centred and the camera can be
-orbited and zoomed around it. `Space` leaves the focus and lands on the ship's
-home view; a jump, route frame or reset also leaves it. The ship marker and
-route line are hidden while focused; the orbit lines stay, drawn from the
-focused origin like every other body position.
+can resolve its surface from there.
+
+The move is **two tweens** over one smoothstep (`FocusPoseTransition`). The
+camera position flies from the pose on screen to the four-radius frame on the
+bearing it already had, ending **20° above the target** and looking down at it.
+The rotation slerps from the current orientation to the look-at, so a body that
+is already on screen drifts to the centre instead of being cut there. The
+distance from the origin eases geometrically, so a dive from a wide map view
+does not stall at the far end and snap in at the last moment.
+
+The cut's first frame is continuous: the origin moves to the body and the
+camera's ship-relative pose is lifted into the body's frame unchanged, so the
+starfield and every other body keep their place. A focused body reads the marker
+aid against the camera distance, so the target stays a 4.5 px marker through the
+dive and hands over to its true disc when that is the larger of the two. `Space`
+reverses the same two tweens back to the home view beside the
+ship, and the origin hands back when the camera lands, so the pose is continuous
+across the switch. A drag or a wheel notch during the dive hands the camera to
+the orbit at the pose on screen; either during the fly-out lands at the home
+view, because the mid-flight pose has no orbit around the body. A jump, route
+frame or reset also leaves the focus. The ship marker and route line are hidden
+while focused, including through the fly-out, and reappear when the origin hands
+back; the orbit lines stay, drawn from the focused origin like every other body
+position.
 A running flight owns the camera, so `F` is refused while it flies; `J` is still
 the debug jump that moves the ship.
 
@@ -295,12 +309,12 @@ second mapping.
 | **Plot route …** button | Adopt the warmed plan and draw it in the same frame, then ease the camera to the whole route; a warm-up still building is continued. A retimed or stale preview is replanned at the plot's start trip |
 | **Route list rows** | Select Fastest or Cheapest and publish that row's plan; the fastest row carries the plan the plot published and the cheapest builds the window's slow end. Never moves the camera. The next-window row is display only |
 | **Begin flight** button | Replan from the current state, fly it, and ease the camera to the chase pose |
-| `F` | Ease the camera to the selected body in one second, without moving the ship |
+| `F` | Fly the camera to the selected body in one second: position and rotation, ending four radii above it |
 | **Jump (debug)** button, `J` | Three-second eased debug teleport of the ship to the selected body |
 | `Close`, `Esc` | Close the details screen and discard a preview; `Esc` also cancels a debug jump |
 | Right mouse drag | Orbit the camera around the ship, unless the press began on a panel |
 | Mouse wheel | Zoom toward the pointer (2,000 km to 12 billion km), eased to the requested distance |
-| `Space` | Ease the camera home to the ship in one second |
+| `Space` | Ease the camera home to the ship in one second, or fly back from a focused body |
 | `P` | Pause or resume the simulation clock |
 | `Tab` | Cycle planet/station targets without opening the screen |
 
@@ -337,7 +351,15 @@ button routing (right-drag orbits; a press on a panel starts nothing; a world
 press keeps its gesture across a panel), the slew-rate turn when the framing
 target changes, the near plane, and the flight chase
 pose: its 20° elevation and 30° side angle, the eased arrival, and the drag and
-arrival handbacks.
+arrival handbacks. For the body focus it checks the four-radius distance and
+its clamps, that the dive begins at the pose already on screen and crosses the
+real distance, that it ends on the starting bearing at the 20° elevation, that
+Space flies back to the home pose and hands the origin back, and that a drag
+keeps the pose it grabs.
+
+`FocusPoseTransitionTests` covers the two tweens in isolation: exact endpoints,
+the geometric distance halfway, the shortest-arc bearing, the direct rotation
+slerp at its midpoint, zero duration, and cancellation.
 
 `RouteFramingTests` covers the route fit, the plane angle, the straight-route
 fallback, the transition endpoints, the rig's eased arrival, the cancels, and a

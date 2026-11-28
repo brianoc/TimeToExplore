@@ -356,9 +356,6 @@ namespace TimeToExplore
                 _wasFlying = flying;
             }
 
-            bool focused = Rig != null && Rig.IsFocused;
-            Vector3d originM = RenderOriginM;
-
             if (Rig != null && Flight != null && Flight.IsFlying && Rig.IsFollowingFlight)
             {
                 // A frame covers `scale / 60` simulated seconds; at high warp
@@ -369,7 +366,14 @@ namespace TimeToExplore
                 Rig.FollowFlight(FlightFraming.FollowDistanceUnits(stepM, UnitsPerMeter));
             }
 
-            if (Rig != null) Rig.Apply(originM, FrameDeltaSeconds());
+            if (Rig != null) Rig.Apply(ShipPositionM, FrameDeltaSeconds());
+
+            // A focus tween can land on this frame and hand the render origin
+            // back to the ship. Take the origin after the camera is placed, so
+            // the pose and the frame it is drawn in agree: a stale body origin
+            // with a ship-relative home pose would flash a different view.
+            bool focused = Rig != null && Rig.IsFocused;
+            Vector3d originM = RenderOriginM;
 
             if (ShipMarker != null)
             {
@@ -857,16 +861,17 @@ namespace TimeToExplore
 
         /// <summary>
         /// F: frame the selected body by making it the render origin, and leave
-        /// the ship where it is. The camera orbits the body at four radii; Space
-        /// returns to the ship's local view. A running flight owns the camera,
-        /// so the key is refused while it does.
+        /// the ship where it is. The camera flies to four radii above the body
+        /// in two tweens, position and rotation; Space flies back to the ship's
+        /// home view. A running flight owns the camera, so the key is refused
+        /// while it does.
         /// </summary>
         public void FocusSelected()
         {
             if (Flight != null && Flight.IsFlying) return;
             if (Selected == null || Rig == null) return;
 
-            Rig.FocusBody(Selected);
+            Rig.FocusBody(Selected, ShipPositionM);
         }
 
         /// <summary>

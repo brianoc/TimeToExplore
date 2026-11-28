@@ -13,10 +13,10 @@ namespace TimeToExplore.Tests.PlayMode
     /// <summary>
     /// Evidence for F framing the selected body. The before frame is the ship
     /// view at Gateway with Mars selected and the camera aimed at it; the first
-    /// frame after the press shows the body at its true radius rather than the
-    /// inflated ship-frame marker; the after frame is the focused render frame,
-    /// with Mars at the origin and the camera four radii away. Writes
-    /// <c>focus-before.png</c>, <c>focus-first.png</c> and
+    /// frame after the press is the start of the dive, with the body as the
+    /// origin but the camera still where it was; the after frame is the focused
+    /// render frame, with Mars at the origin and the camera four radii away.
+    /// Writes <c>focus-before.png</c>, <c>focus-first.png</c> and
     /// <c>focus-after.png</c> into <c>BODY_CAPTURE_DIR</c>. It carries only the
     /// <c>capture</c> category, so no gate starts it, and it needs a graphics
     /// device.
@@ -73,8 +73,9 @@ namespace TimeToExplore.Tests.PlayMode
 
             bootstrap.FocusSelected();
 
-            // The cut's first frame: the body must already wear its true
-            // radius, not the ship-frame marker inflation.
+            // The cut's first frame: the origin is the body but the camera has
+            // not moved, and the marker aid keeps the target at its ship-frame
+            // apparent size.
             yield return null;
             Capture(bootstrap.ViewCamera, Path.Combine(dir, "focus-first.png"));
 

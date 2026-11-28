@@ -123,7 +123,7 @@ namespace TimeToExplore.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator FocusingSnapsTheMarkerToItsTrueRadius()
+        public IEnumerator TheDiveKeepsTheTargetAVisibleMarker()
         {
             BodyRuntime mars = _bootstrap.Model.Get("mars");
             Assert.That(mars, Is.Not.Null);
@@ -143,10 +143,17 @@ namespace TimeToExplore.Tests.PlayMode
             yield return null;
 
             Assert.That(_bootstrap.Rig.IsFocused, Is.True);
-            Assert.That(view.VisualRadiusUnits,
-                Is.EqualTo(trueRadius).Within(trueRadius * 1e-3f),
-                "the focused body draws its true radius on the first frame, not " +
-                "the ship-frame inflation that would swallow the camera");
+
+            Camera camera = _bootstrap.ViewCamera;
+            float cameraDistance = Vector3.Distance(
+                camera.transform.position, view.transform.position);
+            float apparent = Mathf.Atan(view.VisualRadiusUnits / cameraDistance) *
+                             Mathf.Rad2Deg;
+            float minimum = MarkerSizing.MinimumAngularSize(MarkerSizing.MinimumPixels,
+                camera.fieldOfView, camera.pixelHeight) * Mathf.Rad2Deg;
+            Assert.That(apparent, Is.EqualTo(minimum).Within(minimum * 0.1f),
+                "the dive starts with the body at the marker's apparent size, " +
+                "not a sub-pixel true disc that vanishes for half the move");
 
             // The same cut drags every other body's origin distance through
             // orders of magnitude. Their marker aid must snap too, or a moon
@@ -154,12 +161,20 @@ namespace TimeToExplore.Tests.PlayMode
             BodyRuntime phobos = _bootstrap.Model.Get("phobos");
             Assert.That(phobos, Is.Not.Null, "Mars has a moon to check");
             BodyView phobosView = _bootstrap.Renderer.GetView(phobos);
-            float cameraDistance = Vector3.Distance(
-                _bootstrap.ViewCamera.transform.position, phobosView.transform.position);
-            float apparent = Mathf.Atan(phobosView.VisualRadiusUnits / cameraDistance) *
-                             Mathf.Rad2Deg;
-            Assert.That(apparent, Is.LessThan(1f),
+            float moonDistance = Vector3.Distance(
+                camera.transform.position, phobosView.transform.position);
+            float moonApparent = Mathf.Atan(
+                phobosView.VisualRadiusUnits / moonDistance) * Mathf.Rad2Deg;
+            Assert.That(moonApparent, Is.LessThan(1f),
                 "a moon's marker keeps its minimum size across the origin cut");
+
+            // Once the camera lands at four radii the aid is off, and the disc
+            // is the body's true radius.
+            for (int i = 0; i < 90; i++) yield return null;
+            Assert.That(_bootstrap.Rig.IsFocusingBody, Is.False);
+            Assert.That(view.VisualRadiusUnits,
+                Is.EqualTo(trueRadius).Within(trueRadius * 1e-3f),
+                "the focused body ends at its true radius");
         }
 
         [UnityTest]
@@ -174,12 +189,15 @@ namespace TimeToExplore.Tests.PlayMode
             Assert.That(_bootstrap.Rig.IsFocused, Is.True);
 
             _bootstrap.Rig.HomeToShip(_bootstrap.ShipPositionM);
+            Assert.That(_bootstrap.Rig.IsReturningHome, Is.True,
+                "Space starts the fly-out, not a cut");
             for (int i = 0; i < 90; i++) yield return null;
 
+            Assert.That(_bootstrap.Rig.IsReturningHome, Is.False);
             Assert.That(_bootstrap.Rig.IsFocused, Is.False,
                 "home leaves the focused origin");
             Assert.That(_bootstrap.Rig.IsHoming, Is.False,
-                "the origin cut lands on the home view without a cross-system zoom");
+                "the fly-out lands on the home view, not Space's own return tween");
             Assert.That(Vector3d.Distance(_bootstrap.RenderOriginM, shipBefore),
                 Is.LessThan(1e-6), "the ship is the render origin again");
             Assert.That(Vector3d.Distance(shipBefore, _bootstrap.ShipPositionM),
