@@ -351,6 +351,71 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         [Test]
+        public void AnOrbitLineKeepsTheArcThatWrapsItsSeam()
+        {
+            // The sampled ellipse starts at periapsis and repeats that vertex
+            // last. With the seam in view the old clip kept only the longer of
+            // the two visible fragments, so a piece of the drawn orbit stopped
+            // in mid-frame. Put the camera behind the periapsis vertex, looking
+            // along the orbit, so the seam is comfortably in front and the cut
+            // falls on the far side of the loop.
+            BodyRuntime earth = _model.Get("earth");
+            var parent = new GameObject("Orbit Seam Parent");
+            var orbitObject = new GameObject("Orbit Seam Orbit");
+            var cameraObject = new GameObject("Orbit Seam Camera");
+            Camera camera = cameraObject.AddComponent<Camera>();
+            LineRenderer line = null;
+
+            try
+            {
+                const float unitsPerMeter = 1e-6f;
+                const int samples = 160;
+                var buffer = new Vector3d[samples + 1];
+                _model.SampleOrbitWorld(earth, samples, buffer);
+
+                Vector3 periapsis = ((buffer[0] - earth.PositionM) * unitsPerMeter).ToUnity();
+                camera.transform.position = periapsis - periapsis.normalized * 1_000f;
+                camera.transform.LookAt(periapsis);
+                camera.fieldOfView = 60f;
+                int height = ViewportHeight(camera);
+
+                OrbitLine orbit = orbitObject.AddComponent<OrbitLine>();
+                orbit.Initialise(earth, _model, Color.white, parent.transform);
+
+                float lookAtWidth = LineWidth.WorldWidth(1_000f,
+                    camera.fieldOfView, height, LineWidth.Pixels);
+                orbit.Refresh(earth.PositionM, camera, unitsPerMeter, true,
+                    lookAtWidth, LineWidth.Pixels, 1_000f);
+
+                line = orbitObject.GetComponent<LineRenderer>();
+                Assert.That(line, Is.Not.Null);
+
+                Vector3 origin = camera.transform.position;
+                Vector3 forward = camera.transform.forward;
+                float near = Mathf.Max(camera.nearClipPlane, 1e-4f);
+                int inFront = 0;
+                for (int i = 0; i < samples; i++)
+                {
+                    Vector3 relative = ((buffer[i] - earth.PositionM) * unitsPerMeter).ToUnity();
+                    if (Vector3.Dot(relative - origin, forward) >= near) inFront++;
+                }
+
+                Assert.That(inFront, Is.GreaterThan(2).And.LessThan(samples),
+                    "the camera must cut the loop for this test to mean anything");
+                Assert.That(line.positionCount, Is.EqualTo(inFront + 2),
+                    "every in-front vertex is drawn, plus one crossing at each cut");
+            }
+            finally
+            {
+                if (line != null && line.sharedMaterial != null)
+                    UnityEngine.Object.DestroyImmediate(line.sharedMaterial);
+                UnityEngine.Object.DestroyImmediate(orbitObject);
+                UnityEngine.Object.DestroyImmediate(parent);
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+            }
+        }
+
+        [Test]
         public void ATrajectoryLineCarriesAPerVertexWidthCurve()
         {
             var lineObject = new GameObject("Trajectory Width Line");
@@ -577,6 +642,89 @@ namespace TimeToExplore.Tests.EditMode
                     "the crossing point joins the longer in-front run");
                 Assert.That(visible[0].z, Is.EqualTo(0.1f).Within(1e-4f));
                 Assert.That(visible[3].z, Is.EqualTo(4f).Within(1e-4f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+            }
+        }
+
+        [Test]
+        public void TheClipKeepsAClosedLoopWholeAcrossItsSeam()
+        {
+            var cameraObject = new GameObject("Closed Clip Camera");
+            Camera camera = cameraObject.AddComponent<Camera>();
+            var run = new List<Vector3>();
+            var visible = new List<Vector3>();
+
+            try
+            {
+                camera.nearClipPlane = 0.1f;
+                camera.transform.position = Vector3.zero;
+
+                // A square loop in the xz-plane, closed by repeating its first
+                // point. Index 0 is in front of the camera and index 2 behind
+                // it, so the list's seam lands inside the visible half. The
+                // open clip would keep only the longer fragment and lose the
+                // crossing-to-corner pair on the other side of the seam.
+                var points = new List<Vector3>
+                {
+                    new Vector3(0f, 0f, 1f),
+                    new Vector3(1f, 0f, 1f),
+                    new Vector3(1f, 0f, -1f),
+                    new Vector3(0f, 0f, -1f),
+                    new Vector3(0f, 0f, 1f)
+                };
+
+                int count = LineCameraClip.Clip(points, camera, run, visible, true);
+
+                Assert.That(count, Is.EqualTo(4),
+                    "both crossings and both in-front corners are drawn");
+                Assert.That(visible[0].z, Is.EqualTo(0.1f).Within(1e-4f),
+                    "the run starts on the near plane");
+                Assert.That(visible[count - 1].z, Is.EqualTo(0.1f).Within(1e-4f),
+                    "the run ends on the near plane");
+
+                foreach (Vector3 point in visible)
+                    Assert.That(Vector3.Dot(point - camera.transform.position,
+                            camera.transform.forward),
+                        Is.GreaterThanOrEqualTo(camera.nearClipPlane - 1e-4f),
+                        "no drawn vertex sits behind the camera");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+            }
+        }
+
+        [Test]
+        public void AClosedLoopInFrontOfTheCameraIsDrawnRightRound()
+        {
+            var cameraObject = new GameObject("Closed Front Camera");
+            Camera camera = cameraObject.AddComponent<Camera>();
+            var run = new List<Vector3>();
+            var visible = new List<Vector3>();
+
+            try
+            {
+                camera.nearClipPlane = 0.1f;
+                camera.transform.position = Vector3.zero;
+
+                var points = new List<Vector3>
+                {
+                    new Vector3(0f, 0f, 1f),
+                    new Vector3(1f, 0f, 1f),
+                    new Vector3(1f, 0f, 2f),
+                    new Vector3(0f, 0f, 2f),
+                    new Vector3(0f, 0f, 1f)
+                };
+
+                int count = LineCameraClip.Clip(points, camera, run, visible, true);
+
+                Assert.That(count, Is.EqualTo(points.Count),
+                    "a loop with no crossing keeps every vertex");
+                Assert.That(visible[count - 1], Is.EqualTo(visible[0]),
+                    "the closing segment returns to the first vertex");
             }
             finally
             {
