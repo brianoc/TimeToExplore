@@ -146,7 +146,9 @@ substeps in a frame; warp auto-drops to 10× for the last second. No teleport.
 on 2026-11-23 re-baselined the trip times and totals — see
 [Done: station calls and the departure fix](#done-station-calls-and-the-departure-fix-2026-11-24).)
 
-**Known gaps:** the ship is a marker rather than a model; the camera can still
+**Known gaps:** the ship in flight is still the marker rather than a model, though a
+procedural parts kit now exists for review ([Ship parts](/technical/ship-parts.md));
+the camera can still
 be orbited inside a planet (it is pulled out, but as a rescue); there is no
 manual thrust; and a second Go To replans from scratch rather than correcting
 the existing plan. (The warp drop's power-of-ten steps were replaced by the

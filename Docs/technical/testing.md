@@ -33,7 +33,7 @@ starts it, and running it never fails the build. See
 [Planning performance](/technical/planning-performance.md#the-route-benchmark-2026-11-24)
 for the numbers and the warm-up rule.
 
-`check.sh` runs nine gates in order:
+`check.sh` runs ten gates in order:
 
 | Gate | Tool | What it proves |
 |---|---|---|
@@ -43,6 +43,7 @@ for the numbers and the warm-up rule.
 | Catalogue generator | `tools/generate_solar_system.py --offline --output …` | The committed JSON is byte-identical to a fresh generation |
 | Sky generator | `tools/generate_skybox.py --out …` | The committed `milky_way.png` is pixel-identical to a fresh generation |
 | Bright-star generator | `tools/generate_bright_stars.py --out …` | The committed `bright_stars.json` is byte-identical to a fresh generation |
+| Ship textures | `tools/generate_ship_textures.py --check` | The four committed hull and nozzle maps are pixel-identical to a fresh generation |
 | Tooling | `tools/test_unity_guard.py` | The guard stops a stuck run and passes through a real exit code |
 | Runtime (EditMode) | Unity EditMode suite | Kepler maths, catalogue loading, model propagation, clock, the scene's frame loop |
 | Player loop (PlayMode) | Unity PlayMode suite | The runtime-built bootstrap, renderer, trajectory line, and HUD through Unity's own frames |

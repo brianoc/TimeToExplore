@@ -93,6 +93,10 @@ def plan_files(files, root: str = ".", read_categories=_read_categories) -> set[
         if path.endswith(".asmdef"):
             categories.add("core")
             continue
+        if path.endswith(".meta"):
+            # Unity writes one beside every asset. It carries no category of
+            # its own; the source file beside it, if changed, decides the gate.
+            continue
         if path.startswith(EDITMODE_PREFIX):
             found = read_categories(os.path.join(root, path))
             if not found:
