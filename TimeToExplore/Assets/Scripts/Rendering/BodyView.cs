@@ -24,6 +24,24 @@ namespace TimeToExplore.Rendering
         public float VisualRadiusUnits =>
             _visual != null ? Mathf.Abs(_visual.localScale.x) * 0.5f : 0f;
 
+        /// <summary>
+        /// A body nearer than this to the render origin is the focused body.
+        /// One metre in render units; the focused body sits at exactly zero,
+        /// and even a station the ship holds 500 m astern sits 500 times
+        /// further out.
+        /// </summary>
+        private const float OriginSnapUnits = 1e-6f;
+
+        /// <summary>
+        /// A change of this much in a body's origin distance in one frame is an
+        /// origin cut, not travel: the marker aid snaps rather than easing the
+        /// old frame's world size into the new one. Normal flight — even a
+        /// high warp step — changes a body's distance by far less.
+        /// </summary>
+        private const float CutRatio = 64f;
+
+        private float _lastDistanceUnits = -1f;
+
         private Transform _visual;
         private Material _material;
         private float _scaleFactor = 1f;
@@ -189,8 +207,24 @@ namespace TimeToExplore.Rendering
 
             float targetFactor = TargetScaleFactor(markerAngularSize, minAngularSize, trueScale);
 
-            // Smooth the marker-size transition so distant bodies do not pop.
-            _scaleFactor = Mathf.Lerp(_scaleFactor, targetFactor, 1f - Mathf.Exp(-8f * Time.deltaTime));
+            // The aid belongs to the ship frame, where a distant body is a
+            // marker. Two things break that frame: a body at the render origin
+            // (the focused subject, which must wear its true radius at once or
+            // the inflated marker swallows the camera), and an origin cut that
+            // changes a body's distance by orders of magnitude in one frame
+            // (focus in or out, a teleport, an extreme warp step). Easing
+            // across either carries the old frame's world size into the new
+            // one, so both snap to this frame's factor instead.
+            bool originCut = _lastDistanceUnits > 0f && distance > 0f &&
+                             (distance > _lastDistanceUnits * CutRatio ||
+                              distance * CutRatio < _lastDistanceUnits);
+            _lastDistanceUnits = distance;
+
+            if (distance < OriginSnapUnits || originCut)
+                _scaleFactor = targetFactor;
+            else
+                _scaleFactor = Mathf.Lerp(_scaleFactor, targetFactor,
+                    1f - Mathf.Exp(-8f * Time.deltaTime));
 
             float fullSize = (float)(displayRadius * 2.0 * _scaleFactor);
             _visual.localScale = Vector3.one * Mathf.Max(fullSize, 1e-7f);

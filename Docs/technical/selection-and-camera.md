@@ -4,7 +4,7 @@ title: Selection and camera focus
 description: How the game opens on an Earth–Moon shot, how clicking a body opens its details screen, and how the one orbit camera flies to it, zooms toward the pointer, frames a plotted route, and takes the flight chase pose.
 tags: [technical, ui, interaction, camera, unity]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T19:38:07Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T19:51:20Z }
 ---
 
 # Why selection exists
@@ -255,13 +255,16 @@ the origin, so the body sits at `(0,0,0)` at its true size and the camera orbits
 it at four radii. That is the difference between pointing at a planet and
 framing it: at interplanetary distance a body's true radius on a 1,000 km-unit
 grid is far below the float precision available at the ship origin, so no zoom
-can resolve its surface from there. The origin switch is a cut; the camera
-starts at the wider of the current orbit distance and four radii, then eases to
-the four-radius frame. The player's yaw and pitch are kept, so the body is
-centred and the camera can be orbited and zoomed around it. `Space` leaves the
-focus and lands on the ship's home view; a jump, route frame or reset also
-leaves it. The ship marker and route line are hidden while focused; the orbit
-lines stay, drawn from the focused origin like every other body position.
+can resolve its surface from there. The origin switch is a cut, and it keeps the
+body's apparent size: the camera starts at the distance where the marker aid
+stopped inflating the body — or at the current distance when that is nearer —
+then eases to the four-radius frame. The focused body draws its true radius from
+the first frame, so the ship-frame inflation never swallows the camera. The
+player's yaw and pitch are kept, so the body is centred and the camera can be
+orbited and zoomed around it. `Space` leaves the focus and lands on the ship's
+home view; a jump, route frame or reset also leaves it. The ship marker and
+route line are hidden while focused; the orbit lines stay, drawn from the
+focused origin like every other body position.
 A running flight owns the camera, so `F` is refused while it flies; `J` is still
 the debug jump that moves the ship.
 

@@ -4,7 +4,7 @@ title: Rendering at solar scale
 description: How to draw a 10¹³-metre system with float transforms, one camera, and a few thousand triangles.
 tags: [technical, rendering, scale, floating-origin]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T19:38:07Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T19:51:20Z }
 ---
 
 # The problem
@@ -141,6 +141,13 @@ The aid has a known consequence: a distant station can look larger than a distan
 moon, because both are clamped to the same minimum size. Labels and the HUD
 disambiguate. A future pass can use different marker shapes or colours for
 stations, asteroids, and moons.
+
+The aid is bypassed for the focused body. Its distance from the render origin is
+zero, so the `max(1, …)` term is already 1, but the *smoothed* factor would
+still be easing down from the ship-frame value — hundreds of times the true
+radius at an interplanetary distance — after the origin switch. A body at the
+origin therefore takes its true radius on the first frame; the smoothing is for
+markers, not for the subject of a framed view.
 
 # The ship marker and thrust vector
 

@@ -1,6 +1,7 @@
 using System.Collections;
 using NUnit.Framework;
 using TimeToExplore.Core;
+using TimeToExplore.Rendering;
 using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -119,6 +120,46 @@ namespace TimeToExplore.Tests.PlayMode
                 "the focused frame keeps the orbit lines, as in the ship view");
             Assert.That(line.positionCount, Is.GreaterThan(1),
                 "the orbit still carries its clipped ellipse");
+        }
+
+        [UnityTest]
+        public IEnumerator FocusingSnapsTheMarkerToItsTrueRadius()
+        {
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            Assert.That(mars, Is.Not.Null);
+            _bootstrap.Select(mars);
+
+            // Let the ship-frame marker aid settle. At an interplanetary
+            // distance it inflates the drawn disc far past the true radius.
+            for (int i = 0; i < 40; i++) yield return null;
+
+            BodyView view = _bootstrap.Renderer.GetView(mars);
+            Assert.That(view, Is.Not.Null);
+            float trueRadius = (float)(mars.RadiusM * _bootstrap.Renderer.UnitsPerMeter);
+            Assert.That(view.VisualRadiusUnits, Is.GreaterThan(trueRadius * 50f),
+                "the distant marker is inflated by the minimum-size aid");
+
+            _bootstrap.FocusSelected();
+            yield return null;
+
+            Assert.That(_bootstrap.Rig.IsFocused, Is.True);
+            Assert.That(view.VisualRadiusUnits,
+                Is.EqualTo(trueRadius).Within(trueRadius * 1e-3f),
+                "the focused body draws its true radius on the first frame, not " +
+                "the ship-frame inflation that would swallow the camera");
+
+            // The same cut drags every other body's origin distance through
+            // orders of magnitude. Their marker aid must snap too, or a moon
+            // beside the focused planet arrives as a screen-filling sphere.
+            BodyRuntime phobos = _bootstrap.Model.Get("phobos");
+            Assert.That(phobos, Is.Not.Null, "Mars has a moon to check");
+            BodyView phobosView = _bootstrap.Renderer.GetView(phobos);
+            float cameraDistance = Vector3.Distance(
+                _bootstrap.ViewCamera.transform.position, phobosView.transform.position);
+            float apparent = Mathf.Atan(phobosView.VisualRadiusUnits / cameraDistance) *
+                             Mathf.Rad2Deg;
+            Assert.That(apparent, Is.LessThan(1f),
+                "a moon's marker keeps its minimum size across the origin cut");
         }
 
         [UnityTest]
