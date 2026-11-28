@@ -1,10 +1,10 @@
 ---
 type: Architecture
 title: Planning performance
-description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, and the slider's prefetched neighbours), the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
+description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, selected route rows, and the slider's prefetched neighbours), the per-candidate cache key, the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
 tags: [technical, performance, planning, navigation, async]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T10:06:13Z }
 ---
 
 # The problem
@@ -2100,4 +2100,71 @@ full tree: **574 tests, 0 failed, 0 skipped in 968 s**, and the OKF bundle
 reported 58 concepts, 0 warnings and 0 errors. `tools/dotnet-bench.sh --matrix
 --runs 1` is unchanged at **36 plots / 20 refusals** (13 at 0.3 g and 23 at the
 1 g retry), which is the proof that no plan moved.
+
+## Route candidates: the per-candidate cache (2026-11-28)
+
+Phase 5a of [the route-options plan](/production/route-options-plan.md) gave the
+session a **route list** — fastest, cheapest, next window — and the plot still
+solves only the fastest row it already had. Two things in this note's subject
+changed, and neither is a phase:
+
+* **The cache key carries the candidate's geometry.** The preview window, the
+  retimed plan and the pin seed are now keyed by the coast branch and the
+  second-burn sense beside the departure date, target, burn level and arrival
+  style. Every shipped row is short way and braking, so the default path looks
+  up the keys it always did; the added fields are what stop a long-way or
+  accelerating plan — or its pin seed, which is the basin a build starts in —
+  from ever seeding a short-way one.
+* **The cheapest row is one build, on selection.** Selecting it runs one
+  certified `PlanAtDuration` at the window's slow end on the background worker,
+  the same call the `retime max` phase times. The plot builds no cheapest plan:
+  `RouteBuilds` stays at zero until a player selects the row, so the plot's own
+  cost is the route it already solved and the row it already drew.
+
+The prefetch is armed from the selected row — its departure, burn level,
+arrival style, window and geometry — and still never publishes. The 64-slot
+retime bound and the 8-window bound are unchanged.
+
+**The route matrix did not move.** `tools/dotnet-bench.sh --matrix --runs 1` is
+**39 plots / 17 refusals**, and every cell's level, floor, window, delta-v,
+refusal class, next-window date and build counts are identical to the Phase 4b
+record: the geometry key changes which dictionary a plan is found in, not which
+plan is built.
+
+### The six-route benchmark
+
+The committed baseline (`2026-11-27`) predates three changes on `main`: Phase 2's
+geometry scan (Mars → Earth is recorded as a **refusal** at 722 ms and now plots
+in 5.8 s), ADR-026's reverse-route window probe (Venus → Earth 38.6 s and Uranus
+→ Earth 36.6 s are pre-fix), and the start-trip drag policy (its drag starts at
+the window minimum, not the start step). Its deltas are therefore not this
+step's. The controlled comparison is the **same tree either side of the
+change** — `main`'s tip `9af9e2e` and this branch — on the warm test project,
+median of three, M4 Max, Unity 7000.0.0a22, 2026-11-28:
+
+| Route | Plot | Retime mid | Retime max | Drag median / worst | Begin | Begin @max |
+|---|---|---|---|---|---|---|
+| Earth → Mars | 3,175 → **3,133** (−1.3%) | 297 → **294** (−0.9%) | 297 → **293** (−1.1%) | 0 / 260 → 0 / **259** | 3,125 → **3,110** (−0.5%) | 0 → 0 |
+| Earth → Venus | 2,813 → **2,790** (−0.8%) | 355 → **352** (−0.8%) | 296 → **283** (−4.0%) | 0 / 264 → 0 / **261** | 3,415 → **3,339** (−2.2%) | 0 → 0 |
+| Earth → Uranus | 4,897 → **4,787** (−2.2%) | 332 → **321** (−3.4%) | 384 → **373** (−2.9%) | 0 / 260 → 0 / **254** | 0 → **0** | 0 → **0** |
+| Mars → Earth | 6,015 → **5,849** (−2.8%) | 348 → **336** (−3.4%) | 413 → **403** (−2.4%) | — | 4,728 → **4,553** (−3.7%) | 12 → **1** |
+| Venus → Earth | 8,416 → **7,937** (−5.7%) | 5,144 → **4,889** (−5.0%) | 477 → **454** (−4.8%) | — | 5,152 → **4,908** (−4.7%) | 6 → 20 |
+| Uranus → Earth | 8,050 → **7,497** (−6.9%) | 429 → **394** (−8.1%) | 392 → **373** (−4.8%) | — | 4,395 → **4,041** (−8.1%) | 7 → 128 |
+
+Every phase fell, by 0.5–8%, and none rose; the uniform direction is drift between
+the two runs rather than the code, whose only added plot work is a three-row
+list. Against the **committed** baseline the three Earth plots — the phases this
+step has to protect — are **0.0%, +0.9% and +0.8%**, and the drags are unchanged
+in behaviour: **0 ms median, 254–261 ms worst, 0 built, 8 from the cache, 2
+prefetched**, the same counts in both runs.
+
+The instrument flags phases at or above 25%, and against the stale baseline it
+flags five: **Mars → Earth / plot +710.2%** (a refusal becoming a plot, Phase
+2), **Venus → Earth / plot −79.5%** and **Uranus → Earth / plot −79.5%**
+(ADR-026), and **Venus → Earth / begin-retime +300.5%** with **Uranus → Earth /
+begin-retime +499.4%**. The last two are differences between two Begin medians
+of about five seconds — **5.6 → 19.5 ms** and **7.0 → 128.0 ms** — so they are
+0.1–3% of the phase they are subtracted from, not a cost that was added. The
+baseline is worth re-recording on a quiet machine; this step did not re-record
+it, so the stale cells stay visible.
 

@@ -4,7 +4,7 @@ title: "Route options: refusal-gated transfers and player route choice"
 description: A phased plan to turn refused planet-to-planet plots into classified refusals, a second burn that can accelerate, a geometry-aware floor seed, a prograde long-way branch, a powered giant-planet departure, and a small player-facing route choice — all gated on the refusal path so no successful plan or common plot moves.
 tags: [plan, planning, navigation, routes, performance, departure, clearance]
 status: ready
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T10:06:13Z }
 ---
 
 # Goal
@@ -311,6 +311,29 @@ without making the default plot slower or moving its plan.
 * The **default selection is the current `PlanFastest` result**, so a player who
   ignores the list sees no change.
 
+**Outcome (2026-11-28): shipped with the decided shape.** `RouteKind`
+(`Fastest`, `Cheapest`, `NextWindow`), `CoastBranch` (`ShortWay`, `LongWay`),
+`RouteCandidate`, and the UI-facing `RouteOption` are in
+`Assets/Scripts/Simulation/RouteCandidate.cs`. The set is **fastest, cheapest,
+next window** — the decisions above — so the long-way and second-burn candidates
+are not rows: Phase 3 rejected the long-way branch, and Phase 1's accelerating
+burn stays the automatic fallback inside a candidate. `TripPlanner.PlanCandidate`
+builds one row's plan (`PlanFastest`, or a certified `PlanAtDuration` at the
+window's slow end), and `TripPlanner.RouteOptions` generates the list: fastest
+always, cheapest always but unbuilt, next window only when the refused fastest
+plan carries a short-way window. `FlightSession` holds the selection, publishes
+the cheapest plan on the background worker when it is selected, keys the window,
+retime and pin-seed caches by the candidate geometry (branch and second-burn
+sense) beside the existing inputs, arms the prefetch from the selected row, and
+makes every selection bump the generation so latest-wins covers the row as well
+as the request. The plot still publishes the start trip and pays for no cheapest
+build. **No plan moved**: `tools/dotnet-bench.sh --matrix --runs 1` is
+**39 plots / 17 refusals** with every cell's floor, window, delta-v and class
+identical, and `tools/bench.sh`'s phases did not rise: the three Earth plots
+are 0.0%, +0.9% and +0.8% against the committed baseline, and every same-tree
+phase fell by 0.5–8% (machine drift between the two runs, with no rise anywhere).
+5b owns the panel.
+
 ### 5b — the UI
 
 * The details panel gets a compact route list — fastest, cheapest, next window —
@@ -321,7 +344,8 @@ without making the default plot slower or moving its plan.
   labels the second burn by its sense.
 * A route that is refused shows its class and the next-window date, not a blank.
 * The slider’s window belongs to the selected candidate; switching candidates
-  re-solves the window for that candidate.
+  re-solves the window for that candidate. Today every row shares the target’s
+  window, so a switch keeps the same range and moves only the trip.
 * Keep the default plan’s camera and HUD behaviour unchanged.
 
 ### 5c — future departure (deferred)
@@ -424,8 +448,10 @@ Still open, and to be settled by measurement or a later decision:
 * Whether the powered climb is needed after the grid extension is measured.
   **Settled 2026-11-28:** the grid cannot fix it and the powered climb is
   required; see Phase 4b and [ADR-028](/decisions/adr-028-powered-climb.md).
-* The route-list’s exact HUD shape (list, tabs, or a cycle control) and whether
-  the cheapest and next-window plans are built eagerly or on selection.
+* The route-list’s exact HUD shape (list, tabs, or a cycle control). **Settled
+  on the build shape:** the cheapest and next-window plans are built **on
+  selection**, not eagerly; the plot builds only the fastest row it already
+  solved (Phase 5a).
 * The future-departure design (waiting, warp, `Begin`, cache).
 
 # Not in this plan

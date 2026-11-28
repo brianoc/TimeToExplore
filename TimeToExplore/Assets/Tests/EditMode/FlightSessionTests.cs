@@ -1951,6 +1951,318 @@ namespace TimeToExplore.Tests.EditMode
                 "the window's first step is the slow short coast");
         }
 
+        // --- Route choice: the candidate model and the session's selection ----
+
+        private RouteOption Route(RouteKind kind) =>
+            _session.RouteOptions.FirstOrDefault(option => option.Kind == kind);
+
+        private RouteCandidate Candidate(CoastBranch branch, SecondBurnSense sense) =>
+            new RouteCandidate(RouteKind.Cheapest,
+                RouteCandidate.LabelFor(RouteKind.Cheapest), _epoch, branch, sense);
+
+        /// <summary>
+        /// The default route is the fastest row, and that row's plan is the
+        /// planner's own <see cref="TripPlanner.PlanFastest"/> result — the same
+        /// object's numbers, not a copy. The plot still publishes the start trip
+        /// eight steps above it, so a player who ignores the list keeps the
+        /// behaviour and the camera they had.
+        /// </summary>
+        [Test]
+        public void TheDefaultRouteIsThePlottedFastest()
+        {
+            Assert.That(_session.RouteOptions, Is.Empty,
+                "no route list exists before a plot");
+            Assert.That(_session.SelectRoute(RouteKind.Fastest), Is.False);
+
+            TrajectoryPlan start = _session.Plot("mars", _epoch);
+            RouteOption fastest = Route(RouteKind.Fastest);
+            TrajectoryPlan reference = _planner.PlanFastest(
+                _session.State.WithJulianDate(_epoch), "mars");
+
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Fastest));
+            Assert.That(fastest, Is.Not.Null);
+            Assert.That(fastest.IsBuilt, Is.True);
+            Assert.That(fastest.IsSelectable, Is.True);
+            Assert.That(fastest.Refusal, Is.EqualTo(CoastRefusal.None));
+
+            TestContext.WriteLine($"route fastest {fastest.Plan.FlightTimeDays:F5} d, " +
+                $"{fastest.Plan.DeltaVMps / 1000.0:F1} km/s; " +
+                $"plot publishes {start.FlightTimeDays:F5} d");
+
+            Assert.That(fastest.Plan.FlightTimeSeconds,
+                Is.EqualTo(reference.FlightTimeSeconds), "bit-identical flight time");
+            Assert.That(fastest.Plan.DeltaVMps, Is.EqualTo(reference.DeltaVMps),
+                "bit-identical delta-v");
+            Assert.That(fastest.Plan.ArrivalJulianDate,
+                Is.EqualTo(reference.ArrivalJulianDate), "bit-identical arrival");
+            Assert.That(fastest.Plan.PeakThrustMps2,
+                Is.EqualTo(reference.PeakThrustMps2), "bit-identical peak");
+            Assert.That(fastest.Plan.MinimumClearanceM,
+                Is.EqualTo(reference.MinimumClearanceM), "bit-identical clearance");
+            Assert.That(fastest.Plan.Arcs.Count, Is.EqualTo(reference.Arcs.Count));
+
+            Assert.That(start, Is.Not.SameAs(fastest.Plan),
+                "the plot publishes the start trip, not the window minimum");
+        }
+
+        /// <summary>
+        /// Selecting the cheapest row builds the window's slow end on the
+        /// worker and publishes it. The slow end is the lowest delta-v trip in
+        /// the measured window, and the selection drives the slider's window and
+        /// Begin without moving the ship.
+        /// </summary>
+        [Test]
+        public void SelectingTheCheapestRouteBuildsTheSlowEndAndPublishesIt()
+        {
+            _session.Plot("mars", _epoch);
+            RouteOption fastest = Route(RouteKind.Fastest);
+            RouteOption cheapest = Route(RouteKind.Cheapest);
+            double minimum = _session.PreviewMinimumSeconds;
+            double maximum = _session.PreviewMaximumSeconds;
+
+            Assert.That(cheapest, Is.Not.Null, "the cheapest row is offered by the plot");
+            Assert.That(cheapest.IsBuilt, Is.False, "and built only when it is selected");
+            Assert.That(cheapest.IsSelectable, Is.True);
+
+            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Cheapest));
+            Assert.That(_session.IsRoutePending, Is.True,
+                "the row reads as pending until its plan lands");
+
+            TrajectoryPlan plan = WaitForPublishedPreview();
+
+            TestContext.WriteLine($"cheapest {plan.FlightTimeDays:F5} d, " +
+                $"{plan.DeltaVMps / 1000.0:F1} km/s, window " +
+                $"{minimum / JulianDate.SecondsPerDay:F5}-" +
+                $"{maximum / JulianDate.SecondsPerDay:F5} d");
+
+            Assert.That(plan.IsFeasible, Is.True);
+            Assert.That(plan.FlightTimeSeconds, Is.EqualTo(maximum).Within(1e-3),
+                "the cheapest trip is the window's slow end");
+            Assert.That(plan.DeltaVMps,
+                Is.LessThanOrEqualTo(fastest.Plan.DeltaVMps),
+                "the slow end is the lowest delta-v trip in the window");
+            Assert.That(_session.Preview, Is.SameAs(plan));
+            Assert.That(cheapest.Plan, Is.SameAs(plan),
+                "the row carries the plan it published");
+            Assert.That(_session.IsRoutePending, Is.False);
+
+            Assert.That(_session.PreviewMinimumSeconds, Is.EqualTo(minimum),
+                "the slider's window belongs to the target, not to the row");
+            Assert.That(_session.PreviewMaximumSeconds, Is.EqualTo(maximum));
+
+            TrajectoryPlan flown = _session.Begin("mars", _epoch);
+
+            Assert.That(flown, Is.SameAs(plan), "Begin flies the selected route");
+            Assert.That(flown.FlightTimeSeconds, Is.EqualTo(maximum).Within(1e-3));
+            Assert.That(_session.HasPreview, Is.False, "Begin consumes the preview");
+            Assert.That(_session.Status, Is.EqualTo(FlightStatus.Flying));
+        }
+
+        /// <summary>
+        /// The plot builds the speed row it already solved and no cheapest
+        /// plan: the background work a plot leaves behind is the fastest row's
+        /// prefetched neighbours, which cost the plot nothing on the main
+        /// thread.
+        /// </summary>
+        [Test]
+        public void ThePlotBuildsNoCheapestPlan()
+        {
+            _session.Plot("mars", _epoch);
+
+            Assert.That(_session.RouteBuilds, Is.Zero,
+                "a plot builds the fastest row only");
+            Assert.That(Route(RouteKind.Cheapest).IsBuilt, Is.False);
+
+            _session.PlotAsync("mars", _epoch + 0.25);
+            WaitForPublishedPreview();
+            WaitForPrefetchIdle();
+
+            TestContext.WriteLine($"plot builds {_session.RouteBuilds}, " +
+                $"prefetch builds {_session.PrefetchBuilds}");
+
+            Assert.That(_session.RouteBuilds, Is.Zero,
+                "the plot's prefetch fills the fastest row's neighbours, " +
+                "not the cheapest trip");
+            Assert.That(Route(RouteKind.Cheapest).IsBuilt, Is.False);
+        }
+
+        /// <summary>
+        /// A window, a plan and a pin seed belong to the candidate geometry
+        /// that built them. The long-way branch is not shipped, so the plan a
+        /// long-way lookup would build is the short-way one; the key is what
+        /// keeps the two apart, and the same holds for the second burn's sense.
+        /// </summary>
+        [Test]
+        public void APlanOrSeedBuiltForOneCandidateIsNotReadByAnother()
+        {
+            TrajectoryPlan plotted = _session.Plot("mars", _epoch);
+            double seconds = plotted.FlightTimeSeconds;
+
+            RouteCandidate shortWay = Candidate(CoastBranch.ShortWay,
+                SecondBurnSense.Brake);
+            RouteCandidate longWay = Candidate(CoastBranch.LongWay,
+                SecondBurnSense.Brake);
+            RouteCandidate accelerate = Candidate(CoastBranch.ShortWay,
+                SecondBurnSense.Accelerate);
+
+            Assert.That(_session.HasCachedWindowFor(shortWay), Is.True,
+                "the plot solved the short-way window");
+            Assert.That(_session.HasCachedWindowFor(longWay), Is.False,
+                "a long-way candidate does not read a short-way window");
+            Assert.That(_session.HasCachedWindowFor(accelerate), Is.False,
+                "an accelerating candidate does not read a braking window");
+
+            Assert.That(_session.HasCachedPlanFor(shortWay, seconds), Is.True);
+            Assert.That(_session.HasCachedPlanFor(longWay, seconds), Is.False,
+                "a long-way candidate does not read a short-way plan");
+            Assert.That(_session.HasCachedPlanFor(accelerate, seconds), Is.False,
+                "an accelerating candidate does not read a braking plan");
+
+            Assert.That(_session.CachedSeedFor(shortWay, seconds).IsValid, Is.True,
+                "the start trip carries the pin a neighbour may start from");
+            Assert.That(_session.CachedSeedFor(longWay, seconds).IsValid, Is.False,
+                "a long-way seed is never handed to a short-way build");
+            Assert.That(_session.CachedSeedFor(accelerate, seconds).IsValid, Is.False,
+                "an accelerating seed is never handed to a braking build");
+        }
+
+        /// <summary>
+        /// The prefetch is armed from the selected row: it queues the
+        /// neighbours around that row's own trip, with that row's candidate
+        /// geometry, and it never publishes or moves the handle.
+        /// </summary>
+        [Test]
+        public void ThePrefetchFollowsTheSelectedRouteAndNeverPublishes()
+        {
+            _session.PlotAsync("mars", _epoch);
+            WaitForPublishedPreview();
+            WaitForPrefetchIdle();
+
+            int builds = _session.PrefetchBuilds;
+            int routeBuilds = _session.RouteBuilds;
+
+            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
+            TrajectoryPlan cheapest = WaitForPublishedPreview();
+            WaitForPrefetchIdle();
+
+            double step = (_session.PreviewMaximumSeconds - _session.PreviewMinimumSeconds)
+                          / (SolarSystemHud.TimeSliderSteps - 1);
+            double neighbour = _session.PreviewMaximumSeconds - step;
+
+            TestContext.WriteLine($"prefetch after the cheapest route: " +
+                $"{_session.PrefetchBuilds - builds} neighbours, " +
+                $"{_session.RouteBuilds - routeBuilds} route build");
+
+            Assert.That(_session.RouteBuilds, Is.EqualTo(routeBuilds + 1));
+            Assert.That(_session.PrefetchBuilds, Is.GreaterThan(builds),
+                "the prefetch re-arms around the selected route's trip");
+            Assert.That(_session.HasCachedPlanAt(neighbour), Is.True,
+                "the neighbour below the slow end is filled");
+            Assert.That(_session.Preview, Is.SameAs(cheapest),
+                "a prefetch never publishes");
+            Assert.That(_session.TryApplyCompletedRetime(out _), Is.False);
+            Assert.That(_session.PreviewDurationSeconds,
+                Is.EqualTo(cheapest.FlightTimeSeconds));
+        }
+
+        /// <summary>
+        /// A cheapest selection that arrives while the fastest row's prefetch is
+        /// building is the newest ask: it publishes the cheapest plan, and the
+        /// prefetch — which has no publisher — cannot overtake it.
+        /// </summary>
+        [Test]
+        public void ACheapestSelectionDuringAFastestPrefetchPublishesTheCheapest()
+        {
+            _session.PlotAsync("mars", _epoch);
+            WaitForPublishedPreview();
+            WaitUntil(() => _session.IsPrefetchBuilding,
+                "the plot's prefetch never started");
+
+            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
+            Assert.That(_session.IsRoutePending, Is.True);
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Cheapest));
+
+            TrajectoryPlan published = WaitForPublishedPreview();
+
+            Assert.That(published.FlightTimeSeconds,
+                Is.EqualTo(_session.PreviewMaximumSeconds).Within(1e-3),
+                "the selection publishes over the prefetch, which publishes nothing");
+            Assert.That(_session.Preview, Is.SameAs(published));
+        }
+
+        /// <summary>
+        /// A fastest selection that arrives while the cheapest plan is building
+        /// publishes the fastest row at once and supersedes the cheaper build:
+        /// the generation and the candidate both have to match before a build
+        /// may publish.
+        /// </summary>
+        [Test]
+        public void AFastestSelectionDuringACheapestBuildPublishesTheFastest()
+        {
+            _session.Plot("mars", _epoch);
+            TrajectoryPlan fastest = Route(RouteKind.Fastest).Plan;
+
+            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
+            WaitUntil(() => _session.IsRetimeBuilding,
+                "the cheapest build never started building");
+
+            Assert.That(_session.SelectRoute(RouteKind.Fastest), Is.True);
+
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Fastest));
+            Assert.That(_session.Preview, Is.SameAs(fastest),
+                "the fastest row publishes the window's own plan");
+            Assert.That(_session.IsRoutePending, Is.False,
+                "the cheaper build was superseded, not left dangling");
+
+            WaitUntil(() => !_session.IsRetimeBuilding,
+                "the superseded build never finished");
+
+            Assert.That(_session.TryApplyCompletedPreview(out _), Is.False,
+                "a superseded cheapest build must not publish over the selection");
+            Assert.That(_session.Preview, Is.SameAs(fastest));
+        }
+
+        /// <summary>
+        /// A refused fastest plan's next short-way window is a route row: it
+        /// carries the refusal class and the date, and it is never selectable
+        /// because its departure is in the future and that design is deferred.
+        /// Nothing on a refused route is built.
+        /// </summary>
+        [Test]
+        public void TheNextWindowRouteIsShownAndNeverSelected()
+        {
+            TrajectoryPlan refused = _session.Plot("saturn", _epoch);
+
+            Assert.That(refused.IsFeasible, Is.False);
+            Assert.That(refused.NextWindowKind,
+                Is.EqualTo(NextWindowKind.ShortWayGeometry));
+
+            RouteOption next = Route(RouteKind.NextWindow);
+
+            Assert.That(next, Is.Not.Null, "the refused plan's window is a route row");
+            Assert.That(next.NextWindowJulianDate,
+                Is.EqualTo(refused.NextWindowJulianDate));
+            Assert.That(next.Refusal, Is.EqualTo(CoastRefusal.ShortWayGeometry));
+            Assert.That(next.IsSelectable, Is.False);
+            Assert.That(next.IsBuilt, Is.False);
+
+            Assert.That(Route(RouteKind.Fastest).IsSelectable, Is.False,
+                "a refused fastest row cannot be selected");
+            Assert.That(Route(RouteKind.Cheapest).IsSelectable, Is.False,
+                "a route with no window has no cheap trip to offer");
+
+            int builds = _session.RouteBuilds;
+
+            Assert.That(_session.SelectRoute(RouteKind.NextWindow), Is.False);
+            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.False);
+            Assert.That(_session.SelectRoute(RouteKind.Fastest), Is.False);
+            Assert.That(_session.RouteBuilds, Is.EqualTo(builds),
+                "nothing on a refused route is built");
+            Assert.That(_session.IsRoutePending, Is.False);
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Fastest));
+        }
+
         /// <summary>The benchmark's Venus departure: the conic parking orbit's
         /// radius with a circular speed in the ecliptic plane.</summary>
         private ShipState VenusConicParkingOrbit()

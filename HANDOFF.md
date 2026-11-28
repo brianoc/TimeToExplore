@@ -31,83 +31,95 @@
   floor rejects 13 of 18 routes; no production code shipped. Phase 2's
   next-window report is the phase's contribution.
 - **Phase 4 — the Jupiter departure: diagnosed, and the grid is not the lever.**
-  The break solve kept returning the whole-trip cap; the honest refusal is now
-  `Thrust` with a break bounded to half the parking period
-  (`BreakPeriodFraction = 0.5`), and the split's rank-only cost rejects a
-  candidate whose break did not cross. The conic parking orbit at 80,400 km sits
-  in 19.6 m/s² against a 9.7 m/s² drive, so the grid cannot help.
+  The honest refusal is `Thrust` with a break bounded to half the parking period
+  (`BreakPeriodFraction = 0.5`); the split's rank-only cost rejects a candidate
+  whose break did not cross. The conic parking orbit at 80,400 km sits in
+  19.6 m/s² against a 9.7 m/s² drive, so the grid cannot help.
 - **Phase 4b — the powered climb: shipped, and the exit is met.**
   `Jupiter → Earth` at 1 g plots and certifies: **200.00000 d, 1,936,522.2 m/s,
   9.7000 m/s² peak, 8 arcs, 319 km clearance**, with a **98,986.4 s (1.1457 d)**
-  finite burn from the parking orbit to the 49,169,399 km ceiling. The model is
-  `TryBuildPoweredClimb` / `TrySolvePoweredClimb` and
-  `FiniteBurnArc.Simulate`; the arc is `FlightPhase.Climb`; the report's drive
-  row is **Powered climb**. It runs only after a `Thrust` refusal, only when
-  `GM / r² > a`, and only at 1 g or above. The ballistic path is unchanged and
-  switchable with `UsePoweredClimb` for tests. Matrix **36 plots / 20 refusals
-  → 39 / 17**; only Jupiter → Mercury (7.70427 d), Venus (45.52876 d) and Earth
-  (85.47083 d) flip, at their existing 1 g retry, and no other cell moves.
+  finite burn from the parking orbit to the 49,169,399 km ceiling. Matrix
+  **36 plots / 20 refusals → 39 / 17**; only Jupiter → Mercury (7.70427 d),
+  Venus (45.52876 d) and Earth (85.47083 d) flip, at their existing 1 g retry.
   Detail: [The powered climb](Docs/simulation/powered-climb.md),
-  [ADR-028](Docs/decisions/adr-028-powered-climb.md),
-  [Planning
-  performance](Docs/technical/planning-performance.md#the-powered-climb-2026-11-28).
+  [ADR-028](Docs/decisions/adr-028-powered-climb.md).
+- **Phase 5a — the candidate model and cache: shipped.** `RouteKind`
+  (`Fastest`, `Cheapest`, `NextWindow`), `CoastBranch` (`ShortWay`, `LongWay`),
+  `RouteCandidate` and the UI-facing `RouteOption` are in
+  `TimeToExplore/Assets/Scripts/Simulation/RouteCandidate.cs`.
+  `TripPlanner.PlanCandidate` builds one row and `TripPlanner.RouteOptions`
+  generates the set: fastest always (the window's `PlanFastest` result),
+  cheapest always but unbuilt, next window only when the refused fastest plan
+  carries a date. `FlightSession` exposes `SelectedRoute`, `RouteOptions`,
+  `IsRoutePending` and `SelectRoute(RouteKind)`. The plot still publishes the
+  start trip and selects `Fastest`; selecting `Cheapest` queues one certified
+  `PlanAtDuration` at the window's slow end on the worker and publishes it;
+  `NextWindow` returns false and builds nothing. The window, retime and pin-seed
+  caches are keyed by the candidate geometry (branch and second-burn sense)
+  beside the existing inputs, the prefetch is armed from the selected row, and
+  every selection bumps the generation so latest-wins covers the row. The six
+  route rows are not a UI: [The route list](Docs/technical/flight-session.md#the-route-list)
+  is the session's contract for 5b.
 
 ## Next
 
-**Phase 5 — route choice.** The planner capability and the Jupiter exit are in
-place. Build 5a's `RouteCandidate` model and session cache, then 5b's compact
-route list. Keep the default selection as today's `PlanFastest` result; the
-second-burn variant is not a row; 5c (future departure) stays deferred. The
-plan and its gates are in
+**Phase 5b — the route-list UI.** The details panel gets a compact list —
+fastest, cheapest, next window — with flight time, delta-v and the
+departure/arrival dates, reading `FlightSession.RouteOptions`, showing
+`IsRoutePending` while a row builds, and calling `SelectRoute` on a click. The
+selected row drives the trajectory line, the slider and `Begin`; a refused row
+shows its class and next-window date; the second burn is never a row; switching
+rows keeps the camera off the default plot. Then 5c (future departure) stays
+deferred. The plan and its gates are in
 [Route options](Docs/production/route-options-plan.md#phase-5--route-choice).
 
 ## Verify
 
 - Branch gate this step:
   `PYTHON=/Users/brian.oconnor/Personal/TimeToExplore/.venv/bin/python tools/check.sh --changed --deep`
-- Last result: **passed in 960 s** (2026-11-28). The diff selected the EditMode
-  `flight;deep;presentation;smoke` suite: **580 tests, 0 failed, 0 skipped**.
-  The fast gates passed too (OKF bundle: 60 concepts, 0 warnings, 0 errors).
-- Probes:
-  `tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth --probe-days 200 --probe-level 1`
-  plots the certified plan; `--probe-level 0.3` still refuses `Thrust`; the
-  400 d probe refuses `ShortWayGeometry`.
-- Matrix: `tools/dotnet-bench.sh --matrix --runs 1` → **39 plots / 17 refusals**.
-  The three flips are Jupiter's 1 g retries; every earlier plot is unchanged.
+- Last result: **passed in 1267 s** (2026-11-28). The diff selected the EditMode
+  `flight;deep;presentation;smoke` suite: **588 tests, 0 failed, 0 skipped**,
+  and the run ended with `All checks passed`. The fast gates passed too (OKF
+  bundle: 60 concepts, 0 warnings, 0 errors).
+- Matrix: `tools/dotnet-bench.sh --matrix --runs 1` → **39 plots / 17 refusals**,
+  identical to the Phase 4b record in every cell's level, floor, window,
+  delta-v, refusal class and next-window date.
+- Bench: `tools/bench.sh` on the same tree either side of this branch
+  (`9af9e2e` → this commit), median of three. Every plot, retime and prefetch
+  phase is 0.5–8% **lower** after the change; the three Earth plots are 0.0%,
+  +0.9% and +0.8% against the committed baseline, and the drag counts are
+  identical (0 built, 8 from cache, 2 prefetched).
+- Probes: `tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth
+  --probe-days 200 --probe-level 1` still plots the certified plan.
 
 ## Traps
 
-- **The powered climb is level-gated at 1 g on purpose.** At 0.3 g the spiral
-  would fly, but the matrix reaches Venus, Saturn, Uranus and Neptune with its
-  1 g retry; taking the climb at 0.3 g moves those plots. Lowering
-  `PoweredClimbMinimumLevelG` is a deliberate re-baseline, not a tweak.
-- **The climb solve and the reported arc must keep the same sample count and
-  field.** They share `PoweredClimbCertifiedSamples` (or the search count) so the
-  climb's end state is the departure burn's start arithmetically. Changing one
-  without the other opens the climb-to-burn seam.
-- **The powered departure-burn seed is intentionally different.** A powered
-  climb exits far faster than a conic, so the burn is seeded from the change
-  from the climb's end velocity (`pass == 0` only). The ballistic path keeps its
-  old scalar seed; do not unify them, or existing plans move.
-- **Do not cap the break solve at a fraction of the parking period.** Honest
-  forced breaks sweep 2.478 turns at the Mars 54.32469 d floor and up to 10.44
-  turns in the matrix. `BreakPeriodFraction` bounds only the reported duration
-  of a failed solve.
-- **Keep the rank-only break-flyability rejection.** Without it the split picks
-  a v∞ whose break never crosses (measured: Venus → Mars 0.3 g flew a 4.97 m/s²
-  peak while the level was 2.94).
-- **Do not re-open the long-way branch without new geometry.** A >π sweep puts
-  the perihelion inside the departure orbit; the 0.05 AU floor is the answer,
-  not a loosening.
-- **The matrix's Mars → Earth `floorDays` is `PlanFastest`'s full-blast
-  crossing**, not the 54.32 d coast floor. Use the probe or the floor test.
-- `FlightExecutionTests.MarsToEarthAtTheEpochFindsTheNextShortWayWindow`
-  replaces the old retrograde-refusal test. Do not restore it.
-- Do not touch Phase 1's accelerating variant, Phase 0's classifier, or the
-  Phase 2 window scan. Each is refusal-gated on its own class.
-- The six-route benchmark has **no Jupiter departure** case (Earth leaves from
-  Gateway, Jupiter is only a target), so `tools/bench.sh` has no route to
-  re-record for this step.
+- **The committed benchmark baseline is stale for three routes.** It predates
+  Phase 2 (Mars → Earth is recorded as a refusal at 722 ms and now plots in
+  5.8 s), ADR-026 (Venus → Earth 38.6 s and Uranus → Earth 36.6 s are pre-fix)
+  and the start-trip drag policy (its drag starts at the window minimum).
+  `tools/bench.sh` therefore reports −79.5% plots and a +710% Mars → Earth
+  plot that are not any recent step's doing. Use a same-tree run for a
+  controlled comparison; re-record the baseline on a quiet machine when the
+  person approves.
+- **The plot still publishes the start trip, not the fastest row's plan.** The
+  fastest row carries the window's `PlanFastest` result; the published preview
+  is eight slider steps slower. That is the existing cost and camera contract —
+  do not "align" them by publishing the minimum.
+- **`SelectRoute(Fastest)` publishes the window plan**, which is the minimum.
+  A fresh plot leaves the start trip in place because it never calls
+  `SelectRoute`.
+- **The candidate geometry is in every cache key.** A plan is stored under the
+  second-burn sense it settled on, so an accelerating plan is deliberately not
+  read by a braking candidate; re-selecting a row that fell back therefore
+  rebuilds. Do not key by the requested sense only.
+- **The next-window row is display-only.** Do not make it selectable: the
+  future departure (5c) needs the clock, waiting and `Begin` designed first.
+- **The cheapest row is built on selection, not on the plot.** `RouteBuilds`
+  must stay zero after a plot; a cheapest build on the plot would move the
+  measured default cost.
+- The six-route benchmark has **no Jupiter departure** case, so 5b's gate is
+  the flight, presentation and smoke suites plus the matrix.
 - A fresh worktree has no `.venv`. Point `PYTHON` at
   `/Users/brian.oconnor/Personal/TimeToExplore/.venv/bin/python`.
 - Do not push or merge `main` until the person testing confirms the result.

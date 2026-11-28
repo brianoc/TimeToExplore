@@ -1343,6 +1343,91 @@ namespace TimeToExplore.Simulation
         }
 
         /// <summary>
+        /// Build one route candidate. The builder is the single entry point the
+        /// route list uses, so a row and the plan it publishes can never come
+        /// from different code:
+        /// <list type="bullet">
+        /// <item><see cref="RouteKind.Fastest"/> is <see cref="PlanFastest"/>,
+        /// the nav computer's minimum; the duration is an output and
+        /// <paramref name="durationSeconds"/> is ignored.</item>
+        /// <item><see cref="RouteKind.Cheapest"/> is a certified
+        /// <see cref="PlanAtDuration"/> at the window's slow end, which is the
+        /// lowest delta-v trip in the measured window.</item>
+        /// <item><see cref="RouteKind.NextWindow"/> is **not built**: the route
+        /// departs in the future and that design is deferred, so the caller
+        /// gets null and the row carries the date the scan reported.</item>
+        /// </list>
+        /// <paramref name="ship"/> is the departure state, at the candidate's
+        /// <see cref="RouteCandidate.DepartureJulianDate"/>. The candidate's
+        /// geometry does not change a build today — the long-way branch was
+        /// rejected and the accelerating second burn is the planner's own
+        /// refusal-gated fallback — but it is what the session keys its caches
+        /// on, so a long-way candidate never reads a short-way plan.
+        /// </summary>
+        public TrajectoryPlan PlanCandidate(RouteCandidate candidate, ShipState ship,
+            string targetId, double durationSeconds)
+        {
+            switch (candidate.Kind)
+            {
+                case RouteKind.Fastest:
+                    return PlanFastest(ship, targetId);
+                case RouteKind.Cheapest:
+                    return PlanAtDuration(ship, targetId, durationSeconds);
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// The route list for a plotted target: **fastest** always,
+        /// **cheapest** always but unbuilt until the player selects it, and
+        /// **next window** only when the refused fastest plan carries a
+        /// short-way window. The cheapest row is generated without a plan on
+        /// purpose: building it on the plot would make the common plot pay for
+        /// a row most players never choose and would move its cost away from
+        /// the measured baseline.
+        /// <para>
+        /// The fastest row carries the plan it was generated from — the
+        /// window's <see cref="PlanFastest"/> result — so a row and the
+        /// planner's answer are the same object. A refused plan makes the
+        /// fastest and cheapest rows unselectable and leaves the next-window
+        /// row's date and refusal class beside it.
+        /// </para>
+        /// </summary>
+        public IReadOnlyList<RouteOption> RouteOptions(TrajectoryPlan fastest)
+        {
+            if (fastest == null) throw new ArgumentNullException(nameof(fastest));
+
+            bool feasible = fastest.IsFeasible;
+            var options = new List<RouteOption>(3);
+            options.Add(new RouteOption(
+                new RouteCandidate(RouteKind.Fastest, RouteCandidate.LabelFor(RouteKind.Fastest),
+                    fastest.DepartureJulianDate, CoastBranch.ShortWay,
+                    fastest.SecondBurnSense),
+                fastest, feasible, fastest.Refusal, double.NaN));
+
+            options.Add(new RouteOption(
+                new RouteCandidate(RouteKind.Cheapest, RouteCandidate.LabelFor(RouteKind.Cheapest),
+                    fastest.DepartureJulianDate, CoastBranch.ShortWay,
+                    SecondBurnSense.Brake),
+                null, feasible, CoastRefusal.None, double.NaN));
+
+            if (fastest.NextWindowKind == NextWindowKind.ShortWayGeometry
+                && double.IsFinite(fastest.NextWindowJulianDate))
+            {
+                // The next-window candidate names the date the geometry returns,
+                // not a departure: it is shown, never selected or flown.
+                options.Add(new RouteOption(
+                    new RouteCandidate(RouteKind.NextWindow,
+                        RouteCandidate.LabelFor(RouteKind.NextWindow), double.NaN,
+                        CoastBranch.ShortWay, SecondBurnSense.Brake),
+                    null, false, fastest.Refusal, fastest.NextWindowJulianDate));
+            }
+
+            return options;
+        }
+
+        /// <summary>
         /// The full-blast search: one fixed-date crossing per grid excess, all
         /// built at the coast floor's arrival date so their totals compare, then
         /// the shortest candidate re-solved through the moving target so its
