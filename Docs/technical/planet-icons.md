@@ -65,7 +65,7 @@ accurate:
 | Earth | Africa and Europe, the Atlantic at the limb, a blue haze rim |
 | Mars | Valles Marineris across the disc, rust atmosphere |
 | Jupiter | The red spot near the middle, bands curving to both limbs |
-| Saturn | A smaller globe with the ring plane drawn through it |
+| Saturn | A globe at half the others' size, darkened and warmed to set off a pale ring plane |
 | Uranus | Pale cyan, saturation lifted to separate it from Neptune |
 | Neptune | Deep blue with the darker band and a bright hood |
 
@@ -75,6 +75,34 @@ flattens the map's noise into readable bands at 36 px without turning the
 planet into a cartoon. Colour, silhouette, and one strong feature are what
 survive; Saturn's ring is the clearest example, so its globe is drawn smaller
 than the others to give the ring room.
+
+# Saturn's ring plane
+
+Saturn's ring is not a hoop drawn round the globe. It is a **flat sheet of
+concentric bands**, because a round cross-section reads as a wire tube at HUD
+size, and the bands with their gaps are what make the planet Saturn:
+
+| Band | Share of the ring's width | Read |
+|---|---|---|
+| C ring | inner 22% | Faint grey veil; the globe shows through it |
+| B ring | 22–50% | The dense, icy bright band |
+| Cassini division | 50–74% | A true gap, so the backing shows through |
+| A ring | 74–97% | A second bright band, with a thin Encke gap near its edge |
+
+The plane is opened about 20° to the line of sight — the sine of that angle is
+the ellipse's flatten — and its major axis is rotated 16° in the image. The
+ring's near half lies across the globe and its far half disappears behind the
+limb; only the ansae, the parts outside the globe's silhouette, show on the
+far side. A band's **density** does double duty: it is brightness where the
+ring lies over the dark well, and transparency where it crosses the globe,
+which is why the C ring lets the planet show through and the B ring hides it.
+
+The band order and rough shares follow the real rings; the frame compresses
+them. At true scale Saturn's A ring reaches 2.27 planet radii, which will not
+fit inside a 96 px disc with a readable globe. The globe is drawn at **46 px**
+and the ring from 52 to 90 px, so the ring is a little narrower than life and
+the planet much smaller than the other icons'. The ring stops short of the
+disc's hairline and never reaches the shared brass band.
 
 # The brass ring
 
@@ -133,10 +161,15 @@ Resources.Load<Sprite>("Icons/planet_" + body.Id);
 ```
 
 The `.meta` files are emitted by the generator with a **stable GUID** derived
-from the file stem, so re-running never breaks a reference. They import as
-Single sprites, mip-mapped, uncompressed, FullRect, alpha is transparency. Keep
-the meta beside its PNG; a sprite imported as a plain texture loads as `null`
-and the HUD falls back to the text label with one warning per body.
+from the file stem, so re-running never breaks a reference. An existing meta
+with the right GUID and importer block is left exactly as Unity wrote it: Unity
+adds sprite tables and importer fields the generator's template does not carry,
+and rewriting the file on every run threw them away. Only a missing file, one
+with the wrong GUID, or one without its importer block is replaced. They
+import as Single sprites, mip-mapped, uncompressed, FullRect, alpha is
+transparency. Keep the meta beside its PNG; a sprite imported as a plain
+texture loads as `null` and the HUD falls back to the text label with one
+warning per body.
 
 The icon is supersampled 4× and filtered down in **premultiplied alpha**, then
 stored straight with transparent texels blacked out, so the brass edge and the

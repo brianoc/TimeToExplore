@@ -93,6 +93,61 @@ namespace TimeToExplore.Tests.PlayMode
         }
 
         /// <summary>
+        /// Saturn's ring plane is the icon's whole identity, and the inner
+        /// capture never reaches it. Stand a few AU out and look at it, so the
+        /// medallion is shown at the size the player sees it.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator SaturnWearsItsRingedMedallion()
+        {
+            yield return null;
+
+            SolarSystemBootstrap bootstrap =
+                Object.FindFirstObjectByType<SolarSystemBootstrap>();
+            Assert.That(bootstrap, Is.Not.Null);
+
+            var hud = bootstrap.GetComponent<SolarSystemHud>();
+            Assert.That(hud, Is.Not.Null, "the bootstrap must add the HUD");
+
+            bootstrap.CancelFlight();
+            bootstrap.DiscardPreview();
+            bootstrap.SetFreeFlight(false);
+            bootstrap.ResetToGateway();
+            bootstrap.Clock.Paused = true;
+
+            BodyRuntime saturn = bootstrap.Model.Get("saturn");
+            bootstrap.Flight.Teleport(
+                saturn.PositionM + new Vector3d(0.0, 0.0, 3.0 * AstronomicalUnitM),
+                bootstrap.Clock.JulianDate);
+            bootstrap.ShowHud = true;
+            bootstrap.ShowLabels = true;
+
+            Screen.SetResolution(Width, Height, false);
+            yield return null;
+            yield return null;
+
+            bootstrap.Rig.Orbit.AimAlong(saturn.PositionM - bootstrap.ShipPositionM);
+            bootstrap.Rig.Orbit.SnapDistance(CameraOffsetUnits);
+            bootstrap.ViewCamera.aspect = (float)Width / Height;
+
+            for (int frame = 0; frame < 8; frame++) yield return null;
+
+            string dir = System.Environment.GetEnvironmentVariable("ICON_CAPTURE_DIR")
+                         ?? Path.GetTempPath();
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "planet-icons-saturn.png");
+
+            // Without the sprite the HUD silently draws a text label, and the
+            // capture would still be written and still pass.
+            Assert.That(Resources.Load<Sprite>("Icons/planet_saturn"), Is.Not.Null,
+                "the Saturn disc sprite must import");
+
+            yield return Capture(bootstrap.ViewCamera, hud, path);
+            Assert.That(File.Exists(path), Is.True, "the capture must write " + path);
+            Debug.Log("Saturn icon capture written to " + path);
+        }
+
+        /// <summary>
         /// Screenshot first; under <c>-batchmode</c> the screen capture writes
         /// nothing, so fall back to drawing the live HUD canvas through the view
         /// camera into a texture.

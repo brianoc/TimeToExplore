@@ -281,6 +281,7 @@ invocation (`-testPlatform PlayMode`) with its own log and results file.
 | `FullBlastCaptureTests` | carries only the `capture` category: plots Gateway → Mars through the real panel, asserts the window is **6.66965–21.50253 d** with a seven-arc no-coast minimum, retimes one slider step and asserts the short coast builds, then writes `full-blast.png`. Evidence for the left end, not a gate |
 | `RouteListCaptureTests` | carries only the `capture` category: plots Gateway → Mars through the real panel, asserts the three-row route list with Fastest selected and the trip-time control below it, then writes `Screenshots/route-list.png` (or `ROUTE_LIST_CAPTURE_DIR`). Evidence for the list's layout, not a gate |
 | `FlightChaseCaptureTests` | carries only the `capture` category: begins Gateway → Mars through the bootstrap and writes `flight-chase.png` six real seconds in, then `flight-arrival.png` on the final approach. Evidence for the chase pose and the warp curve, not a gate |
+| `PlanetIconCaptureTests` | carries only the `capture` category: writes `planet-icons.png` from above the ecliptic with the inner system's medallions in place, then `planet-icons-saturn.png` from 3 AU out, where the ring plane is the whole identity of the icon. Evidence for the icon art, not a gate |
 
 The deterministic step comes from the same `DeltaTimeSeconds` seam: the PlayMode
 setup supplies one second per frame at 1×. That keeps a preview, its retime, and
@@ -325,11 +326,14 @@ move that click asks for.
 Its frames land in `route-prime-frames/` beside `trade-panel.png` and are
 assembled into a clip by hand.
 
-`PlanetIconCaptureTests` stands the ship above the ecliptic, looks down on the
-inner system, and writes `planet-icons.png` with every medallion in place. It
-needs the screen size to match the capture target, so it clears the file from
-a previous run before it starts: a stale PNG would look like a successful
-screen capture and skip the canvas fallback.
+`PlanetIconCaptureTests` writes two frames. The first stands the ship above
+the ecliptic, looks down on the inner system, and writes `planet-icons.png`
+with every inner medallion in place. The second stands 3 AU from Saturn and
+writes `planet-icons-saturn.png`, because the inner frame never reaches it and
+its ring plane is what the art has to get right. Both need the screen size to
+match the capture target, so each clears its file from a previous run before
+it starts: a stale PNG would look like a successful screen capture and skip the
+canvas fallback.
 
 `DepartureSplitCaptureTests` and `StationDepartureSplitCaptureTests` are the
 split's evidence: both dock at Gateway at the epoch, plot through the real
