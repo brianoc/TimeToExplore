@@ -53,40 +53,86 @@
   [Planning performance](Docs/technical/planning-performance.md#the-long-way-prototype-measured-and-rejected-2026-11-28).
   Phase 2's next-window report is Phase 3's whole contribution.
 
+- **Phase 4 — the Jupiter departure: diagnosed, and the grid is not the lever.**
+  The break solve kept returning the **whole-trip cap** for Jupiter: `Jupiter →
+  Earth` at 200 d gave 17,272,610 s (1,357 turns) and at 400 d 34,552,610 s
+  (2,715 turns), so the refusal said “the break alone needs 399.91 d”. A cap on
+  the solve would move existing plans: honest forced breaks sweep **2.478 turns**
+  at the Mars 54.32469 d floor and up to **10.44 turns** in the matrix. Shipped
+  instead: the solve keeps its whole-trip cap; a solve that never crosses
+  **refuses** and reports a break bounded to **half the ship's parking period**
+  (`BreakPeriodFraction = 0.5`); the split's rank-only cost rejects a candidate
+  whose break did not cross. The Jupiter refusal is now `Thrust` with
+  **0.07364 d** (half the 0.14728 d parking period), not `Climb` with the trip.
+  **The grid cannot fix it.** With `BreakEndpoint`'s rotation removed entirely,
+  Jupiter still returns the cap: the conic parking orbit at **80,400 km** sits in
+  **19.6 m/s²** of gravity against a **9.7 m/s²** drive at 1 g. The base 16 km/s
+  already fits the 200 d escape conic in about 34 d, and a larger excess raises
+  the break's peak. So the extended tier and its time-aware cost were not built.
+  Matrix: **36 plots / 20 refusals before and after**, no plotted cell moved;
+  **35 refusals** change class and sentence from `Climb`/trip cap to
+  `Thrust`/bounded break (the 0.3 g attempts at Venus, Saturn, Uranus, Neptune
+  and Jupiter, plus Jupiter's 1 g retry). Detail:
+  [Planning performance](Docs/technical/planning-performance.md#the-jupiter-departure-diagnosed-and-the-grid-is-not-the-lever-2026-11-28)
+  and [Burn–coast–burn](Docs/simulation/burn-coast-burn.md#the-break-cap-and-the-jupiter-diagnosis-2026-11-28).
+
 ## Next
 
-**Phase 4 — the Jupiter departure.** Start with the diagnosis, not a fix: the
-break solver rotates its endpoint with the parking orbit (`BreakEndpoint`), so a
-long break wraps around the planet and returns the whole-trip cap, and the
-16 km/s split cap leaves a genuine ~200-day ballistic climb. Clamp the break
-duration to a fraction of the parking orbit's period first, then extend the
-split grid and cost it with the climb time against the trip budget. A powered
-climb is the fallback and needs its own concept and ADR. See the plan's
-Phase 4.
+**Phase 4's exit is not met and Phase 5 is blocked on a design decision.** No
+Jupiter departure plots at 1 g, and the ballistic break cannot: the conic parking
+orbit is deeper than the drive can lift through. The decision is one of:
+
+- a **powered climb** — a finite burn spiralling through the sphere of influence
+  — which needs its own concept and ADR; or
+- a **drive-ceiling parking orbit** for giant-planet departures
+  (`ParkingOrbit.RadiusM` puts Jupiter at 177,950 km and 4 m/s²), which would
+  move the existing conic-parking fixtures and needs its own decision.
+
+Do not start Phase 5 (route choice) until that is settled. Do not bolt a
+giant-planet special case onto the matrix or the benchmark to force a plot.
 
 Then Phase 5 (route choice).
 
 ## Verify
 
 - Branch gate this step:
-  `PYTHON=/Users/brian.oconnor/Personal/TimeToExplore/.venv/bin/python tools/check.sh --changed`
-- Last result: **passed in 968 s** (2026-11-28). The branch's Phase 0–2 code is
-  in the diff against `main`, so the run selected the EditMode
-  `flight;deep;presentation;smoke` suite: **574 tests, 0 failed, 0 skipped**.
-  The OKF bundle reported 58 concepts, 0 warnings and 0 errors.
+  `PYTHON=/Users/brian.oconnor/Personal/TimeToExplore/.venv/bin/python tools/check.sh --changed --deep`
+- Last result: **passed in 973 s** (2026-11-28). The diff selected the EditMode
+  `flight;deep;presentation;smoke` suite: **575 tests, 0 failed, 0 skipped**; the
+  OKF bundle reported 58 concepts, 0 warnings and 0 errors.
 - Probes:
-  `tools/dotnet-bench.sh --probe-from Mars --probe-to Earth --probe-days 54.32469 --probe-level 0.3`
-  and `--probe-from Neptune --probe-to Venus --probe-days 185.81001 --probe-level 1.0`.
-  Both are feasible; the coast and full lines match.
+  `tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth --probe-days 200 --probe-level 1`
+  and `--probe-days 400`. Both refuse `Thrust` with a 0.07364 d break (half the
+  0.14728 d parking period), not `Climb` with the trip cap.
+  `--probe-from Mars --probe-to Earth --probe-days 54.32469 --probe-level 0.3`
+  and `--probe-from Neptune --probe-to Venus --probe-days 186 --probe-level 1`
+  are still feasible at 97,157.7 and 979,623.1 m/s.
 - Matrix: `tools/dotnet-bench.sh --matrix --runs 1`. Last result: **36 plots /
-  20 refusals**, unchanged by Phase 3. Flips against pre-Phase-2: Mercury →
-  Venus 0.3 g (72.46 d), Mercury → Earth 0.3 g (83.00 d), Mars → Earth 0.3 g
-  (6.59 d published, 54.32 d coast floor), Venus → Uranus 1 g (692.36 d),
-  Neptune → Venus 1 g (185.81 d). 13 of the 20 refusals carry a next-window
-  date; the other 7 are Jupiter departures.
+  20 refusals**, unchanged by Phase 4. No plotted cell's floor moved. 35 refusals
+  changed class and sentence from `Climb`/trip cap to `Thrust`/bounded break (the
+  0.3 g attempt, plus Jupiter's 1 g retry); the 13 next-window dates are
+  unchanged and the 7 Jupiter departures still refuse.
 
 ## Traps
 
+- **Do not cap the break solve at a fraction of the parking period.** Honest
+  forced breaks sweep 2.478 turns at the Mars 54.32469 d floor and 10.44 turns
+  in the matrix; a half-period solve cap moves the Mars floor (measured). The
+  shipped cap bounds only the **reported** duration of a failed solve, so a
+  solved break is never shortened.
+- **The split grid is not the Jupiter lever.** At 200 d the base 16 km/s already
+  fits the escape conic; a larger excess raises the break's peak. Extending the
+  grid would change nothing and the time-aware tier was not built.
+- **Jupiter's conic parking orbit is 2 g.** `ConicRadiusM` is 80,400 km where
+  gravity is 19.6 m/s² against a 9.7 m/s² drive at 1 g. Any Jupiter departure
+  fixture that starts there cannot break, with or without endpoint rotation.
+  `ParkingOrbit.RadiusM` puts it at 177,950 km and 4 m/s²; using that for
+  giant-planet departures is a decision, not a tweak, and would move the conic
+  fixtures.
+- **Keep the rank-only break-flyability rejection.** Without it the split
+  chooses a v∞ whose break never crosses, and the bounded refusal can turn into
+  a plan that quietly flies a shortened break (measured: Venus → Mars 0.3 g
+  plotted at a 4.97 m/s² peak while the level was 2.94).
 - **Do not re-open the long-way branch without new geometry.** The failure is
   structural: a >π sweep puts the conic's perihelion inside the departure
   planet's orbit, and the worst cases are the near-360° sweeps. Loosening the

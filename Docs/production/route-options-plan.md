@@ -4,7 +4,7 @@ title: "Route options: refusal-gated transfers and player route choice"
 description: A phased plan to turn refused planet-to-planet plots into classified refusals, a second burn that can accelerate, a geometry-aware floor seed, a prograde long-way branch, a time-aware Jupiter departure, and a small player-facing route choice — all gated on the refusal path so no successful plan or common plot moves.
 tags: [plan, planning, navigation, routes, performance, departure, clearance]
 status: ready
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:01:45Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:43:18Z }
 ---
 
 # Goal
@@ -259,6 +259,14 @@ unchanged. The matrix’s Jupiter row is the exit measurement.
 
 **Exit:** at least one Jupiter departure plots at a stated level, or the phase
 records why a powered climb is required and stops for the decision.
+
+**Outcome (2026-11-28):** the exit was not met and the phase stopped. The
+Jupiter refusal is now an honest `Thrust` with a break bounded to half the
+parking period instead of a whole-trip `Climb`; the grid was not extended
+because the break fails before the conic. The conic parking orbit at 80,400 km
+sits in 19.6 m/s² against a 9.7 m/s² drive. See [Planning
+performance](/technical/planning-performance.md#the-jupiter-departure-diagnosed-and-the-grid-is-not-the-lever-2026-11-28).
+A powered climb or a drive-ceiling parking orbit is the decision before Phase 5.
 
 ## Phase 5 — route choice
 

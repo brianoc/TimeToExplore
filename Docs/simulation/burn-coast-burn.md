@@ -4,7 +4,7 @@ title: Burn–coast–burn trips
 description: The shipped trip profile that burns hard, coasts fast, and brakes into orbit, built from the four existing arc ingredients.
 tags: [simulation, navigation, trajectory, propulsion, planning]
 status: accepted
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T23:50:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:43:18Z }
 ---
 
 # The trip
@@ -722,6 +722,45 @@ is the previous profile's measurement and was not re-profiled in step 1. The fas
 peak tracks the full-field peak closely because the break is short and the
 departure body dominates; inside the 5% screen the full field decides, which is
 why the near-limit reports are 9.7000 m/s² at 1 g and 2.9467 at 0.3 g.
+
+# The break cap and the Jupiter diagnosis (2026-11-28)
+
+The break solve grows its duration until the quintic's peak falls to the
+commanded acceleration. When no duration crosses, it returns the **trip cap** it
+was given, and the refusal then reports the whole trip as the break. That
+happened for every Jupiter departure: at 200 d the break came back at
+**17,272,610 s (1,357 turns)** of the parking orbit, and at 400 d at
+**34,552,610 s (2,715 turns)**, so the message read “the break alone needs
+399.91 d” rather than naming a break.
+
+The plan for Phase 4 proposed capping the solve at a fraction of the parking
+period. Measurement says that is wrong for existing plans. **An honest forced
+break sweeps more than one turn**: the Mars 54.32469 d floor's 13 km/s climb
+breaks for **18,306 s, 2.478 turns**, and the matrix's longest existing climb
+breaks for **10.44 turns**. A half-period cap moves the Mars floor; a cap above
+10.44 turns does not prevent wrapping. Wrapping is not what fails: with
+`BreakEndpoint`'s rotation forced to zero, Jupiter still returns the trip cap,
+because the conic parking orbit at **80,400 km** sits in **19.6 m/s²** of gravity
+against a **9.7 m/s²** drive. No break duration can bring that quintic below the
+drive, so the grid cannot fix it either: 16 km/s already fits Jupiter → Earth's
+200 d escape conic at about 34 d, and a larger excess raises the break's speed
+change and its peak.
+
+What shipped is narrower and preserves every plan:
+
+* the solve keeps its whole-trip cap, so an honest break of any length is
+  returned unchanged;
+* when the solve never crosses, the build **refuses** and reports a break
+  bounded to **half the ship's parking period** (`BreakPeriodFraction = 0.5`).
+  Jupiter's Jupiter → Earth 200 d reason now says the break stays above the
+  9.700 m/s² drive after **0.07364 d**, not 199.91 d;
+* the split's rank-only cost rejects a candidate whose break did not cross, so
+  the search cannot choose a v∞ whose break is unflyable. This is what keeps
+  the bounded refusal from turning into a plan that quietly flies a shortened
+  break.
+
+The `CoastRefusal` is **`Thrust`**, not `Climb`: the trip has time for the climb;
+the drive cannot fly the break.
 
 # The typed refusal
 

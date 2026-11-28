@@ -56,6 +56,8 @@ namespace TimeToExplore.DotnetBench
             };
             var metrics = new PlanMetrics();
             planner.Metrics = metrics;
+            if (Environment.GetEnvironmentVariable("TTE_MATRIX_TRACE") == "1")
+                planner.Trace = Console.Error.WriteLine;
             var session = new FlightSession(model, gravity, planner);
 
             var run = new MatrixRun
@@ -118,7 +120,7 @@ namespace TimeToExplore.DotnetBench
         /// refused route is refused by the search's duration seed or by the
         /// physics. Prints the verdict rather than timing it.</summary>
         internal static int Probe(string dataPath, string fromId, string toId,
-            double days, double levelG)
+            double days, double levelG, bool trace = false)
         {
             if (!(days > 0.0)) throw new ArgumentException("--probe-days must be positive.");
 
@@ -127,7 +129,8 @@ namespace TimeToExplore.DotnetBench
             var planner = new TripPlanner(model, new GravityField(model))
             {
                 ArrivalStyle = CaptureStyle.Conic,
-                BurnLevelG = levelG
+                BurnLevelG = levelG,
+                Trace = trace ? Console.WriteLine : null
             };
 
             // Names are accepted in either case, so the command line can spell a

@@ -114,28 +114,31 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         [Test]
-        public void AClimbRefusalCarriesItsClassTimesAndSentence()
+        public void AThrustRefusalCarriesItsClassTimesAndSentence()
         {
             TrajectoryPlan plan = Probe("jupiter", "earth", 400.0, 1.0);
 
             TestContext.WriteLine("reason: " + plan.InfeasibleReason);
             Assert.That(plan.IsFeasible, Is.False);
-            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.Climb));
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.Thrust));
 
             double? available = plan.RefusalInfo.AvailableSeconds;
             double? climb = plan.RefusalInfo.ClimbSeconds;
-            Assert.That(available.HasValue, Is.True, "the climb refusal names its time");
+            Assert.That(available.HasValue, Is.True, "the refusal names its time");
             Assert.That(climb.HasValue, Is.True, "and the time the climb needed");
             Assert.That(available.Value, Is.EqualTo(399.91447 * JulianDate.SecondsPerDay)
                 .Within(1.0));
-            Assert.That(climb.Value, Is.EqualTo(available.Value).Within(1.0));
+            Assert.That(climb.Value, Is.LessThan(available.Value),
+                "the climb is the bounded break and escape, not the whole trip");
 
-            // "the break alone needs" carries the whole trip: that is the climb
-            // at Jupiter's 9.7 m/s² level, unchanged by this phase.
+            // Jupiter's conic parking orbit is inside the drive's gravity
+            // ceiling: the break never falls below the 9.7 m/s² level, so the
+            // refusal names a break inside the parking orbit rather than the
+            // old 1,357-turn trip cap.
             string expected =
-                "burn-coast-burn: coast: the trip leaves 399.91447 d for the break " +
-                "and the escape climb, and the break alone needs 399.91447 d at the " +
-                "9.700 m/s² level";
+                "burn-coast-burn: coast: the departure break stays above the " +
+                "9.700 m/s² drive after 0.5 of Jupiter's parking orbit " +
+                "(0.07364 d)";
             Assert.That(plan.InfeasibleReason, Is.EqualTo(expected));
         }
 

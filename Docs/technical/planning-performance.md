@@ -4,7 +4,7 @@ title: Planning performance
 description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, and the slider's prefetched neighbours), the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
 tags: [technical, performance, planning, navigation, async]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:01:45Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:43:18Z }
 ---
 
 # The problem
@@ -1877,6 +1877,62 @@ sense so a refusal is classified and a plan is characterised in one pass.
 
 **Matrix unchanged.** `tools/dotnet-bench.sh --matrix --runs 1` still reports the
 same 31 plots and 25 refusals, because the matrix plots through `PlanFastest`.
+
+## The Jupiter departure: diagnosed, and the grid is not the lever (2026-11-28)
+
+Phase 4 of [the route-options plan](/production/route-options-plan.md) asked to
+diagnose the seven Jupiter refusals before choosing a fix. The probe at the
+epoch says two things were wrong with the report and one thing is wrong with the
+physics.
+
+**The report.** `Jupiter → Earth` at 1 g, 200 d, returned
+`CoastRefusal.Climb` with the break at the whole-trip cap: **17,272,610 s,
+1,357 turns** of the parking orbit, so the sentence said the break alone needed
+199.91 d. At 400 d it was **34,552,610 s, 2,715 turns** and 399.91 d. The trip
+cap is the solver's no-crossing answer, not a break duration.
+
+**The proposed clamp does not fit the evidence.** Honest forced climbs sweep
+several turns: the Mars 54.32469 d floor's 13 km/s climb breaks for **18,306 s,
+2.478 turns**, and the longest break in the 36-plot matrix is **10.44 turns**.
+A cap at half a period moves the Mars floor; a cap above 10.44 turns does not
+prevent wrapping. The shipped rule is therefore: the solve keeps its whole-trip
+cap, so honest breaks are unchanged; a solve that never crosses **refuses** and
+reports a break bounded to **half the ship's parking period**. The split's
+rank-only cost also rejects a candidate whose break did not cross, so the search
+cannot pick an unflyable excess speed and then fly it.
+
+**The physics.** With the endpoint rotation removed entirely from
+`BreakEndpoint`, Jupiter still returns the trip cap. The break is not failing
+because it wraps: the conic parking orbit at **80,400 km** has **19.6 m/s²** of
+local gravity against a **9.7 m/s²** drive at 1 g. No quintic break can fall
+below the drive there, and no excess speed helps — the 16 km/s grid point
+already fits the 200 d escape conic in about **34 d**, and a larger v∞ raises the
+break's speed change and its peak. The extended split grid and its time-aware
+cost were therefore not built: the base grid has a candidate that fits the time,
+and the break fails before the conic is reached.
+
+| Probe, 1 g | Before | After |
+|---|---|---|
+| `Jupiter → Earth`, 200 d | `Climb`, break 17,272,610 s (1,357 turns), “break alone needs 199.91 d” | `Thrust`, “stays above the 9.700 m/s² drive after 0.5 of Jupiter's parking orbit (0.07364 d)” |
+| `Jupiter → Earth`, 400 d | `Climb`, break 34,552,610 s (2,715 turns), “break alone needs 399.91 d” | `Thrust`, same bounded break, 0.07364 d |
+
+**The matrix.** `tools/dotnet-bench.sh --matrix --runs 1` is **36 plots /
+20 refusals both before and after**. No cell that plotted before stopped
+plotting, and every plotted floor is byte-identical. **35 cells change their
+refusal class and sentence** from `Climb` with the wrapped whole-trip cap to
+`Thrust` with the honest half-period break — the 0.3 g attempt at Venus,
+Saturn, Uranus, Neptune and Jupiter, plus Jupiter's 1 g retry. Those cells
+already refused at both levels or retried to a 1 g plot, and the change is the
+message and the class, not the verdict. The 13 next-window refusals keep their
+dates.
+
+**Stop.** The phase's exit was at least one Jupiter departure plotting at a
+stated level. It does not plot, and the grid cannot make it: the fault is the
+departure model, not the split cap. A powered climb (a finite burn spiralling
+through the sphere of influence) or a parking orbit at the drive's gravity
+ceiling is the next decision; neither belongs in Phase 4, and a powered climb
+needs its own concept and ADR. Phase 5 does not start until that decision is
+made.
 
 ## The long-way prototype: measured and rejected (2026-11-28)
 

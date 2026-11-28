@@ -4,7 +4,7 @@ title: "ADR-022: the departure climb split and the 3×-floor trip window"
 description: The escape conic's hyperbolic excess is chosen once per build by a rank-only Lambert cost, on by default; a little excess buys a longer coast and shrinks both fixed burns. The burn-only crossing keeps the minimum-energy climb and is now dominated, and the trip window stays three times the split-aware floor.
 tags: [decision, simulation, navigation, departure, trajectory, performance, window]
 status: accepted
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T11:00:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:43:18Z }
 ---
 
 > **Superseded in part: decision 3, and the slider's left end.** The burn-only
@@ -17,6 +17,18 @@ generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T11:00:00Z }
 > climb. A station with a departure body now takes the same split, entered at the
 > hold state ([ADR-023](/decisions/adr-023-station-departure-split.md)). The rest
 > of this record stands as the planet decision of 2026-11-26.
+>
+> **Amended 2026-11-28: the base grid stands; the extended tier was not
+> shipped.** Phase 4 measured the Jupiter departure and found the split cap is
+> not its fault: at 200 d the base grid's 16 km/s already fits the escape conic,
+> and the break never crosses because the conic parking orbit sits in 19.6 m/s²
+> of gravity against a 9.7 m/s² drive. A higher excess raises the break's peak.
+> The grid therefore stays `{0, 1, 3, 6, 10, 16}` km/s and no time-aware cost
+> tier was added. The rank-only cost now rejects a candidate whose break solve
+> did not cross, so a forced v∞ cannot be built from a break the solve says
+> cannot exist. The diagnosis is in [Planning
+> performance](/technical/planning-performance.md#the-jupiter-departure-diagnosed-and-the-grid-is-not-the-lever-2026-11-28)
+> and [Burn–coast–burn](/simulation/burn-coast-burn.md#the-break-cap-and-the-jupiter-diagnosis-2026-11-28).
 
 # Context
 

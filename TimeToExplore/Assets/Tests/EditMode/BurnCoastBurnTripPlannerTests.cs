@@ -1242,6 +1242,46 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         /// <summary>
+        /// Jupiter's departure cannot break out of the conic parking orbit at
+        /// 1 g: the orbit sits at 80,400 km where the body's gravity is about
+        /// 19.6 m/s², twice the drive. The break solve therefore never crosses
+        /// the commanded level, and the refusal must say so with a break below
+        /// the parking period rather than the whole trip. The 16 km/s split cap
+        /// is not the fault here: at 200 d it already fits the escape conic, and
+        /// a larger excess raises the break's speed change. A powered spiral
+        /// out of the well is the fallback the plan reserves for this case.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void AJupiterDepartureRefusesOnTheBreakWithinHalfAParkingOrbit()
+        {
+            _planner.BurnLevelG = 1.0;
+            BodyRuntime jupiter = _model.Get("jupiter");
+            TrajectoryPlan plan = _planner.PlanAtDuration(PlanetDeparture("jupiter"),
+                "earth", 200.0 * JulianDate.SecondsPerDay);
+            TestContext.WriteLine(plan.InfeasibleReason);
+
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.Thrust),
+                plan.InfeasibleReason);
+            Assert.That(plan.InfeasibleReason, Does.Contain("stays above the"));
+            Assert.That(plan.InfeasibleReason, Does.Contain("drive"));
+            Assert.That(plan.InfeasibleReason, Does.Contain("of Jupiter's parking orbit"));
+
+            Match match = Regex.Match(plan.InfeasibleReason, @"\(([\d.]+) d\)");
+            Assert.That(match.Success, Is.True, plan.InfeasibleReason);
+            double breakDays = double.Parse(match.Groups[1].Value,
+                CultureInfo.InvariantCulture);
+
+            double periodDays = TwoBody.PeriodSeconds(jupiter.Gm,
+                ParkingOrbit.ConicRadiusM(jupiter)) / JulianDate.SecondsPerDay;
+            Assert.That(breakDays, Is.LessThan(periodDays),
+                "the refusal reports a break inside the parking orbit, not the trip");
+            Assert.That(breakDays, Is.EqualTo(0.5 * periodDays).Within(1e-3),
+                "the reported break is half the ship's parking period");
+        }
+
+        /// <summary>
         /// A window years away is reported, not chased. Earth → Saturn's scan
         /// finds the next prograde-short arrival at about 1,277 d against a
         /// growth cap of about 1,072 d, so the original geometry refusal stands

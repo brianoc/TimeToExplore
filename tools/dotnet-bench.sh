@@ -12,6 +12,8 @@
 #   tools/dotnet-bench.sh --matrix
 #   tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth --probe-days 400 \
 #       --probe-level 1
+#   tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth --probe-days 400 \
+#       --probe-level 1 --probe-trace
 #
 # The configuration defaults to Release. Debug builds the same sources with
 # optimisation disabled, to compare against the Editor's debug-built
@@ -20,7 +22,8 @@
 # build/plot-matrix.json and build/plot-matrix.md; --runs sets the measured
 # repeats (default 3) and --markdown sets the table path. --probe builds one
 # fixed-duration coast and full plan and prints their refusal class and
-# diagnostics.
+# diagnostics; --probe-trace adds the planner's trace, including the break's
+# duration and how many parking-orbit turns it sweeps.
 #
 # Environment overrides:
 #   DOTNET          dotnet executable (default: dotnet)
@@ -67,6 +70,11 @@ while [[ $# -gt 0 ]]; do
             MODE="--probe"
             PROBE_ARGS+=("$1" "${2:?$1 needs a value}")
             shift 2
+            ;;
+        --probe-trace)
+            MODE="--probe"
+            PROBE_ARGS+=("$1")
+            shift
             ;;
         -h|--help)
             sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'

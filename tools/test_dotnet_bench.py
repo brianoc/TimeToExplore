@@ -141,15 +141,21 @@ class DotnetBenchProbeTests(unittest.TestCase):
             self.assertEqual(available, "-")
             self.assertEqual(climb, "-")
 
-    def test_a_climb_refusal_prints_its_class_and_times(self) -> None:
-        lines = probe("Jupiter", "Earth", 400, 1.0)
+    def test_a_jupiter_departure_refuses_on_the_break_not_the_trip_cap(self) -> None:
+        """The conic parking orbit sits inside the drive's gravity ceiling, so
+        the break never falls below the commanded level. The refusal names a
+        break inside the parking orbit, not the whole trip."""
+        output = probe_output("Jupiter", "Earth", 400, 1.0)
+        lines = LINE.findall(output)
         self.assertEqual(len(lines), 2)
         for refusal, angle, available, climb in lines:
-            self.assertEqual(refusal, "Climb")
+            self.assertEqual(refusal, "Thrust")
             self.assertEqual(angle, "-")
-            self.assertNotEqual(available, "-", "the climb refusal names its time")
+            self.assertNotEqual(available, "-", "the refusal names its time")
             self.assertNotEqual(climb, "-", "and the time the climb needed")
-            self.assertGreater(number(available), number(climb) * 0.99)
+        self.assertEqual(output.count("stays above the 9.700 m/s² drive"), 2)
+        self.assertEqual(output.count("of Jupiter's parking orbit"), 2)
+        self.assertNotIn("break alone needs", output)
 
     def test_a_feasible_plan_prints_none(self) -> None:
         lines = probe("Earth", "Mars", 90, 0.3)

@@ -4,7 +4,7 @@ title: Testing and verification
 description: The automated checks agents and humans run before calling work done.
 tags: [technical, testing, unity, verification]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T23:50:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T00:43:18Z }
 ---
 
 # One command
@@ -491,6 +491,18 @@ performance](/technical/planning-performance.md#the-runtime-divergence-is-a-prop
 | Seam error | 3.2 m and 1.3 × 10⁻³ m/s at the 14.1-day Mercury trip; the Mars 90-day plan's worst seam is 1.1 × 10⁻³ m and 7.7 × 10⁻⁷ m/s; the gate is 1 km and 1 m/s |
 | Arrival error | exact at the reference state (the Mars 90-day flight is 0.0 m and 7.3 × 10⁻⁶ m/s off); the flown 14.1-day Mercury flight arrives 0.03 m and 6.8 × 10⁻⁵ m/s off, inside 10 m / 0.1 m/s |
 | Parabolic time | Barker's branch matches `KeplerPropagator` to 1 m at 2, 10 and 100 periapsis radii; the old branch was √2 too long (17.002 d against 12.022 d at Mars) |
+| Jupiter departure, 1 g 200 d (conic parking orbit) | refuses `Thrust`, not `Climb`: the break stays above the 9.7 m/s² drive after 0.07364 d, half the 0.14728 d parking period; the whole-trip 1,357-turn break is gone |
+
+The Jupiter departure's refusal is a fixture, not a plan:
+`BurnCoastBurnTripPlannerTests.AJupiterDepartureRefusesOnTheBreakWithinHalfAParkingOrbit`
+builds `PlanAtDuration(PlanetDeparture("jupiter"), "earth", 200 d)` at 1 g,
+asserts the `Thrust` class and the “stays above the … drive” sentence, parses the
+bounded break from the sentence, and checks it is below the ship's
+`TwoBody.PeriodSeconds` and equal to half of it. The sister probe in
+`tools/test_dotnet_bench.py`
+(`test_a_jupiter_departure_refuses_on_the_break_not_the_trip_cap`) runs the 400 d
+probe and requires both the coast and full lines to be `Thrust`, to name
+Jupiter's parking orbit, and not to say “break alone needs”.
 
 The accelerating second burn has its own fixtures.
 `BurnCoastBurnTripPlannerTests.AProgradeSecondBurnClosesTheChain` pins both

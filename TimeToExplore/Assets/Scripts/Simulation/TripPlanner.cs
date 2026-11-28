@@ -4265,7 +4265,8 @@ namespace TimeToExplore.Simulation
         private double SolveBreakSecondsToEscapeState(ShipState ship, BodyRuntime body,
             Vector3d radial, Vector3d tangent, Vector3d normal, double radius,
             double angularRateRadPerSecond, double periapsisSpeedMps,
-            double seedSeconds, double capSeconds, bool cheap, bool rankOnly = false)
+            double seedSeconds, double capSeconds, bool cheap, bool rankOnly,
+            out bool converged)
         {
             double limit = FixedBurnAccelerationMps2;
             double cap = Math.Max(MinimumArcSeconds, capSeconds);
@@ -4273,6 +4274,7 @@ namespace TimeToExplore.Simulation
                 normal, radius, angularRateRadPerSecond, periapsisSpeedMps, seconds, cheap,
                 rankOnly);
 
+            converged = false;
             double seed = Math.Clamp(seedSeconds, MinimumArcSeconds, cap);
             double low;
             double high;
@@ -4319,7 +4321,13 @@ namespace TimeToExplore.Simulation
                     low = next;
                 }
 
-                if (!crossed) return MinimumArcSeconds;
+                if (!crossed)
+                {
+                    // Every duration down to the minimum is gentle enough; the
+                    // minimum is the answer, not a failed solve.
+                    converged = true;
+                    return MinimumArcSeconds;
+                }
             }
 
             double tolerance = cheap ? 1e-3 * high : 1e-6 * high;
@@ -4330,6 +4338,7 @@ namespace TimeToExplore.Simulation
                 else low = middle;
             }
 
+            converged = true;
             return Math.Clamp(high, MinimumArcSeconds, cap);
         }
 
@@ -4603,6 +4612,26 @@ namespace TimeToExplore.Simulation
         /// monotone enough near the best that a second round buys less than its
         /// share of the 50 ms budget.</summary>
         private const int DepartureSplitRefinements = 1;
+
+        /// <summary>The reported duration of a break whose solve never crosses
+        /// the drive, as a fraction of the departure body's parking-orbit period
+        /// at the ship's radius. <see cref="BreakEndpoint"/> advances the parking
+        /// position by <c>angularRate × seconds</c>, and an honest forced break
+        /// may sweep several turns: the Mars 54.32 d floor's 13 km/s climb breaks
+        /// for 2.478 turns, and the matrix's longest is 10.44 turns. Capping the
+        /// solve at a fraction of a period would therefore move existing plans,
+        /// so the solve keeps its whole-trip cap and this fraction bounds only
+        /// the duration reported when no crossing exists. Half a period puts the
+        /// failed break below one turn and keeps the trip-cap sentence out of the
+        /// refusal; it never shortens a break that solved.</summary>
+        private const double BreakPeriodFraction = 0.5;
+
+        /// <summary>How far past the parking period the failed-solve diagnosis
+        /// looks for a crossing before it calls the break over-thrust. The
+        /// measured honest breaks reach 10.44 turns, so 16 is above every one
+        /// and a peak still above the drive at 16 turns cannot be a short trip
+        /// hiding a longer honest break.</summary>
+        private const double BreakDiagnosticTurns = 16.0;
 
         /// <summary>The rank-only candidate cost. It is built once per search
         /// from the geometry every candidate shares — the terminal's entry state,
@@ -4949,12 +4978,93 @@ namespace TimeToExplore.Simulation
                                                          - BodyVelocity(body, ship.JulianDate),
                                               tangent));
             double seed = Math.Max(seedBreakSeconds, speedChange / FixedBurnAccelerationMps2);
+            double breakPeriodCap = BreakPeriodFraction
+                                    * TwoBody.PeriodSeconds(body.Gm, radius);
             double cap = Math.Max(MinimumArcSeconds, availableSeconds);
+
+            // A solve that hits the trip cap may be over-thrust or simply short
+            // of time. Look beyond every honest break before calling it
+            // over-thrust: a peak still above the drive at 16 periods cannot be
+            // rescued by a longer break.
+            bool BreakCrossesBeyondTheTrip(double periapsisSpeedForProbe)
+            {
+                double seconds = Math.Max(MinimumArcSeconds,
+                    BreakDiagnosticTurns * TwoBody.PeriodSeconds(body.Gm, radius));
+                return BreakPeakToEndpoint(ship, body, radial, tangent, normal,
+                           radius, angularRate, periapsisSpeedForProbe, seconds,
+                           cheap, rankOnly)
+                       <= FixedBurnAccelerationMps2;
+            }
 
             double periapsisSpeed = escapeSpeed;
             double breakSeconds = SolveBreakSecondsToEscapeState(ship, body, radial,
                 tangent, normal, radius, angularRate, periapsisSpeed, seed, cap, cheap,
-                rankOnly);
+                rankOnly, out bool breakConverged);
+
+            if (!breakConverged)
+            {
+                if (BreakCrossesBeyondTheTrip(periapsisSpeed))
+                {
+                    if (rankOnly)
+                    {
+                        reason = "the break does not fit the trip's time";
+                        return false;
+                    }
+
+                    // A longer break would cross; the trip simply does not
+                    // leave it. This is the old climb-time refusal, not a
+                    // drive failure.
+                    breakSeconds = cap;
+                    reason = $"the trip leaves {availableSeconds / SecondsPerDay:F5} d " +
+                             $"for the break and the escape climb, and the break alone " +
+                             $"needs {breakSeconds / SecondsPerDay:F5} d at the " +
+                             $"{FixedBurnAccelerationMps2:F3} m/s² level";
+                    climbReportedSeconds = breakSeconds;
+                    return false;
+                }
+
+                if (rankOnly)
+                {
+                    reason = $"the departure break stays above the " +
+                             $"{FixedBurnAccelerationMps2:F3} m/s² drive for " +
+                             $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit";
+                    return false;
+                }
+
+                // The solve walked to the trip cap without a crossing: the
+                // climb is over-thrust at every duration it was given. Report
+                // the bounded break it would need rather than the whole trip,
+                // and refuse. Building the plan from a shortened break would
+                // fly a path the solve says cannot exist.
+                breakSeconds = Math.Max(MinimumArcSeconds,
+                    Math.Min(cap, breakPeriodCap));
+                reason = $"the departure break stays above the " +
+                         $"{FixedBurnAccelerationMps2:F3} m/s² drive after " +
+                         $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit " +
+                         $"({breakSeconds / SecondsPerDay:F5} d)";
+                try
+                {
+                    if (TryEscapeCeilingState(body, radial, tangent, radius,
+                            periapsisSpeed, ceilingRadiusM, out _, out _,
+                            out double escapeAtCap, out _, out _))
+                        climbReportedSeconds = breakSeconds + escapeAtCap;
+                    else
+                        climbReportedSeconds = breakSeconds;
+                }
+                catch (Exception)
+                {
+                    climbReportedSeconds = breakSeconds;
+                }
+
+                return false;
+            }
+
+            if (!rankOnly)
+            {
+                Trace?.Invoke($"break {breakSeconds:F1} s (" +
+                              $"{Math.Abs(angularRate * breakSeconds) / (2.0 * Math.PI):F3} " +
+                              $"turns) against cap {cap:F1} s and seed {seed:F1} s");
+            }
 
             if (!TryEscapeCeilingState(body, radial, tangent, radius, periapsisSpeed,
                     ceilingRadiusM, out ConicElements parabolicElements,
@@ -4990,7 +5100,43 @@ namespace TimeToExplore.Simulation
                                            + vInfinity * vInfinity);
                 breakSeconds = SolveBreakSecondsToEscapeState(ship, body, radial,
                     tangent, normal, radius, angularRate, periapsisSpeed, seed, cap,
-                    cheap, rankOnly);
+                    cheap, rankOnly, out bool forcedConverged);
+                if (!forcedConverged)
+                {
+                    if (BreakCrossesBeyondTheTrip(periapsisSpeed))
+                    {
+                        if (rankOnly)
+                        {
+                            reason = "the chosen escape climb does not fit the trip's time";
+                            return false;
+                        }
+
+                        breakSeconds = cap;
+                        reason = $"the chosen {vInfinity / 1000.0:F3} km/s escape climb " +
+                                 $"needs {(breakSeconds + escapeSeconds) / SecondsPerDay:F5} d " +
+                                 $"at the {FixedBurnAccelerationMps2:F3} m/s² level, and the " +
+                                 $"trip leaves {availableSeconds / SecondsPerDay:F5} d";
+                        climbReportedSeconds = breakSeconds;
+                        return false;
+                    }
+
+                    if (rankOnly)
+                    {
+                        reason = $"the departure break stays above the " +
+                                 $"{FixedBurnAccelerationMps2:F3} m/s² drive for " +
+                                 $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit";
+                        return false;
+                    }
+
+                    breakSeconds = Math.Max(MinimumArcSeconds,
+                        Math.Min(cap, breakPeriodCap));
+                    reason = $"the departure break stays above the " +
+                             $"{FixedBurnAccelerationMps2:F3} m/s² drive after " +
+                             $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit " +
+                             $"({breakSeconds / SecondsPerDay:F5} d)";
+                    climbReportedSeconds = breakSeconds;
+                    return false;
+                }
 
                 if (!TryEscapeCeilingState(body, radial, tangent, radius, periapsisSpeed,
                         ceilingRadiusM, out elements, out anomaly, out escapeSeconds,
@@ -5048,7 +5194,7 @@ namespace TimeToExplore.Simulation
 
                     breakSeconds = SolveBreakSecondsToEscapeState(ship, body, radial,
                         tangent, normal, radius, angularRate, periapsisSpeed, seed, cap,
-                        cheap, rankOnly);
+                        cheap, rankOnly, out _);
 
                     if (breakSeconds + escapeSeconds <= availableSeconds + 1e-6) break;
                 }
@@ -5107,6 +5253,16 @@ namespace TimeToExplore.Simulation
                     rankOnly: rankOnly),
                 breakEndJd, burnStartJd, breakLocalPosition, breakLocalVelocity,
                 escapePosition, escapeVelocity);
+
+            if (!rankOnly)
+            {
+                double turns = Math.Abs(angularRate * breakSeconds) / (2.0 * Math.PI);
+                Trace?.Invoke($"climb v∞ {vInfinity / 1000.0:F3} km/s: break " +
+                              $"{breakSeconds:F1} s ({turns:F3} turns), escape " +
+                              $"{escapeSeconds / SecondsPerDay:F4} d, cap " +
+                              $"{availableSeconds / SecondsPerDay:F4} d");
+            }
+
             return true;
         }
 
