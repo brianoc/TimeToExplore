@@ -49,6 +49,16 @@ class PlanFilesTests(unittest.TestCase):
         files = ["TimeToExplore/Assets/UniversalRenderPipelineGlobalSettings.asset"]
         self.assertEqual(check_plan.plan_files(files, ROOT), set())
 
+    def test_meta_files_are_not_a_source_change(self):
+        # A new asset arrives with its .meta beside it; the meta carries no code
+        # and must not widen the gate or trip the category check.
+        files = [
+            "TimeToExplore/Assets/Scripts/UI/BodyIcons.cs.meta",
+            "TimeToExplore/Assets/Tests/EditMode/BodyIconsTests.cs.meta",
+            "TimeToExplore/Assets/Resources/Icons/planet_ring.png.meta",
+        ]
+        self.assertEqual(check_plan.plan_files(files, ROOT), set())
+
     def test_assets_fallback_is_presentation_and_smoke(self):
         files = ["TimeToExplore/Assets/Materials/Body.mat"]
         self.assertEqual(

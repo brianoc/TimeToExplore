@@ -88,6 +88,10 @@ def plan_files(files, root: str = ".", read_categories=_read_categories) -> set[
         path = raw.replace("\\", "/")
         if path in FAST_NAMES or path in GENERATED_FILES or path.endswith(FAST_SUFFIXES):
             continue
+        # Unity's .meta sidecars carry no code. A new asset ships a pair, and the
+        # meta must not widen the gate or trip the fixture category check.
+        if path.endswith(".meta"):
+            continue
         if path.startswith(FAST_PREFIXES):
             continue
         if path.endswith(".asmdef"):

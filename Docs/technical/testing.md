@@ -4,7 +4,7 @@ title: Testing and verification
 description: The automated checks agents and humans run before calling work done.
 tags: [technical, testing, unity, verification]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T19:24:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T13:12:00Z }
 ---
 
 # One command
@@ -33,7 +33,7 @@ starts it, and running it never fails the build. See
 [Planning performance](/technical/planning-performance.md#the-route-benchmark-2026-11-24)
 for the numbers and the warm-up rule.
 
-`check.sh` runs nine gates in order:
+`check.sh` runs its gates in order:
 
 | Gate | Tool | What it proves |
 |---|---|---|
@@ -43,6 +43,7 @@ for the numbers and the warm-up rule.
 | Catalogue generator | `tools/generate_solar_system.py --offline --output …` | The committed JSON is byte-identical to a fresh generation |
 | Sky generator | `tools/generate_skybox.py --out …` | The committed `milky_way.png` is pixel-identical to a fresh generation |
 | Bright-star generator | `tools/generate_bright_stars.py --out …` | The committed `bright_stars.json` is byte-identical to a fresh generation |
+| Planet icons | `tools/generate_planet_icons.py --check` | Every committed icon is pixel-identical to a fresh render, and each `.meta` carries the GUID the generator emits |
 | Tooling | `tools/test_unity_guard.py` | The guard stops a stuck run and passes through a real exit code |
 | Runtime (EditMode) | Unity EditMode suite | Kepler maths, catalogue loading, model propagation, clock, the scene's frame loop |
 | Player loop (PlayMode) | Unity PlayMode suite | The runtime-built bootstrap, renderer, trajectory line, and HUD through Unity's own frames |
@@ -71,6 +72,9 @@ launch.
 
 It picks the editor named in `ProjectVersion.txt`; override with `UNITY_BIN`.
 Python defaults to `.venv/bin/python`, then `python3`; override with `PYTHON`.
+The fast gates need PyYAML, numpy, Pillow, and cairosvg in that interpreter;
+cairosvg is the planet-icon renderer and needs the system Cairo library too
+(`uv pip install --python .venv/bin/python cairosvg`).
 
 The Unity suite runs in `.cache/test-project`, not in a throwaway copy. `Assets`
 is a symlink to the real folder, `Packages` and `ProjectSettings` are refreshed
@@ -316,6 +320,12 @@ unchanged, the route appearing in the Plot click's own frame, and the camera
 move that click asks for.
 Its frames land in `route-prime-frames/` beside `trade-panel.png` and are
 assembled into a clip by hand.
+
+`PlanetIconCaptureTests` stands the ship above the ecliptic, looks down on the
+inner system, and writes `planet-icons.png` with every medallion in place. It
+needs the screen size to match the capture target, so it clears the file from
+a previous run before it starts: a stale PNG would look like a successful
+screen capture and skip the canvas fallback.
 
 `DepartureSplitCaptureTests` and `StationDepartureSplitCaptureTests` are the
 split's evidence: both dock at Gateway at the epoch, plot through the real

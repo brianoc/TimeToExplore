@@ -4,7 +4,7 @@ title: Selection and camera focus
 description: How the game opens on an Earth–Moon shot, how clicking a body opens its details screen, and how the one orbit camera flies to it, zooms toward the pointer, frames a plotted route, and takes the flight chase pose.
 tags: [technical, ui, interaction, camera, unity]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T21:20:22Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T13:12:00Z }
 ---
 
 # Why selection exists
@@ -69,6 +69,11 @@ the click cycle.
 * **Labels.** `BodyLabels.ShouldLabel` is the pure rule. Sun, planets, and
   stations always label. A moon labels within 2 million km of the ship and an
   asteroid within 200,000 km; the selection always labels.
+* **Planet icons.** The Sun and the eight planets also wear a gold medallion
+  above the marker, at a fixed 36 px, with the name set to its right. The rule
+  is `BodyIcons.HasIcon`, and the icon's placement keeps it clear of the drawn
+  disc at every zoom. Moons, asteroids, and stations keep a text label only.
+  See [Planet icons](/technical/planet-icons.md).
 * **Orbit lines.** `LineWidth` turns a 3 px count into render units at the
   camera distance, with no orbit-sized term. Each vertex then keeps the natural
   perspective falloff, bounded to 2 px at the far end
