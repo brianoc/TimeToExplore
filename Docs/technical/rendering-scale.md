@@ -4,7 +4,7 @@ title: Rendering at solar scale
 description: How to draw a 10¹³-metre system with float transforms, one camera, and a few thousand triangles.
 tags: [technical, rendering, scale, floating-origin]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T21:35:24Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T19:38:07Z }
 ---
 
 # The problem
@@ -183,9 +183,10 @@ camera zoom can fix that.
 While focused, every body position is computed relative to the focused body,
 which sits at `(0,0,0)`. The camera keeps the player's yaw and pitch and orbits
 that origin at **four radii** (clamped to the orbit range), so the disc fills
-about half the view and the atmosphere has room at the limb. The ship marker,
-the route line, and the orbit lines belong to the ship frame; they are hidden
-until the focus ends. `Space` returns the origin to the ship and lands on its
+about half the view and the atmosphere has room at the limb. The ship marker
+and the route line belong to the ship frame; they are hidden until the focus
+ends. The orbit lines stay: they are sampled in the same focused origin, so
+they mark where each body's ellipse runs past the framed planet. `Space` returns the origin to the ship and lands on its
 home view. The switch is a cut rather than a continuous camera move, because
 there is no continuous path across the precision gap.
 

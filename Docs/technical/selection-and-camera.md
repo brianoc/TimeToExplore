@@ -4,7 +4,7 @@ title: Selection and camera focus
 description: How the game opens on an Earth–Moon shot, how clicking a body opens its details screen, and how the one orbit camera flies to it, zooms toward the pointer, frames a plotted route, and takes the flight chase pose.
 tags: [technical, ui, interaction, camera, unity]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T13:12:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T19:38:07Z }
 ---
 
 # Why selection exists
@@ -260,7 +260,8 @@ starts at the wider of the current orbit distance and four radii, then eases to
 the four-radius frame. The player's yaw and pitch are kept, so the body is
 centred and the camera can be orbited and zoomed around it. `Space` leaves the
 focus and lands on the ship's home view; a jump, route frame or reset also
-leaves it. The ship marker, route line and orbit lines are hidden while focused.
+leaves it. The ship marker and route line are hidden while focused; the orbit
+lines stay, drawn from the focused origin like every other body position.
 A running flight owns the camera, so `F` is refused while it flies; `J` is still
 the debug jump that moves the ship.
 

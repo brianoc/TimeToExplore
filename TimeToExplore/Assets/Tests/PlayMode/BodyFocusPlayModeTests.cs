@@ -97,6 +97,31 @@ namespace TimeToExplore.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator FocusKeepsTheOrbitLinesDrawn()
+        {
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            Assert.That(mars, Is.Not.Null);
+
+            _bootstrap.Select(mars);
+            _bootstrap.FocusSelected();
+            for (int i = 0; i < 90; i++) yield return null;
+
+            Assert.That(_bootstrap.Rig.IsFocused, Is.True);
+
+            Transform orbits = _bootstrap.Renderer.transform.Find("Orbits");
+            Assert.That(orbits, Is.Not.Null, "the renderer keeps one orbit root");
+
+            Transform marsOrbit = orbits.Find("Mars Orbit");
+            Assert.That(marsOrbit, Is.Not.Null, "Mars has an orbit line");
+            LineRenderer line = marsOrbit.GetComponent<LineRenderer>();
+            Assert.That(line, Is.Not.Null);
+            Assert.That(line.enabled, Is.True,
+                "the focused frame keeps the orbit lines, as in the ship view");
+            Assert.That(line.positionCount, Is.GreaterThan(1),
+                "the orbit still carries its clipped ellipse");
+        }
+
+        [UnityTest]
         public IEnumerator SpaceReturnsTheOriginToTheShip()
         {
             BodyRuntime mars = _bootstrap.Model.Get("mars");

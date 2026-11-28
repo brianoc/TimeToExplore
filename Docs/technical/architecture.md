@@ -4,7 +4,7 @@ title: Architecture
 description: How the Unity prototype is structured, from catalogue load to render frame.
 tags: [technical, unity, architecture]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T10:00:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T19:38:07Z }
 ---
 
 # Shape of the prototype
@@ -398,7 +398,7 @@ Unity's own skybox path rather than a forward pass; the full design is in
 Orbit lines sample the Kepler ellipse once per frame in the body's element frame,
 transform to the parent's frame, add the parent's current position, and then
 convert to render-origin-relative coordinates; the origin is the ship, except
-while `F` frames a body, when the orbit lines are hidden. Every orbit line takes its width
+while `F` frames a body, when it is that body and the lines stay drawn. Every orbit line takes its width
 from `LineWidth`, which converts the shared 3 px apparent width to render units
 at the camera distance and the viewport's FOV and height. Each vertex then gets
 its own width bounded to the 2 px distance floor at the far end and to the

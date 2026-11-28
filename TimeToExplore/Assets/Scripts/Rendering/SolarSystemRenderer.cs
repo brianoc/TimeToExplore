@@ -19,12 +19,6 @@ namespace TimeToExplore.Rendering
         public bool ShowOrbits = true;
         public bool ShowMoonOrbits = true;
 
-        /// <summary>
-        /// True while the camera is inspecting a body. Orbit lines belong to
-        /// the ship frame and would cross the focused view, so they stay off.
-        /// </summary>
-        public bool FocusMode;
-
         private readonly Dictionary<string, BodyView> _views = new Dictionary<string, BodyView>();
         private readonly List<OrbitLine> _planetOrbits = new List<OrbitLine>();
         private readonly List<OrbitLine> _moonOrbits = new List<OrbitLine>();
@@ -137,7 +131,7 @@ namespace TimeToExplore.Rendering
             foreach (OrbitLine orbit in _planetOrbits)
             {
                 if (orbit == null) continue;
-                orbit.Refresh(originM, _camera, UnitsPerMeter, ShowOrbits && !FocusMode,
+                orbit.Refresh(originM, _camera, UnitsPerMeter, ShowOrbits,
                     lineWidth, LineWidth.Pixels, lineDepth);
             }
 
@@ -145,7 +139,7 @@ namespace TimeToExplore.Rendering
             {
                 if (orbit == null) continue;
                 orbit.Refresh(originM, _camera, UnitsPerMeter,
-                    ShowOrbits && ShowMoonOrbits && !FocusMode, lineWidth, LineWidth.Pixels, lineDepth);
+                    ShowOrbits && ShowMoonOrbits, lineWidth, LineWidth.Pixels, lineDepth);
             }
         }
     }
