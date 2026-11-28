@@ -4,7 +4,7 @@ title: Working agreement
 description: The rules that apply in every session, and where work happens.
 tags: [process, agents, git, worktrees, documentation, testing, handoff, review]
 status: active
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:24:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T23:20:00Z }
 ---
 
 # Working agreement
@@ -22,7 +22,7 @@ generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:24:00Z }
    so report the command and its result instead.
 3. **Add tests for every new feature or piece of work.** Extend the Unity
    EditMode or PlayMode suite (or `tools/validate_catalogue.py`), then run the
-   narrowest gate that covers the change (`tools/check.sh --changed`). A small
+   gate that covers the change (`tools/check.sh --changed`). A small
    branch merges on that gate. A bare `tools/check.sh` is for a substantial
    merge — planner maths, the scene, the assembly layout, or a change across
    areas — not for every merge.
@@ -59,9 +59,10 @@ generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:24:00Z }
    and its gate is green, dispatch a **reviewer sub-agent with fresh context**
    to read the staged diff. It finds; it does not edit. Resolve each finding —
    fixed, declined with a reason, or deferred to a named follow-up. A fix that
-   changes behaviour, a test, or a doc claim re-runs its gate and goes back to
-   the reviewer on the new diff. Fold the fixes into the same commit and record
-   the outcome as a `Review:` line in the message. Only a merge of already-reviewed commits and
+   changes behaviour, a test, or a doc claim re-runs the narrowest gate that
+   covers it and goes back to the reviewer on the new diff. Fold the fixes into
+   the same commit and record the outcome as a `Review:` line in the message.
+   Only a merge of already-reviewed commits and
    a revert are exempt. The caretaker in rule 7 checks for that line before the
    next step starts. Details: [Code review](/technical/code-review.md).
 
