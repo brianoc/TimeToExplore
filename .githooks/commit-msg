@@ -1,0 +1,29 @@
+#!/bin/sh
+# Working agreement rule 8: every non-merge commit carries a Review: line.
+# Installed by tools/install_git_hooks.sh; see Docs/technical/code-review.md.
+
+msg_file="$1"
+
+# A merge of already-reviewed commits needs no second review. git creates every
+# merge with MERGE_HEAD set, so a "Merge ..." subject on its own does not
+# qualify: that is an ordinary commit that happens to be called a merge.
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+    exit 0
+fi
+
+if grep -Eq '^Review: .+' "$msg_file"; then
+    exit 0
+fi
+
+cat >&2 <<'EOF'
+Commit refused: no Review: line (working agreement rule 8).
+
+Stage the change, have a fresh-context reviewer read the staged diff, resolve
+each finding, then record the outcome in the message:
+
+  Review: no findings
+  Review: 4 findings — 3 fixed; 1 declined (why)
+
+See Docs/technical/code-review.md. A merge or a revert needs no line.
+EOF
+exit 1

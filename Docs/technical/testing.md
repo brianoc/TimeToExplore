@@ -4,7 +4,7 @@ title: Testing and verification
 description: The automated checks agents and humans run before calling work done.
 tags: [technical, testing, unity, verification]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T19:51:20Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:09:00Z }
 ---
 
 # One command
@@ -44,7 +44,7 @@ for the numbers and the warm-up rule.
 | Sky generator | `tools/generate_skybox.py --out …` | The committed `milky_way.png` is pixel-identical to a fresh generation |
 | Bright-star generator | `tools/generate_bright_stars.py --out …` | The committed `bright_stars.json` is byte-identical to a fresh generation |
 | Planet icons | `tools/generate_planet_icons.py --check` | Every committed icon is pixel-identical to a fresh render, and each `.meta` carries the GUID the generator emits |
-| Tooling | `tools/test_unity_guard.py` | The guard stops a stuck run and passes through a real exit code |
+| Tooling | `tools/test_*.py` | The guard stops a stuck run and passes through a real exit code; the commit hook refuses an unreviewed commit and accepts both merge forms |
 | Runtime (EditMode) | Unity EditMode suite | Kepler maths, catalogue loading, model propagation, clock, the scene's frame loop |
 | Player loop (PlayMode) | Unity PlayMode suite | The runtime-built bootstrap, renderer, trajectory line, and HUD through Unity's own frames |
 

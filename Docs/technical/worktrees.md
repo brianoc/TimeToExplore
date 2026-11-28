@@ -4,7 +4,7 @@ title: Working in a worktree
 description: "Rule 1 in practice: one agent, one branch, one worktree, with setup, verification, merge hotspots, and cleanup."
 tags: [technical, process, git, worktrees, agents]
 status: active
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T19:24:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:09:00Z }
 ---
 
 # Working in a worktree
@@ -46,6 +46,17 @@ ln -s ~/Personal/TimeToExplore/.venv .venv
 `.gitignore` covers `.venv` (a symlink is not matched by the older `.venv/`
 pattern). One shared venv means a `pip install` for one branch changes it for
 every worktree; that is the trade for not duplicating 62 MB per agent.
+
+Then install the committed git hooks, once per clone:
+
+```bash
+tools/install_git_hooks.sh
+```
+
+It sets `core.hooksPath` to `.githooks`, and git shares that setting with every
+worktree, so one run covers them all. The `commit-msg` hook refuses a non-merge
+commit without the `Review:` line that [Code review](/technical/code-review.md)
+requires.
 
 ## Verifying
 
