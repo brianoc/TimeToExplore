@@ -44,10 +44,14 @@ lit sphere: the portrait has to be shaded per pixel, not drawn as paths.
 5. **`cairosvg` leaves the toolchain.** The renderer is numpy and Pillow, which
    the tooling virtualenv already had. The fast gate no longer needs Cairo, and
    the art is one coherent procedural pipeline instead of paths over raster.
-6. **Saturn's ring is drawn in the same pass.** It is computed in the tilted
-   ring plane, clipped to the dark well, with the far half hidden behind the
-   globe and the near half in front, so the icon keeps the silhouette that
-   makes Saturn Saturn.
+6. **Saturn's ring is a flat sheet of bands, drawn in the same pass.** It is
+   computed in the tilted ring plane and clipped to the dark well, with the far
+   half hidden behind the globe and the near half in front. Its radius carries
+   a density profile — C ring, B ring, Cassini division, A ring — and that
+   density is brightness over the dark well and transparency over the globe. A
+   shaded round cross-section, the first attempt, reads as a wire hoop at 36 px;
+   the bands with their gaps are what the eye recognises as Saturn. The globe
+   is drawn at half the other icons' size so the ring has room.
 7. **The sprites are still two layers.** One shared ring, one disc per body,
    both 256 px PNGs, both mip-mapped and uncompressed. Everything in ADR-028
    about sprite format, GUIDs, the fast gate, and the text-label fallback

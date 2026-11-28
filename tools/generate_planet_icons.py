@@ -120,8 +120,8 @@ DESIGNS = {
     "earth": Design("earth_albedo.jpg", 10, 12, 15, (0.35, 0.56, 1.0), 1.18, 1.02),
     "mars": Design("mars_albedo.jpg", 300, 8, 12, (0.85, 0.52, 0.34), 1.10, 1.04),
     "jupiter": Design("jupiter_albedo.jpg", 310, -20, 0, (0.90, 0.82, 0.68), 1.15, 1.05),
-    "saturn": Design("saturn_albedo.jpg", 120, 5, 0, (0.90, 0.84, 0.70), 1.15, 1.06,
-                     globe_radius=82.0),
+    "saturn": Design("saturn_albedo.jpg", 120, 5, 0, (0.90, 0.84, 0.70), 1.25, 0.94,
+                     globe_radius=46.0),
     "uranus": Design("uranus_albedo.jpg", 90, 0, 0, (0.55, 0.85, 0.90), 1.35, 1.02),
     "neptune": Design("neptune_albedo.jpg", 90, -5, 0, (0.40, 0.60, 1.00), 1.35, 1.06),
 }
@@ -347,12 +347,13 @@ def render_disc(body_id: str, size: int) -> np.ndarray:
         mask = inside & (r <= design.globe_radius + 0.6)
         rgb = np.where(mask[..., None], globe, rgb)
 
-    if body_id == "saturn":
-        rgb = render_saturn_ring(rgb, dx, dy)
-
-    # Shade the limb of the disc itself, then the hairline.
+    # Shade the limb of the disc itself, then lay Saturn's ring on top of the
+    # shade so the ring is not dimmed as if it were part of the globe.
     limb = smoothstep(ART_RADIUS * 0.55, ART_RADIUS, r)
     rgb = rgb * (1.0 - 0.22 * limb)[..., None]
+
+    if body_id == "saturn":
+        rgb = render_saturn_ring(rgb, dx, dy)
 
     hairline = np.exp(-((r - (DISC_RADIUS - 1.4)) / 0.9) ** 2) * 0.55
     rgb = np.clip(rgb + hairline[..., None] * np.array([0.85, 0.70, 0.35]), 0, 1)
@@ -361,36 +362,86 @@ def render_disc(body_id: str, size: int) -> np.ndarray:
     return rgba
 
 
+# Saturn's ring plane. The globe is drawn small so the ring has room: its
+# outer edge stops short of the disc's hairline, and its inner edge sits a
+# little outside the globe, as the real C ring's inner edge does.
+SATURN_RING_INNER = 52.0
+SATURN_RING_OUTER = 90.0
+# The plane is opened about 20 degrees to the line of sight; that is the angle
+# whose sine flattens the circle into an ellipse. The tilt is a separate
+# rotation of the major axis in the image.
+SATURN_RING_OPENING = np.radians(20.0)
+SATURN_RING_FLATTEN = np.sin(SATURN_RING_OPENING)
+SATURN_RING_TILT = np.radians(-16.0)
+
+
+def ring_slab(u: np.ndarray, low: float, high: float, feather: float = 0.015):
+    """A soft-edged slab of the ring plane between two normalised radii."""
+    return smoothstep(low - feather, low + feather, u) * smoothstep(
+        high + feather, high - feather, u)
+
+
+def saturn_ring_density(u: np.ndarray) -> np.ndarray:
+    """How thick the ring is at a normalised radius `u`.
+
+    `u` runs from 0 at the inner edge to 1 at the outer. The profile is the
+    three rings a 36 px icon can carry: a faint C ring, the wide bright B
+    ring, the Cassini division, and the A ring with the thin Encke gap near
+    its outer edge. The gaps go to zero, so a downsample keeps a dip instead
+    of blurring the bands into one pale plate.
+    """
+    c = 0.34 * ring_slab(u, 0.00, 0.22)
+    b = 1.00 * ring_slab(u, 0.22, 0.50)
+    a = 0.94 * ring_slab(u, 0.74, 0.97)
+    a = a * (1.0 - 0.75 * ring_slab(u, 0.855, 0.885, 0.006))
+    return np.clip(c + b + a, 0.0, 1.0)
+
+
 def render_saturn_ring(rgb: np.ndarray, dx: np.ndarray, dy: np.ndarray) -> np.ndarray:
-    """Saturn needs a plane: the far half goes behind the globe, the near half in front."""
-    tilt = np.radians(-16.0)
-    px = dx * np.cos(tilt) + dy * np.sin(tilt)
-    py = -dx * np.sin(tilt) + dy * np.cos(tilt)
-    e = np.sqrt((px / 94.0) ** 2 + (py / 20.0) ** 2)
+    """Saturn's rings as a flat sheet of concentric bands.
 
-    # Two bands with the Cassini gap between them, each edge softened by a
-    # couple of pixels so the ring reads at 36 px.
-    inner = smoothstep(0.64, 0.70, e) * smoothstep(0.82, 0.78, e)
-    outer = smoothstep(0.86, 0.90, e) * smoothstep(1.05, 0.99, e)
-    band = np.clip(inner * 0.8 + outer, 0, 1)
+    The plane is foreshortened into an ellipse; the far half passes behind the
+    globe, so only the part beyond the limb shows, and the near half lies
+    across the globe. The bands are a radial density profile, not a shaded
+    cross-section: a rounded tube reads as a wire hoop at HUD size, while a
+    flat sheet cut by the Cassini division reads as a ring system.
+    """
+    cos_t = np.cos(SATURN_RING_TILT)
+    sin_t = np.sin(SATURN_RING_TILT)
+    px = dx * cos_t + dy * sin_t
+    py = -dx * sin_t + dy * cos_t
 
-    # The outer band is the bright one; the inner band sits deeper in shadow.
-    tone = 0.72 + 0.28 * smoothstep(0.70, 1.0, e)
-    ring = np.array([0.84, 0.76, 0.56]) * tone[..., None]
-    # Rounded cross-section, so the ring is not a flat ribbon.
-    ring = ring * (0.82 + 0.18 * np.sin(np.pi * np.clip((e - 0.86) / 0.19, 0, 1)))[..., None]
+    e = np.hypot(px, py / SATURN_RING_FLATTEN) / SATURN_RING_OUTER
+    inner = SATURN_RING_INNER / SATURN_RING_OUTER
+    u = np.clip((e - inner) / (1.0 - inner), 0.0, 1.0)
+    annulus = smoothstep(inner - 0.01, inner + 0.002, e) * smoothstep(
+        1.0, 1.0 - 0.02, e)
+    density = saturn_ring_density(u) * annulus
+
+    # The C ring is grey and dim, the B ring icy and bright, the A ring a
+    # little duller. Fine ringlets give the sprite texture; at 36 px they
+    # average out.
+    tone = 0.55 + 0.45 * ring_slab(u, 0.20, 1.0)
+    tone = tone * (1.0 - 0.05 * ring_slab(u, 0.66, 1.0))
+    ringlets = 1.0 + 0.05 * np.sin(u * 44.0)
+    ice = np.array([0.94, 0.92, 0.84])
+    colour = ice * (tone * ringlets)[..., None]
+
+    # The far half is a touch dimmer, which separates the two sides without
+    # pretending the ring changes colour.
+    near = py >= 0
+    colour = colour * np.where(near, 1.0, 0.86)[..., None]
 
     # The ring is part of the disc sprite, so it must stay inside the dark well
     # and must never reach the shared ring's band.
     inside_disc = smoothstep(DISC_RADIUS + 0.5, DISC_RADIUS - 2.0, np.hypot(dx, dy))
     in_globe = np.hypot(dx, dy) <= DESIGNS["saturn"].globe_radius
-    behind = band * np.where(py < 0, 1.0, 0.0) * (1.0 - in_globe) * inside_disc
-    front = band * np.where(py >= 0, 1.0, 0.0) * inside_disc
+    hidden = np.where(near, 0.0, 1.0) * in_globe
 
-    out = rgb * (1.0 - behind[..., None]) + ring * behind[..., None]
-    # The near half is lit from the same upper-left, and it is opaque.
-    out = out * (1.0 - front[..., None] * 0.92) + ring * (front * 0.92)[..., None]
-    return out
+    # Density is both brightness over the dark backing and transparency over
+    # the globe, so the thin C ring lets the planet show through.
+    alpha = (density * inside_disc * (1.0 - hidden))[..., None]
+    return rgb * (1.0 - alpha) + colour * alpha
 
 
 def _downsample(rgba: np.ndarray) -> np.ndarray:
@@ -562,6 +613,27 @@ def meta_guid(stem: str) -> str:
     return hashlib.md5((META_NAMESPACE + stem).encode("utf-8")).hexdigest()
 
 
+def write_meta(path: str, guid: str, template: str, marker: str) -> bool:
+    """Write a meta file unless a sound one with the right GUID is already there.
+
+    Unity rewrites these files on import and adds tables and importer fields
+    the template does not carry, so an existing correct meta is left exactly as
+    Unity left it. A meta is only kept when it carries the right GUID *and* the
+    marker this template always writes: a truncated or wrong-importer file that
+    happens to still hold the GUID is repaired instead of trusted.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+            if f"guid: {guid}" in text and marker in text:
+                return False
+    except FileNotFoundError:
+        pass
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(template.format(guid=guid))
+    return True
+
+
 # --- Verification and output ------------------------------------------------
 
 
@@ -688,13 +760,12 @@ def main(argv=None) -> int:
     for stem, data in images.items():
         with open(os.path.join(args.out, stem + ".png"), "wb") as handle:
             handle.write(data)
-        with open(os.path.join(args.out, stem + ".png.meta"), "w", encoding="utf-8") as handle:
-            handle.write(SPRITE_META.format(guid=meta_guid(stem)))
+        write_meta(os.path.join(args.out, stem + ".png.meta"), meta_guid(stem),
+                   SPRITE_META, "TextureImporter:")
 
     folder_meta_path = os.path.join(os.path.dirname(os.path.abspath(args.out)),
                                     os.path.basename(os.path.abspath(args.out)) + ".meta")
-    with open(folder_meta_path, "w", encoding="utf-8") as handle:
-        handle.write(FOLDER_META.format(guid=meta_guid("folder")))
+    write_meta(folder_meta_path, meta_guid("folder"), FOLDER_META, "folderAsset: yes")
 
     if args.sheet:
         contact_sheet(images).save(args.sheet)
