@@ -1,16 +1,16 @@
 ---
 type: Architecture
 title: Planet icons
-description: The gold medallion each planet wears on the HUD, the shared ring and per-body disc, and why the art is drawn in Python and rasterised to PNG sprites rather than shipped as SVG.
-tags: [technical, ui, hud, icons, art, sprites, pipeline]
+description: The brass medallion each planet wears on the HUD, the shared ring and per-body portrait, and how the portraits are rendered from the game's own albedo maps and stylised into 256 px sprites.
+tags: [technical, ui, hud, icons, art, sprites, pipeline, albedo]
 status: active
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T13:05:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T14:10:00Z }
 ---
 
 # What they are
 
-The Sun and the eight planets wear a gold medallion above their marker: a
-metallic ring around a flat, stylised drawing of the body. The icon is HUD
+The Sun and the eight planets wear a brass medallion above their marker: a
+polished metal ring around a small portrait of the body. The icon is HUD
 decoration on top of the orrery, not a replacement for the planet. The real
 sphere is still drawn underneath, and pressing `F` still frames it.
 
@@ -36,48 +36,76 @@ copies of one drawing would drift the first time somebody nudged a highlight.
 
 | Layer | Sprite | Content |
 |---|---|---|
-| Disc | `Icons/planet_<id>` | Dark backing, the body's art, sphere shading, a thin gold hairline |
-| Ring | `Icons/planet_ring` | The metallic gold torus, transparent elsewhere |
+| Disc | `Icons/planet_<id>` | Dark well, the body's portrait, limb shading, a gold hairline, and Saturn's ring |
+| Ring | `Icons/planet_ring` | The polished brass torus, transparent elsewhere |
 
-The disc carries its own dark backing and hairline, so it still reads as a
+The disc carries its own dark well and hairline, so it still reads as a
 medallion if the ring fails to load.
 
-# The suite
+# The portrait
 
-| Body | Drawing |
+A portrait is a **lit sphere rendered from the game's own albedo map** — the
+same 2048 × 1024 JPEG the body samples at arrival
+([Planet appearance](/technical/planet-appearance.md)). The generator projects
+it onto a sphere at four times the sprite size, samples it bilinearly with
+longitude wrap, and shades it with the same `ambient + (1 − ambient)·N·L` form
+as `TimeToExplore/BodyLit`, with a limb falloff and a thin atmosphere rim in
+the catalogue's own atmosphere colour.
+
+Each body shows a chosen face, so the icon is recognisable rather than merely
+accurate:
+
+| Body | Face and grade |
 |---|---|
-| Sun | White-gold core to deep orange limb |
-| Mercury | Grey, darker craters |
-| Venus | Cream, pale cloud bands |
-| Earth | Blue ocean, green continents, thin white cloud |
-| Mars | Rust, dark regions, a white polar cap |
-| Jupiter | Cream and tan bands, the red spot |
-| Saturn | A smaller globe with the ring passing behind and in front |
-| Uranus | Pale cyan, faint bands |
-| Neptune | Deep blue, darker bands, a dark spot |
+| Sun | Its own light: white-gold core to deep orange limb, no sphere map |
+| Mercury | Heavily cratered hemisphere, lifted 12% for legibility |
+| Venus | Cream cloud deck, desaturated so it does not read as brown |
+| Earth | Africa and Europe, the Atlantic at the limb, a blue haze rim |
+| Mars | Valles Marineris across the disc, rust atmosphere |
+| Jupiter | The red spot near the middle, bands curving to both limbs |
+| Saturn | A smaller globe with the ring plane drawn through it |
+| Uranus | Pale cyan, saturation lifted to separate it from Neptune |
+| Neptune | Deep blue with the darker band and a bright hood |
 
-The art is deliberately flat and simple. At 36 px, curvature, texture, and
-detail disappear; colour, silhouette, and one strong feature survive. Saturn's
-ring is the clearest example: the planet is drawn smaller than the others so
-the ring has room to read.
+The grade is applied **after** the lighting, not instead of it: a saturation
+lift, a 6% contrast lift, and a 14-level posterise blended half-and-half. That
+flattens the map's noise into readable bands at 36 px without turning the
+planet into a cartoon. Colour, silhouette, and one strong feature are what
+survive; Saturn's ring is the clearest example, so its globe is drawn smaller
+than the others to give the ring room.
 
-# Why PNG, not SVG
+# The brass ring
 
-Unity has no native SVG importer. The old
-`com.unity.vectorgraphics` package is deprecated and will not reliably
-tessellate the gradients these icons use, and it would add a runtime
+The ring is procedural metal, not a gradient stroke. For each pixel it
+computes the angle round the circle and the position across the band, then:
+
+* a broad warm reflection and a hard specular, both tied to the angle, so the
+  highlight stays where the geometry puts it;
+* a round torus cross-section, so the middle of the band carries the
+  reflection and the edges turn away and darken;
+* a narrow specular line where the rounded surface faces the light;
+* machined bevels — a dark rim and a bright catch at both edges;
+* a soft shadow just outside the torus, which grounds it on the backing.
+
+The highlight is yellow-white and the opposite side is a deep saturated
+bronze. That contrast, rather than any single colour, is what tells the eye it
+is polished metal.
+
+# Why PNG, and why not SVG
+
+Unity has no native SVG importer. The old `com.unity.vectorgraphics` package is
+deprecated and will not reliably tessellate, and it would add a runtime
 tessellation cost for a 36 px HUD element. A PNG sprite is cheaper, sharper at
 this size, and needs nothing in the build.
 
-SVG is still the right **authoring** shape — the art is circles, arcs, paths,
-and gradients — so the generator composes the drawing as SVG and rasterises it.
-The Python module is the master; an SVG is an export you can open and inspect,
-not a file the game reads.
+The art is no longer vector at all. A lit sphere is a per-pixel computation,
+so the first pass's SVG drawings were replaced by a numpy renderer
+([ADR-029](/decisions/adr-029-planet-icon-portraits.md)). The Python module is
+the master; there is no intermediate vector file.
 
 ```bash
 python3 tools/generate_planet_icons.py                    # write the sprites
 python3 tools/generate_planet_icons.py --check            # verify, write nothing
-python3 tools/generate_planet_icons.py --svg out/         # also export the SVGs
 python3 tools/generate_planet_icons.py --sheet out/sheet.png
 ```
 
@@ -86,10 +114,10 @@ committed PNG, and compares each `.meta` GUID with the one the generator emits.
 `tools/check.sh` runs it in the fast gates, so a sprite that drifts from the
 drawing fails the build before Unity starts. The tooling test
 `test_generate_planet_icons.py` separately proves the ring band is
-pixel-identical on every icon.
+pixel-identical on every icon, and that every catalogued planet has a design.
 
-It needs `cairosvg` and Pillow. The shared `.venv` has both:
-`uv pip install --python .venv/bin/python cairosvg`.
+It needs **numpy and Pillow only**, both already in the shared `.venv`. There
+is no Cairo dependency and no SVG step.
 
 # Sprites and import settings
 
@@ -108,14 +136,21 @@ Single sprites, mip-mapped, uncompressed, FullRect, alpha is transparency. Keep
 the meta beside its PNG; a sprite imported as a plain texture loads as `null`
 and the HUD falls back to the text label with one warning per body.
 
+The icon is supersampled 4× and filtered down in **premultiplied alpha**, then
+stored straight with transparent texels blacked out, so the brass edge and the
+limb stay clean in the mip chain instead of picking up a halo.
+
 The texture is sRGB. The HUD needs no conversion: `UI/Default` converts the
 vertex colour in a linear project, exactly as it does for the rest of the
 palette ([ADR-021](/decisions/adr-021-linear-colour-space.md)).
 
+The portraits are a **derivative work** of the CC BY 4.0 albedo maps, and
+`Assets/Resources/Planets/ATTRIBUTION.md` says so.
+
 # Adding or changing a body
 
-1. Add a function to `DESIGNS` in `tools/generate_planet_icons.py`, add its id
-   to `ORDER` and `LABELS`, and give it a line in the table above.
+1. Add a `Design` to `DESIGNS` in `tools/generate_planet_icons.py`, add its id
+   to `ORDER` and `LABELS`, and give it a line in the portrait table above.
 2. Run the generator without `--check` to write the sprite and its meta.
 3. Run the tooling tests and `tools/check.sh --fast`.
 4. `BodyIconsTests` fails if a catalogued star or planet has no sprite, so the

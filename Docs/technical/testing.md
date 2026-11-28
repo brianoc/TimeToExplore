@@ -72,9 +72,8 @@ launch.
 
 It picks the editor named in `ProjectVersion.txt`; override with `UNITY_BIN`.
 Python defaults to `.venv/bin/python`, then `python3`; override with `PYTHON`.
-The fast gates need PyYAML, numpy, Pillow, and cairosvg in that interpreter;
-cairosvg is the planet-icon renderer and needs the system Cairo library too
-(`uv pip install --python .venv/bin/python cairosvg`).
+The fast gates need PyYAML, numpy, and Pillow in that interpreter. The planet
+icons are rendered with numpy and Pillow, so no extra package is required.
 
 The Unity suite runs in `.cache/test-project`, not in a throwaway copy. `Assets`
 is a symlink to the real folder, `Packages` and `ProjectSettings` are refreshed
