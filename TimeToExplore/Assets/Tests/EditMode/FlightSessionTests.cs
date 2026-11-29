@@ -2007,13 +2007,15 @@ namespace TimeToExplore.Tests.EditMode
                 "the plot publishes the start trip, not the window minimum");
 
             // The plot offers the comparison rows but builds none of them, and
-            // the powered row sits between the cheapest row and the window.
-            Assert.That(_session.RouteOptions.Count, Is.EqualTo(4),
-                "fastest, cheapest, powered, next window");
+            // the powered and sprint rows sit between the cheapest row and the
+            // window, in that order.
+            Assert.That(_session.RouteOptions.Count, Is.EqualTo(5),
+                "fastest, cheapest, powered, sprint, next window");
             Assert.That(_session.RouteOptions[0].Kind, Is.EqualTo(RouteKind.Fastest));
             Assert.That(_session.RouteOptions[1].Kind, Is.EqualTo(RouteKind.Cheapest));
             Assert.That(_session.RouteOptions[2].Kind, Is.EqualTo(RouteKind.Powered));
-            Assert.That(_session.RouteOptions[3].Kind, Is.EqualTo(RouteKind.NextWindow));
+            Assert.That(_session.RouteOptions[3].Kind, Is.EqualTo(RouteKind.Sprint));
+            Assert.That(_session.RouteOptions[4].Kind, Is.EqualTo(RouteKind.NextWindow));
 
             RouteOption powered = Route(RouteKind.Powered);
             Assert.That(powered.IsBuilt, Is.False, "the plot builds no powered plan");
@@ -2021,6 +2023,14 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(powered.Refusal, Is.EqualTo(CoastRefusal.None));
             Assert.That(double.IsNaN(powered.NextWindowJulianDate), Is.True);
             Assert.That(powered.Candidate.Family, Is.EqualTo(RouteFamily.Powered));
+
+            RouteOption sprint = Route(RouteKind.Sprint);
+            Assert.That(sprint.Label, Is.EqualTo("Sprint"));
+            Assert.That(sprint.IsBuilt, Is.False, "the plot builds no sprint plan");
+            Assert.That(sprint.IsSelectable, Is.True);
+            Assert.That(sprint.Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(double.IsNaN(sprint.NextWindowJulianDate), Is.True);
+            Assert.That(sprint.Candidate.Family, Is.EqualTo(RouteFamily.Sprint));
             Assert.That(Route(RouteKind.Cheapest).IsBuilt, Is.False);
             Assert.That(_session.RouteBuilds, Is.Zero,
                 "the plot leaves every comparison row for a selection");
@@ -2125,6 +2135,140 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(_session.PreviewMinimumSeconds, Is.EqualTo(minimum),
                 "the slider's window belongs to the target, not to the row");
             Assert.That(_session.PreviewMaximumSeconds, Is.EqualTo(maximum));
+        }
+
+        /// <summary>
+        /// Selecting the sprint row publishes the nav computer's **minimum**, the
+        /// full-blast zero-coast crossing the window already solved — not the
+        /// start trip the fastest row shows. There is no build and no duration:
+        /// the plan's time is the crossing's output, so the row is keyed by its
+        /// family alone and fills no retime slot.
+        /// Measured at the epoch, Gateway → Mars at 0.3 g is **6.66965 d /
+        /// 1,538,095 m/s** in seven arcs, against the 8.55319 d start trip the
+        /// plot publishes.
+        /// </summary>
+        [Test]
+        public void SelectingTheSprintRoutePublishesTheWindowMinimumWithoutABuild()
+        {
+            TrajectoryPlan plot = _session.Plot("mars", _epoch);
+            RouteOption sprint = Route(RouteKind.Sprint);
+            double minimum = _session.PreviewMinimumSeconds;
+            double maximum = _session.PreviewMaximumSeconds;
+            int builds = _session.RouteBuilds;
+
+            Assert.That(sprint, Is.Not.Null, "the sprint row is offered by the plot");
+            Assert.That(sprint.Label, Is.EqualTo("Sprint"));
+            Assert.That(sprint.IsBuilt, Is.False, "the plot builds no sprint plan");
+            Assert.That(sprint.IsSelectable, Is.True);
+            Assert.That(sprint.Candidate.Family, Is.EqualTo(RouteFamily.Sprint));
+
+            Assert.That(_session.SelectRoute(RouteKind.Sprint), Is.True);
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Sprint));
+            Assert.That(_session.IsRoutePending, Is.False,
+                "the window's minimum is already solved, so nothing is building");
+
+            TrajectoryPlan plan = _session.Preview;
+
+            TestContext.WriteLine($"sprint {plan.FlightTimeDays:F5} d, " +
+                $"{plan.DeltaVMps / 1000.0:F1} km/s, plot " +
+                $"{plot.FlightTimeDays:F5} d, minimum " +
+                $"{minimum / JulianDate.SecondsPerDay:F5} d");
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(6.66965).Within(0.01),
+                "the nav minimum's own time");
+            Assert.That(plan.DeltaVMps, Is.EqualTo(1_538_095.0).Within(5_000.0),
+                "the measured 0.3 g full-blast crossing");
+            Assert.That(plan.FlightTimeSeconds, Is.EqualTo(minimum).Within(1e-6),
+                "the sprint is the slider's left end, the nav minimum");
+            Assert.That(plan.FlightTimeSeconds, Is.LessThan(plot.FlightTimeSeconds),
+                "faster than the start trip the fastest row publishes");
+            Assert.That(plan.Arcs.Any(arc =>
+                    arc.Phase == FlightPhase.Cruise && arc.IsFiniteBurn),
+                Is.True, "the full-blast crossing accelerates");
+            Assert.That(_session.Preview, Is.SameAs(plan));
+            Assert.That(sprint.Plan, Is.SameAs(plan), "the row carries its plan");
+            Assert.That(_session.RouteBuilds, Is.EqualTo(builds),
+                "the sprint selection builds nothing");
+            Assert.That(_session.PreviewMinimumSeconds, Is.EqualTo(minimum),
+                "the slider's window belongs to the target, not to the row");
+            Assert.That(_session.PreviewMaximumSeconds, Is.EqualTo(maximum));
+            Assert.That(_session.HasCachedPlanFor(sprint.Candidate,
+                    plan.FlightTimeSeconds), Is.False,
+                "a sprint is keyed by its family, not by a duration");
+        }
+
+        /// <summary>
+        /// A slider retime on a sprint selection ignores the requested duration
+        /// and rebuilds the nav minimum: the row is defined by the minimum, so
+        /// the handle moves but the trip does not. Nothing is cached under the
+        /// asked duration, because no such plan exists.
+        /// </summary>
+        [Test]
+        public void ASprintRetimeIgnoresTheDurationAndKeepsTheMinimum()
+        {
+            _session.Plot("mars", _epoch);
+            Assert.That(_session.SelectRoute(RouteKind.Sprint), Is.True);
+            TrajectoryPlan sprint = _session.Preview;
+            RouteOption row = Route(RouteKind.Sprint);
+            double asked = _session.PreviewMinimumSeconds
+                           + (_session.PreviewMaximumSeconds
+                              - _session.PreviewMinimumSeconds) / 10.0;
+
+            TrajectoryPlan retimed = _session.SetPreviewDuration(asked);
+
+            Assert.That(retimed, Is.Not.SameAs(sprint),
+                "the retime rebuilds rather than returning the cache entry");
+            Assert.That(retimed.FlightTimeSeconds,
+                Is.EqualTo(sprint.FlightTimeSeconds).Within(1.0),
+                "the minimum is the answer, not the asked duration");
+            Assert.That(retimed.DeltaVMps, Is.EqualTo(sprint.DeltaVMps).Within(1.0));
+            Assert.That(_session.Preview, Is.SameAs(retimed));
+            Assert.That(_session.HasCachedPlanFor(row.Candidate, asked), Is.False,
+                "the sprint fills no duration slot");
+        }
+
+        /// <summary>
+        /// The slider's async path on a sprint selection: `RequestPreviewDuration`
+        /// queues the family's minimum on the worker, and the finished plan
+        /// publishes through `TryApplyCompletedRetime` even though its flight time
+        /// is not the asked duration. Nothing lands in the duration-keyed retime
+        /// cache, because a sprint has no such slot.
+        /// </summary>
+        [Test]
+        public void ASprintRetimeThroughTheWorkerPublishesTheNavMinimum()
+        {
+            _session.Plot("mars", _epoch);
+            Assert.That(_session.SelectRoute(RouteKind.Sprint), Is.True);
+            TrajectoryPlan sprint = _session.Preview;
+            RouteOption row = Route(RouteKind.Sprint);
+            double asked = _session.PreviewMinimumSeconds
+                           + (_session.PreviewMaximumSeconds
+                              - _session.PreviewMinimumSeconds) / 10.0;
+
+            Assert.That(asked, Is.GreaterThan(_session.PreviewMinimumSeconds));
+
+            Assert.That(_session.RequestPreviewDuration(asked), Is.True);
+            WaitUntil(() => _session.IsRetimeBuilding, "the sprint retime never started");
+            WaitUntil(() => !_session.IsRetimeBuilding, "the sprint retime never finished");
+
+            Assert.That(_session.TryApplyCompletedRetime(out TrajectoryPlan published),
+                Is.True, "the worker's sprint plan publishes");
+            Assert.That(published.IsFeasible, Is.True, published.InfeasibleReason);
+            Assert.That(published.FlightTimeSeconds,
+                Is.EqualTo(sprint.FlightTimeSeconds).Within(1.0),
+                "the nav minimum is the answer, not the asked duration");
+            Assert.That(published.FlightTimeSeconds,
+                Is.EqualTo(_session.PreviewMinimumSeconds).Within(1e-6),
+                "the published plan is the slider's left end");
+            Assert.That(published.FlightTimeSeconds,
+                Is.Not.EqualTo(asked).Within(60.0),
+                "the asked duration is not the trip");
+            Assert.That(_session.Preview, Is.SameAs(published));
+            Assert.That(row.Plan, Is.SameAs(published), "the row carries the plan");
+            Assert.That(_session.HasCachedPlanFor(row.Candidate, asked), Is.False,
+                "the sprint fills no duration slot");
+            Assert.That(_session.TakeRetimeFailure(), Is.Null);
         }
 
         /// <summary>
@@ -2531,6 +2675,8 @@ namespace TimeToExplore.Tests.EditMode
                 "a route with no window has no cheap trip to offer");
             Assert.That(Route(RouteKind.Powered), Is.Null,
                 "a refused route has no crossing to power across");
+            Assert.That(Route(RouteKind.Sprint), Is.Null,
+                "a refused route has no crossing to sprint across");
             Assert.That(_session.RouteOptions.Count, Is.EqualTo(3),
                 "fastest, cheapest and the next window");
             Assert.That(_session.RouteOptions[2].Kind,
@@ -2539,6 +2685,7 @@ namespace TimeToExplore.Tests.EditMode
             int builds = _session.RouteBuilds;
 
             Assert.That(_session.SelectRoute(RouteKind.NextWindow), Is.False);
+            Assert.That(_session.SelectRoute(RouteKind.Sprint), Is.False);
             Assert.That(_session.SelectRoute(RouteKind.Powered), Is.False);
             Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.False);
             Assert.That(_session.SelectRoute(RouteKind.Fastest), Is.False);

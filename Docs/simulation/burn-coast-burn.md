@@ -847,6 +847,43 @@ keeps the coast window the plot measured at the old level and style, so the
 slider's advertised range stays frozen at that window. Phase 4 writes the full
 concept and ADR-031.
 
+## The sprint (2026-11-29)
+
+The **sprint** is the powered route at its **minimum time**, which is the nav
+computer's minimum: the **full-blast zero-coast crossing** that `PlanFastest`
+searches, not the parabolic zero-coast crossing. `TripPlanner.PlanSprint` is
+that builder, so its time is an **output** and the row has no duration: the
+slider's duration is ignored and nothing is cached under one. On a route where
+no full-blast candidate beats the coast floor — Gateway → Uranus at 0.3 g —
+`PlanFastest` returns that floor, and the floor is the row's definition; the
+sprint then keeps its cruise coast.
+
+It is the fifth route row, directly below Powered. The plot already solved its
+plan as the fastest row's floor, so selecting it publishes that plan and costs
+no build; the Fastest row keeps the start trip, eight slider steps above the
+floor, which is why the two rows differ.
+
+Measured at the epoch from Jupiter's conic parking orbit to Earth at 0.3 g, the
+sprint is **24.67357 d / 2,872,478.5 m/s** in seven arcs: spiral 0.1534 d /
+39.0 km/s (the full-blast excess), escape conic 13.3322 d, accelerate 5.4481 d
+/ 1,384.8 km/s, brake 5.6822 d / 1,444.3 km/s, then the capture chain. This
+route's minimum has **no cruise coast**: the burns meet at the flip. Gateway →
+Mars at 0.3 g is **6.66965 d / 1,538,095 m/s** against the 8.55319 d start trip
+the fastest row publishes. Where the coast floor is the minimum, the sprint
+keeps its coast: Gateway → Uranus at 0.3 g is **37.00540 d / 2,004.9 km/s**
+in eight arcs with a 28.26 d cruise coast. The ideal two-body sprint in
+[the plan's evidence table](/production/spiral-route-plan.md#the-evidence-we-start-from)
+(Jupiter → Earth 6.6 d / 5,567 km/s) is a straight-line model with no departure
+well and no capture, so it is a floor to compare against rather than the
+production route; Phase 4 adds the measured sprint column to
+[Planning performance](/technical/planning-performance.md).
+
+The row is offered where the fastest plan is feasible on a heliocentric
+crossing. A station is refused by the sprint itself, with its own capture-chain
+sentence, and a refused geometry (Gateway → Saturn at 0.3 g, `ShortWayGeometry`
+at a 47.6° transfer angle) carries the fastest plan's class and reason, so the
+row never appears there. Phase 4 writes the full concept.
+
 # The typed refusal
 
 A plan that cannot be built carries two answers: the sentence a person reads and

@@ -1027,19 +1027,26 @@ namespace TimeToExplore.Tests.EditMode
             Update();
 
             Assert.That(_hud.RouteListVisible, Is.True);
-            Assert.That(_hud.RouteRowCount, Is.EqualTo(4),
-                "fastest, cheapest, powered, next window");
+            Assert.That(_hud.RouteRowCount, Is.EqualTo(5),
+                "fastest, cheapest, powered, sprint, next window");
             Assert.That(TextNamed("RouteRow0Name").text, Is.EqualTo("Fastest"));
             Assert.That(TextNamed("RouteRow1Name").text, Is.EqualTo("Cheapest"));
             Assert.That(TextNamed("RouteRow2Name").text, Is.EqualTo("Powered"));
-            Assert.That(TextNamed("RouteRow3Name").text, Is.EqualTo("Next window"));
+            Assert.That(TextNamed("RouteRow3Name").text, Is.EqualTo("Sprint"));
+            Assert.That(TextNamed("RouteRow4Name").text, Is.EqualTo("Next window"));
             Assert.That(ButtonNamed("RouteRow2").interactable, Is.True,
                 "the powered row is selectable before it is built");
             Assert.That(TextNamed("RouteRow2Value").text, Is.EqualTo("Not built"));
             Assert.That(TextNamed("RouteRow2Dates").text,
                 Does.Contain("same trip as today"),
                 "the powered row compares at the time already on screen");
-            Assert.That(ButtonNamed("RouteRow3").interactable, Is.False,
+            Assert.That(ButtonNamed("RouteRow3").interactable, Is.True,
+                "the sprint row is selectable before it is built");
+            Assert.That(TextNamed("RouteRow3Value").text, Is.EqualTo("Not built"));
+            Assert.That(TextNamed("RouteRow3Dates").text,
+                Does.Contain("minimum-time crossing"),
+                "the sprint row names the crossing it will build");
+            Assert.That(ButtonNamed("RouteRow4").interactable, Is.False,
                 "a successful route has no next window to select");
             Assert.That(_hud.RouteRowSelected(0), Is.True,
                 "the plot selects the fastest row by default");
@@ -1140,6 +1147,44 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         [Test]
+        public void ClickingSprintPublishesTheNavMinimum()
+        {
+            Build();
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            _bootstrap.Select(mars);
+            _hud.OpenDetails();
+            _bootstrap.PlotRoute(mars);
+            WaitForPreview();
+            Update();
+            Update();
+
+            Button sprint = ButtonNamed("RouteRow3");
+            Assert.That(sprint.interactable, Is.True);
+            Assert.That(TextNamed("RouteRow3Value").text, Is.EqualTo("Not built"));
+
+            sprint.onClick.Invoke();
+            Update();
+
+            Assert.That(_bootstrap.Flight.SelectedRoute, Is.EqualTo(RouteKind.Sprint),
+                "the row click calls the session's SelectRoute");
+            Assert.That(_bootstrap.Flight.IsRoutePending, Is.False,
+                "the window's minimum is already solved, so nothing is building");
+            Assert.That(TextNamed("RouteRow3Value").text, Does.Contain("km/s"),
+                "the row shows the nav minimum at once");
+            Assert.That(TextNamed("RouteRow3Value").text, Does.Not.Contain("Building"));
+            Assert.That(TextNamed("RouteRow3Dates").text, Does.Contain("→"));
+            Assert.That(_hud.RouteRowSelected(3), Is.True);
+            Assert.That(_bootstrap.Flight.Preview.FlightTimeSeconds,
+                Is.EqualTo(_bootstrap.Flight.PreviewMinimumSeconds).Within(1e-6),
+                "the sprint row shows the nav minimum");
+            Assert.That(_bootstrap.Flight.Preview.FlightTimeDays,
+                Is.EqualTo(6.66965).Within(0.01));
+            Assert.That(_bootstrap.Trajectory.Plan,
+                Is.SameAs(_bootstrap.Flight.Preview),
+                "the drawn route follows the sprint row");
+        }
+
+        [Test]
         public void ClickingFastestRestoresTheFastestPlan()
         {
             Build();
@@ -1194,6 +1239,9 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(_bootstrap.Flight.RouteOptions
                     .Any(option => option.Kind == RouteKind.Powered),
                 Is.False, "a refused route has no crossing to power across");
+            Assert.That(_bootstrap.Flight.RouteOptions
+                    .Any(option => option.Kind == RouteKind.Sprint),
+                Is.False, "a refused route has no crossing to sprint across");
 
             RouteOption next = _bootstrap.Flight.RouteOptions
                 .First(option => option.Kind == RouteKind.NextWindow);

@@ -406,12 +406,13 @@ namespace TimeToExplore.Tests.EditMode
 
             IReadOnlyList<RouteOption> options = _planner.RouteOptions(fastest, fastest);
 
-            Assert.That(options.Count, Is.EqualTo(4),
-                "fastest, cheapest, powered, next window");
+            Assert.That(options.Count, Is.EqualTo(5),
+                "fastest, cheapest, powered, sprint, next window");
             Assert.That(options[0].Kind, Is.EqualTo(RouteKind.Fastest));
             Assert.That(options[1].Kind, Is.EqualTo(RouteKind.Cheapest));
             Assert.That(options[2].Kind, Is.EqualTo(RouteKind.Powered));
-            Assert.That(options[3].Kind, Is.EqualTo(RouteKind.NextWindow));
+            Assert.That(options[3].Kind, Is.EqualTo(RouteKind.Sprint));
+            Assert.That(options[4].Kind, Is.EqualTo(RouteKind.NextWindow));
 
             RouteOption powered = options[2];
             Assert.That(powered.Label, Is.EqualTo("Powered"));
@@ -425,12 +426,26 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(powered.Candidate.Geometry,
                 Is.Not.EqualTo(options[1].Candidate.Geometry),
                 "the powered family is not the coast family's cache slot");
+
+            // The sprint sits beside the powered row on the same crossing and
+            // is likewise unbuilt and selectable: its time is an output, so the
+            // plot cannot know it without building the row.
+            RouteOption sprint = options[3];
+            Assert.That(sprint.Label, Is.EqualTo("Sprint"));
+            Assert.That(sprint.IsBuilt, Is.False, "the plot builds no sprint plan");
+            Assert.That(sprint.IsSelectable, Is.True);
+            Assert.That(sprint.Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(double.IsNaN(sprint.NextWindowJulianDate), Is.True);
+            Assert.That(sprint.Candidate.Family, Is.EqualTo(RouteFamily.Sprint));
+            Assert.That(sprint.Candidate.Geometry,
+                Is.Not.EqualTo(powered.Candidate.Geometry),
+                "the sprint family is not the powered family's cache slot");
         }
 
         /// <summary>
-        /// No crossing, no powered row: a station is a point target with no
-        /// capture chain, and a refused route has no time to power across. Both
-        /// lists keep three rows and put the next window last.
+        /// No crossing, no powered or sprint row: a station is a point target
+        /// with no capture chain, and a refused route has no time to power
+        /// across. Both lists keep three rows and put the next window last.
         /// </summary>
         [Test]
         public void AStationOrARefusedRouteHasNoPoweredRow()
@@ -457,6 +472,9 @@ namespace TimeToExplore.Tests.EditMode
                 _planner.RouteOptions(refused, refused);
             Assert.That(refusedRows.Count, Is.EqualTo(3));
             Assert.That(refusedRows[2].Kind, Is.EqualTo(RouteKind.NextWindow));
+            foreach (RouteOption option in refusedRows)
+                Assert.That(option.Kind, Is.Not.EqualTo(RouteKind.Sprint),
+                    "a refused route has no sprint row either");
         }
 
         [Test]

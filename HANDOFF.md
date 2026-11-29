@@ -16,7 +16,7 @@ commit.
   the split's `v∞²/2`, then coasts a two-body conic to the `1.02 × SOI`
   handover. `UseSpiralDeparture` is the test seam. Concept: [The spiral
   departure](Docs/simulation/spiral-departure.md).
-- **Phase 2 — the powered route (2026-11-29).** A plotted planet crossing now
+- **Phase 2 — the powered route (2026-11-29).** A plotted planet crossing
   offers a fourth row, **Powered**, built on selection at the current default
   plan's trip time. `TripPlanner.PlanPowered` is the short-coast seam with a
   line-of-sight direction seed: one accelerate burn, one coast, one brake, then
@@ -25,88 +25,114 @@ commit.
   and selection do not move. Concepts: [The flight
   session](Docs/technical/flight-session.md#the-route-list) and [the powered
   route](Docs/simulation/burn-coast-burn.md#the-powered-route-2026-11-29).
+- **Phase 3 — the sprint (2026-11-29).** A fifth row, **Sprint**, sits directly
+  below Powered: the powered family at the nav computer's **minimum** time,
+  which is the full-blast zero-coast crossing the plot already solved as the
+  fastest row's floor. `TripPlanner.PlanSprint` is `PlanFastest`, so the plan's
+  time is an output. `SelectSprintRoute` publishes the window's `PlanFastest`
+  at once with no build; the retime and rebuild paths call
+  `PlanSprint`. The row carries no duration and writes no retime slot, and a
+  sprint selection disarms the prefetch. A station is refused with its own
+  capture-chain sentence; a refused route refuses the sprint with the fastest
+  plan's class, so the row is never offered there. Concepts: [The flight
+  session](Docs/technical/flight-session.md#the-route-list) and [the
+  sprint](Docs/simulation/burn-coast-burn.md#the-sprint-2026-11-29).
 
 ## Next
 
-**Phase 3 — the sprint (optional).** `PlanPowered` at the minimum time as a
-second row, **Sprint**, beside Powered: five rows maximum, Fastest, Cheapest,
-Powered, Sprint, Next window. Phase 2 is green, so the sprint is unblocked.
-Then Phase 4 (the 112-row table, `Docs/simulation/powered-route.md`, `ADR-031`,
-and clearing this handoff).
+**Phase 4 — the table and the docs.** Run the Phase 0 instrument across all 56
+pairs at 0.3 g and 1 g — the 112 rows — with the sprint column now saying
+`shipped` where `PlanSprint` plots, write the table to
+`Docs/technical/planning-performance.md` and the chat, add
+`Docs/simulation/powered-route.md`, add
+`Docs/decisions/adr-031-spiral-and-powered-route.md`, mark ADR-030 superseded
+in part, and clear this handoff.
 
-**Carry these Phase 2 limits into Phase 3 and the person's decision:**
+**Carry these limits into Phase 4:**
 
 - A **long powered coast refuses**: the short-coast seam does not build the
   planetocentric approach, so a coast that ends inside the target's handover
   ceiling is refused with `Approach`. `Jupiter → Earth` at 0.3 g and 200 d puts
   the brake's start 285,440 km from Earth, inside the 943,144 km ceiling.
-- At **1 g** the `Jupiter → Earth` build refuses at every measured duration. The
-  plan reports the generic line-of-sight seam sentence (`powered route: … no
-  seam`, class `ShortWayGeometry`); the trace's cause is the burn-only seed
-  missing its 1 m/s chain gate, and the plan cannot carry it. Jupiter's
-  published level is 0.3 g.
-- At a fixed total the refined seam can land on the coast profile's own
-  trajectory: Gateway → Mars 0.3 g is **723,079.7 m/s on both rows at 8.55 d**,
-  and **722,616.4 m/s on both at the plot's default 8.55319 d**. The row is a
-  comparison at the time on screen, not a new time; the sprint is where the
-  family is meant to differ.
+- At **1 g** the `Jupiter → Earth` powered build refuses at every measured
+  duration, with the generic line-of-sight seam sentence (`ShortWayGeometry`).
+  Jupiter's published level is 0.3 g.
+- **The sprint row is offered where the fastest plan is feasible on a
+  heliocentric crossing.** A station is refused by the sprint itself, and a
+  refused geometry (Gateway → Saturn at 0.3 g, `ShortWayGeometry` at 47.6°)
+  carries the fastest plan's class and reason, so the row never appears there.
+  The builder refuses exactly where `PlanFastest` refuses — except at a station,
+  where `PlanFastest` returns the feasible coast floor and the sprint refuses
+  because there is no capture chain to brake onto.
 - **A refused powered selection does not publish.** It keeps the refusal on its
   row, records the failure text, returns the selection to the row whose plan is
-  still on screen (Fastest when no row holds it), and leaves the preview and the
-  route line unchanged. A **refused powered retime** keeps the previous plan too,
-  records the failure, and caches nothing; a **refused rebuild** keeps the
-  powered row and its previous plan. A retime refusal is gated in the worker, so
-  a row selected while it builds cannot make it publishable. A **feasible**
-  rebuild keeps the coast window measured at the old level and style, so the
-  slider's advertised range is frozen at that window.
+  still on screen (Fastest when no row holds it), and leaves the preview
+  unchanged. A **refused retime** keeps the previous plan and caches nothing; a
+  **refused rebuild** keeps the row and its previous plan.
 
-## Phase 2 measurements
+## Phase 3 measurements
 
 | Case | Value |
 |---|---|
-| Matrix, `tools/dotnet-bench.sh --matrix --runs 1` | **40 plots / 16 refusals** (unchanged from Phase 1) |
-| Jupiter → Earth, powered, 0.3 g, 52.76016 d | **933,417.0 m/s**, 8 arcs, peak 2.9420 m/s² |
-| The same plan's arcs | spiral 122.7 min / 21.664 km/s · escape 34.4985 d · accelerate 1.7328 d / 440.450 km/s · coast 14.5488 d · brake 1.8371 d / 466.978 km/s · capture 0.0577 d / 4.284 km/s |
-| Gateway → Mars, default plot (Fastest row) | **8.55319 d / 722.6 km/s**, window minimum 6.66965 d |
-| Gateway → Mars, powered at the default time | **8.55319 d / 722,616.4 m/s**, the same as the coast plan's own seam at that time |
-| Jupiter → Earth, powered, 0.3 g, 200 d | refused `Approach`, brake starts 285,440 km out |
-| Jupiter → Earth, powered, 1 g | refused `ShortWayGeometry` with the generic seam sentence (the trace shows the seed missing its gate) |
+| Matrix, `tools/dotnet-bench.sh --matrix --runs 1` | **40 plots / 16 refusals** (unchanged) |
+| Jupiter → Earth, sprint, 0.3 g | **24.67357 d / 2,872,478.5 m/s**, 7 arcs, peak 2.9420 m/s², no cruise coast |
+| The same plan's arcs | spiral 0.1534 d / 38.999 km/s · escape 13.3322 d · accelerate 5.4481 d / 1,384.837 km/s · brake 5.6822 d / 1,444.337 km/s · capture 0.0577 d |
+| Gateway → Mars, sprint, 0.3 g | **6.66965 d / 1,538,095.1 m/s**, 7 arcs, no cruise coast |
+| Gateway → Mars, fastest row's start trip | 8.55319 d — the row the sprint is compared against |
+| Gateway → Uranus, sprint, 0.3 g | **37.00540 d / 2,004.9 m/s**, 8 arcs — the coast floor, with a 28.26 d cruise coast |
+| Mars → Earth, sprint, 0.3 g | 6.58733 d / 1,547,751.5 m/s |
+| Jupiter → Mars, sprint, 0.3 g | 62.11638 d / 452,153.4 m/s |
+| Gateway → Saturn, sprint, 0.3 g | refused `ShortWayGeometry`; the row is not offered |
 
 The builder anchors are
-`BurnCoastBurnTripPlannerTests.APoweredJupiterEarthBuildPlotsTheAccelerateCoastDecelerate`,
-`APoweredBuildAtTwoHundredDaysRefusesTheCoastInsideTheCeiling` and
-`APoweredJupiterEarthBuildAtOneGRefusesWithoutASeam`. The row and selection
-anchors are the new tests in `FlightSessionTests` (including
-`ARefusedPoweredBuildReturnsToTheRowThePlayerCameFrom`,
-`APoweredRetimeThatRefusesKeepsThePublishedPlanAndCachesNothing`,
-`ARefusedPoweredRebuildKeepsTheRowAndItsPreviousPlan` and
-`APoweredRetimeRefusalDoesNotPublishOverANewSelection`), `TripPlannerTests` and
-`SolarSystemHudTests`; `RouteListCaptureTests` asserts four rows.
+`BurnCoastBurnTripPlannerTests.ASprintJupiterEarthIsTheNavMinimum`,
+`ASprintKeepsTheCoastFloorWhereThatIsTheNavMinimum`,
+`ASprintToAStationRefusesWithoutACaptureChain` and
+`ASprintRefusesExactlyWhereTheFastestPlanDoes`. The row and selection anchors
+are
+`FlightSessionTests.SelectingTheSprintRoutePublishesTheWindowMinimumWithoutABuild`,
+`ASprintRetimeIgnoresTheDurationAndKeepsTheMinimum`,
+`ASprintRetimeThroughTheWorkerPublishesTheNavMinimum`, plus the updated
+`TheDefaultRouteIsThePlottedFastest` and `TheNextWindowRouteIsShownAndNeverSelected`,
+`TripPlannerTests`, `SolarSystemHudTests`
+(`ClickingSprintPublishesTheNavMinimum`) and `RouteListCaptureTests`, which
+asserts five rows.
 
 ## Verify
 
-- Phase 2 gate: `PYTHON=$PWD/.venv/bin/python tools/check.sh --changed` — every
+- Phase 3 gate: `PYTHON=$PWD/.venv/bin/python tools/check.sh --changed` — every
   selected category and the PlayMode suite passed with 0 failed and 0 skipped.
-- Matrix: `tools/dotnet-bench.sh --matrix --runs 1`
+- Matrix: `tools/dotnet-bench.sh --matrix --runs 1` — 40 plots / 16 refusals.
 - One fixture: `tools/check.sh --tests deep --filter FlightSessionTests`
 
 ## Traps
 
+- **The sprint is `PlanFastest`, not `PlanBurnOnly`.** The parabolic burn-only
+  crossing is the minimum-*energy* zero-coast plan (Jupiter → Earth 179.4 d);
+  the sprint is the minimum-*time* one. Do not "fix" it back to the parabolic
+  builder.
 - **The route family is part of the cache key.** `RouteGeometry` carries
-  `RouteFamily` beside the coast branch and the second-burn sense, so a coast
-  plan and a powered plan at the same duration never read each other. Powered
-  retime, prefetch and rebuild call `PlanPowered` directly (no pin, no window).
+  `RouteFamily` beside the coast branch and the second-burn sense, so a coast, a
+  powered and a sprint plan never read each other. Powered retime, prefetch and
+  rebuild call `PlanPowered`; sprint calls `PlanSprint`, which ignores the
+  duration.
+- **The sprint has no duration slot.** Do not cache it in `_retimedPlans`: every
+  entry there is keyed by a requested flight time, and the sprint's time is an
+  output. A sprint selection also disarms the prefetch; re-arming it would queue
+  the same plan a dozen times.
 - **The default plot and selection did not move.** `Plot` still publishes the
-  start trip and selects `Fastest`; `RouteOptions` adds Powered only on a
-  feasible planet crossing, after Cheapest and before Next window. The matrix
-  staying at 40 / 16 is the proof.
-- **Four rows are the panel's new maximum.** `MaxRouteRows = 4`; the panel grows
-  by the list's height, and the PlayMode capture test asserts four rows for
-  Mars. A refused route (Saturn) has three and Next window is index 2.
-- **The direction seed only changes the seam's start.** Existing
-  `BuildShortCoast` callers pass `seedDirection: null` and keep the burn-only
-  ray, so their plans are unchanged. A refused powered build must not replace
-  the preview: `TryApplyCompletedPreview` returns false for it.
-- **Only feasible powered plans reach the cache from a row build**, and the
-  selection checks `cached.IsFeasible`, so a refusal cannot be republished as a
-  route by a second click.
+  start trip and selects `Fastest`; `RouteOptions` adds Powered and Sprint only
+  on a feasible planet crossing, after Cheapest and before Next window. The
+  matrix staying at 40 / 16 is the proof.
+- **Five rows are the panel's new maximum.** `MaxRouteRows = 5`; the panel grows
+  by the list's height. A refused route (Saturn) keeps three rows and Next
+  window at index 2; a feasible crossing puts Next window at index 4.
+- **The sprint publishes without a build.** The window's `PlanFastest` is
+  already in hand, so `SelectSprintRoute` sets it as the preview directly; a
+  `RouteBuilds` increment on a sprint selection would mean the fast path was
+  lost.
+- **The Editor and the .NET harness disagree on Uranus's near-floor basin.**
+  The EditMode fixture certifies the coast floor at **37.00540 d**; the .NET
+  harness finds **32.14971 d** ([the Unity 7
+  experiment](Docs/technical/unity-7-coreclr.md)). The sprint test pins the
+  Editor's value; Phase 4's table must name which instrument measured it.

@@ -1506,6 +1506,144 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         /// <summary>
+        /// The sprint is the powered family at its **minimum** time, which is the
+        /// nav computer's minimum: the full-blast zero-coast crossing
+        /// <see cref="TripPlanner.PlanFastest"/> searches. Its time is an output,
+        /// not a requested duration, so the row can show the crossing without
+        /// inventing a time.
+        /// <para>
+        /// Measured at the epoch from Jupiter's conic parking orbit to Earth at
+        /// **0.3 g**: **24.67357 d / 2,872,478.5 m/s** in seven arcs. The spiral
+        /// climbs with the full-blast excess in **0.1534 d / 39.0 km/s**, the
+        /// escape conic takes **13.3322 d**, the accelerate burn **5.4481 d /
+        /// 1,384.8 km/s**, the brake **5.6822 d / 1,444.3 km/s**, and the capture
+        /// chain closes. The crossing has **no cruise coast** on this route: the
+        /// accelerate and brake burns meet at the flip.
+        /// </para>
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void ASprintJupiterEarthIsTheNavMinimum()
+        {
+            _planner.BurnLevelG = 0.3;
+            ShipState departure = PlanetDeparture("jupiter");
+            TrajectoryPlan plan = _planner.PlanSprint(departure, "earth");
+            TrajectoryPlan fastest = _planner.PlanFastest(departure, "earth");
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(24.67357).Within(0.01),
+                "the nav minimum's own time");
+            Assert.That(plan.DeltaVMps, Is.EqualTo(2_872_478.5).Within(5_000.0),
+                "the measured 0.3 g full-blast crossing");
+            Assert.That(plan.FlightTimeSeconds,
+                Is.EqualTo(fastest.FlightTimeSeconds).Within(1e-6),
+                "the sprint is PlanFastest, not a separate crossing");
+            Assert.That(plan.DeltaVMps, Is.EqualTo(fastest.DeltaVMps).Within(1e-6));
+            Assert.That(plan.ArcForPhase(FlightPhase.Departure), Is.Null,
+                "the spiral replaces the ballistic break on Jupiter");
+
+            // The departure climb is the spiral the coast path flies, with the
+            // full-blast excess rather than the parabolic stop.
+            PlanArc climb = FindArc(plan, FlightPhase.Climb, finiteBurn: true);
+            Assert.That(climb, Is.Not.Null, "the spiral departure is one finite burn");
+            Assert.That(climb.DeltaVMps, Is.EqualTo(38_999.0).Within(1_000.0),
+                "the full-blast spiral stop");
+            Assert.That(plan.ArcForPhase(FlightPhase.Escape), Is.Not.Null,
+                "a conic coast follows the spiral burn");
+
+            // One accelerate burn and one brake, with no coast between them on
+            // this route: the full-blast crossing's minimum.
+            PlanArc accelerate = FindArc(plan, FlightPhase.Cruise, finiteBurn: true);
+            Assert.That(accelerate, Is.Not.Null, "the sprint accelerates");
+            Assert.That(((FiniteBurnArc)accelerate.Path).IsRetrograde, Is.False);
+            Assert.That(accelerate.DeltaVMps,
+                Is.EqualTo(1_384_837.0).Within(2_000.0), "the measured accelerate burn");
+            Assert.That(FindArc(plan, FlightPhase.Cruise, finiteBurn: false), Is.Null,
+                "this route's minimum has no cruise coast");
+
+            PlanArc brake = FindArc(plan, FlightPhase.Capture, finiteBurn: true);
+            Assert.That(brake, Is.Not.Null, "the sprint decelerates");
+            Assert.That(((FiniteBurnArc)brake.Path).IsRetrograde, Is.True);
+            Assert.That(brake.DeltaVMps,
+                Is.EqualTo(1_444_337.0).Within(2_000.0), "the measured brake");
+
+            Assert.That(plan.Arcs.Count, Is.EqualTo(7));
+            Assert.That(plan.Arcs[plan.Arcs.Count - 1].Phase,
+                Is.EqualTo(FlightPhase.Parking), "the existing capture chain parks");
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// Where the coast floor is the nav minimum, the sprint is that floor and
+        /// **keeps its cruise coast**. Measured at the epoch in the Editor,
+        /// Gateway → Uranus at 0.3 g is **37.00540 d / 2,004.9 km/s** in eight
+        /// arcs: no full-blast candidate beats the floor, so `PlanFastest` returns
+        /// it and the sprint row is defined as it.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void ASprintKeepsTheCoastFloorWhereThatIsTheNavMinimum()
+        {
+            _planner.BurnLevelG = 0.3;
+            ShipState departure = FlightFixture.ShipAt(_model, "gateway");
+            TrajectoryPlan plan = _planner.PlanSprint(departure, "uranus");
+            TrajectoryPlan fastest = _planner.PlanFastest(departure, "uranus");
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.FlightTimeDays, Is.EqualTo(37.00540).Within(0.01));
+            Assert.That(plan.DeltaVMps, Is.EqualTo(2_004_900.0).Within(5_000.0));
+            Assert.That(plan.FlightTimeSeconds,
+                Is.EqualTo(fastest.FlightTimeSeconds).Within(1e-6),
+                "the sprint is the nav minimum even when that is the coast floor");
+            Assert.That(FindArc(plan, FlightPhase.Cruise, finiteBurn: false),
+                Is.Not.Null, "the coast floor keeps its cruise coast");
+            Assert.That(plan.Arcs.Count, Is.EqualTo(8));
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// A station has no capture chain to brake onto, so the sprint refuses it
+        /// with its own sentence rather than pretending the point target has an
+        /// arrival orbit.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void ASprintToAStationRefusesWithoutACaptureChain()
+        {
+            _planner.BurnLevelG = 0.3;
+            TrajectoryPlan plan = _planner.PlanSprint(
+                FlightFixture.ShipAt(_model, "gateway"), "ares_junction");
+            TestContext.WriteLine(plan.InfeasibleReason);
+
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.InfeasibleReason, Does.StartWith("sprint: "));
+            Assert.That(plan.InfeasibleReason, Does.Contain("capture chain"));
+        }
+
+        /// <summary>
+        /// The sprint refuses exactly where the fastest plan does: it is that
+        /// builder. Measured at the epoch, Gateway → Saturn at 0.3 g refuses the
+        /// short-way geometry, so no sprint row is offered there.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void ASprintRefusesExactlyWhereTheFastestPlanDoes()
+        {
+            _planner.BurnLevelG = 0.3;
+            ShipState departure = FlightFixture.ShipAt(_model, "gateway");
+            TrajectoryPlan sprint = _planner.PlanSprint(departure, "saturn");
+            TrajectoryPlan fastest = _planner.PlanFastest(departure, "saturn");
+
+            Assert.That(sprint.IsFeasible, Is.False);
+            Assert.That(fastest.IsFeasible, Is.False);
+            Assert.That(sprint.Refusal, Is.EqualTo(fastest.Refusal));
+            Assert.That(sprint.Refusal, Is.EqualTo(CoastRefusal.ShortWayGeometry));
+        }
+
+        /// <summary>
         /// The first slice's limit: the short-coast seam does not build a
         /// planetocentric approach, so a long coast that ends inside the target's
         /// handover ceiling is refused rather than stitched to a brake that starts

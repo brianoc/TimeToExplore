@@ -213,6 +213,26 @@ move; the five-row layout.
 
 **Exit:** the sprint numbers are in the table and the row is selectable.
 
+**Outcome (2026-11-29):** Phase 3 shipped the **Sprint** row as the nav
+computer's **minimum**, not the parabolic crossing: `TripPlanner.PlanSprint` is
+`PlanFastest`, the full-blast zero-coast crossing, so the plan's time is an
+output and the row has no duration. The plot already solves that plan as the
+fastest row's floor, so selecting Sprint publishes it at once with no build,
+while the Fastest row still publishes the start trip. Measured at the epoch,
+Jupiter → Earth at 0.3 g is **24.67357 d / 2,872,478.5 m/s** in seven arcs with
+no cruise coast, Gateway → Mars at 0.3 g is **6.66965 d / 1,538,095 m/s**
+against the 8.55319 d start trip, and Gateway → Uranus at 0.3 g is the coast
+floor, **37.00540 d / 2,004.9 m/s** in eight arcs with a 28.26 d cruise coast. The
+row is offered where the fastest plan is feasible on a heliocentric crossing: a
+station is refused by the sprint itself, and a refused geometry carries the
+fastest plan's class, so the row never appears there. The default plot
+and selection did not move: the matrix stays **40 plots / 16 refusals**, and the
+plot still publishes the start trip and selects Fastest. The ideal two-body
+sprint column stays the separate zero-coast floor, not the production route. A
+first attempt used the parabolic `PlanBurnOnly` (Jupiter → Earth 179.40 d); that
+is the minimum-*energy* crossing, and the row was corrected to the minimum-time
+one the plan asks for.
+
 ## Phase 4 — the table and the docs
 
 **Goal:** the acceptance evidence the person asked for.

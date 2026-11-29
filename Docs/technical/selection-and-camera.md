@@ -125,15 +125,16 @@ body's. The flight panel switches to the PREVIEW rows while a preview exists,
 and **Begin flight** replans from the current state before flying.
 
 A plotted route also grows a **route list** above the trip-time control:
-**Fastest**, **Cheapest**, **Powered**, and **Next window** on a planet crossing
-(a refused route has no Powered row). Each row shows its flight time, delta-v,
-and departure/arrival dates; the selected row is gold and the next-window row is
-dim and disabled because its future departure is deferred. Clicking a row calls
-`SolarSystemBootstrap.SelectRoute`, which selects the session's row and redraws
-its plan; the fastest row publishes the plan it carries, the cheapest row
-builds the window's slow end on the worker, and the powered row builds the
-accelerate/coast/decelerate crossing at the time already on screen. A queued row
-shows **Building…** until it lands. Selecting a row never moves the camera.
+**Fastest**, **Cheapest**, **Powered**, **Sprint**, and **Next window** on a
+planet crossing (a refused route has neither Powered nor Sprint). Each row shows
+its flight time, delta-v, and departure/arrival dates; the selected row is gold
+and the next-window row is dim and disabled because its future departure is
+deferred. Clicking a row calls `SolarSystemBootstrap.SelectRoute`, which selects
+the session's row and redraws its plan; the fastest row publishes the plan it
+carries, the cheapest row builds the window's slow end on the worker, the
+powered row builds the accelerate/coast/decelerate crossing at the time already
+on screen, and the sprint publishes the window's nav minimum at once. A queued
+row shows **Building…** until it lands. Selecting a row never moves the camera.
 
 # The camera
 

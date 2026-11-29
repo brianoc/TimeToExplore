@@ -1288,6 +1288,43 @@ namespace TimeToExplore.Simulation
         }
 
         /// <summary>
+        /// The **sprint**: the powered family at its minimum time, which is the
+        /// nav computer's minimum. The departure is the profile's own climb
+        /// (spiral or ballistic), the accelerate and brake burns meet at the flip
+        /// with no coast between them, and the existing capture chain closes the
+        /// trip. The **full-blast** crossing <see cref="PlanFastest"/> searches is
+        /// this family's zero-coast minimum, so the sprint is exactly that plan:
+        /// one duration per geometry and level, not a slider value.
+        /// <para>
+        /// The plan's time is an **output**, not an input, so a row can show the
+        /// crossing without inventing a duration. On a route where
+        /// <see cref="PlanFastest"/> falls back to the coast floor because no
+        /// full-blast candidate beats it, that floor is the nav minimum and this
+        /// row's definition; the separate two-body sprint floor in the comparison
+        /// table is a different model.
+        /// </para>
+        /// <para>
+        /// A station is refused with a reason (it has no capture chain). The
+        /// caller only offers the row on a plan with a heliocentric crossing, so
+        /// a trip that starts inside the target's sphere is never asked for one.
+        /// A route the fastest plan refuses is refused here too, with the same
+        /// class and sentence: the row is never offered on one.
+        /// </para>
+        /// </summary>
+        public TrajectoryPlan PlanSprint(ShipState ship, string targetId)
+        {
+            BodyRuntime target = RequireTarget(targetId);
+
+            if (target.Data.IsStation)
+            {
+                return Reported(InfeasiblePlan(ship, target, 0.0,
+                    "sprint: a station is a point target with no capture chain").Plan);
+            }
+
+            return Reported(PlanFastest(ship, target, out _));
+        }
+
+        /// <summary>
         /// The **coast profile's** answer at an explicit flight time, without the
         /// short-coast rescue. The rescue's range is the gap between the
         /// full-blast minimum and the coast floor; above the floor the coast's own
@@ -1459,17 +1496,21 @@ namespace TimeToExplore.Simulation
         /// lowest delta-v trip in the measured window.</item>
         /// <item><see cref="RouteKind.Powered"/> is <see cref="PlanPowered"/> at
         /// the requested duration: the accelerate/coast/decelerate crossing.</item>
+        /// <item><see cref="RouteKind.Sprint"/> is <see cref="PlanSprint"/>: the
+        /// nav minimum, which is the full-blast zero-coast crossing. Its time is
+        /// an output, so <paramref name="durationSeconds"/> is ignored.</item>
         /// <item><see cref="RouteKind.NextWindow"/> is **not built**: the route
         /// departs in the future and that design is deferred, so the caller
         /// gets null and the row carries the date the scan reported.</item>
         /// </list>
         /// <paramref name="ship"/> is the departure state, at the candidate's
         /// <see cref="RouteCandidate.DepartureJulianDate"/>. The candidate's
-        /// geometry does not change a build today apart from the powered family
-        /// — the long-way branch was rejected and the accelerating second burn is
-        /// the planner's own refusal-gated fallback — but it is what the session
-        /// keys its caches on, so a long-way candidate never reads a short-way
-        /// plan and a coast plan is never read as a powered one.
+        /// geometry does not change a build today apart from the powered and
+        /// sprint families — the long-way branch was rejected and the
+        /// accelerating second burn is the planner's own refusal-gated fallback
+        /// — but it is what the session keys its caches on, so a long-way
+        /// candidate never reads a short-way plan and a coast plan is never read
+        /// as a powered one.
         /// </summary>
         public TrajectoryPlan PlanCandidate(RouteCandidate candidate, ShipState ship,
             string targetId, double durationSeconds)
@@ -1482,6 +1523,8 @@ namespace TimeToExplore.Simulation
                     return PlanAtDuration(ship, targetId, durationSeconds);
                 case RouteKind.Powered:
                     return PlanPowered(ship, targetId, durationSeconds);
+                case RouteKind.Sprint:
+                    return PlanSprint(ship, targetId);
                 default:
                     return null;
             }
@@ -1489,15 +1532,15 @@ namespace TimeToExplore.Simulation
 
         /// <summary>
         /// The route list for a plotted target: **fastest**, **cheapest**,
-        /// **powered**, and **next window**. Fastest and cheapest are always
-        /// present, and the next-window row is always present, so the panel keeps
-        /// one shape; the powered row appears only when a feasible plan has a
-        /// heliocentric crossing to accelerate across. The next-window row is
-        /// disabled and carries a date only when the refused fastest plan reports
-        /// a short-way window. The cheapest and powered rows are generated
-        /// without a plan on purpose: building them on the plot would make the
-        /// common plot pay for a row most players never choose and would move its
-        /// cost away from the measured baseline.
+        /// **powered**, **sprint**, and **next window**. Fastest and cheapest are
+        /// always present, and the next-window row is always present, so the
+        /// panel keeps one shape; the powered and sprint rows appear only when a
+        /// feasible plan has a heliocentric crossing to accelerate across. The
+        /// next-window row is disabled and carries a date only when the refused
+        /// fastest plan reports a short-way window. The cheapest, powered and
+        /// sprint rows are generated without a plan on purpose: building them on
+        /// the plot would make the common plot pay for a row most players never
+        /// choose and would move its cost away from the measured baseline.
         /// <para>
         /// The fastest row carries the fast plan the plot publishes — the start
         /// trip, eight slider steps above the window's minimum — because a row
@@ -1505,9 +1548,9 @@ namespace TimeToExplore.Simulation
         /// <paramref name="publishedFastest"/> is that plan; the window's
         /// <see cref="PlanFastest"/> remains the slider's left end and the
         /// source of the next-window date. A refused plan makes the fastest,
-        /// cheapest and powered rows unselectable (the powered row is not offered
-        /// at all) and leaves the next-window row's date and refusal class beside
-        /// it.
+        /// cheapest, powered and sprint rows unselectable (the powered and
+        /// sprint rows are not offered at all) and leaves the next-window row's
+        /// date and refusal class beside it.
         /// </para>
         /// </summary>
         /// <param name="fastest">The window's <see cref="PlanFastest"/> result.
@@ -1521,7 +1564,7 @@ namespace TimeToExplore.Simulation
 
             TrajectoryPlan fastestRow = publishedFastest ?? fastest;
             bool feasible = fastestRow.IsFeasible;
-            var options = new List<RouteOption>(4);
+            var options = new List<RouteOption>(5);
             options.Add(new RouteOption(
                 new RouteCandidate(RouteKind.Fastest, RouteCandidate.LabelFor(RouteKind.Fastest),
                     fastestRow.DepartureJulianDate, CoastBranch.ShortWay,
@@ -1534,10 +1577,11 @@ namespace TimeToExplore.Simulation
                     SecondBurnSense.Brake),
                 null, fastest.IsFeasible, CoastRefusal.None, double.NaN));
 
-            // The powered row is a comparison at the time the player already
-            // sees, so it exists only where that time is a heliocentric crossing
-            // of a planet: a station has no capture chain to brake onto and a
-            // trip that starts inside the target's sphere has no crossing.
+            // The powered and sprint rows sit beside each other on the same
+            // crossing: the powered row compares at the time the player already
+            // sees, and the sprint is that family's minimum time. A station has
+            // no capture chain to brake onto and a trip that starts inside the
+            // target's sphere has no crossing, so neither row is offered there.
             if (feasible && HasHeliocentricCrossing(fastestRow))
             {
                 options.Add(new RouteOption(
@@ -1545,6 +1589,13 @@ namespace TimeToExplore.Simulation
                         RouteCandidate.LabelFor(RouteKind.Powered),
                         fastestRow.DepartureJulianDate, CoastBranch.ShortWay,
                         SecondBurnSense.Brake, RouteFamily.Powered),
+                    null, true, CoastRefusal.None, double.NaN));
+
+                options.Add(new RouteOption(
+                    new RouteCandidate(RouteKind.Sprint,
+                        RouteCandidate.LabelFor(RouteKind.Sprint),
+                        fastestRow.DepartureJulianDate, CoastBranch.ShortWay,
+                        SecondBurnSense.Brake, RouteFamily.Sprint),
                     null, true, CoastRefusal.None, double.NaN));
             }
 
@@ -1566,8 +1617,8 @@ namespace TimeToExplore.Simulation
         /// <summary>True when a plan crosses from one body's sphere to
         /// another's: a planet target, not a station, and a full arc chain rather
         /// than the single quintic capture of a trip that starts inside the
-        /// target's sphere. The powered row uses it to decide whether there is a
-        /// crossing to build at all.</summary>
+        /// target's sphere. The powered and sprint rows use it to decide whether
+        /// there is a crossing to build at all.</summary>
         private bool HasHeliocentricCrossing(TrajectoryPlan plan)
         {
             if (plan == null || string.IsNullOrEmpty(plan.TargetId)) return false;

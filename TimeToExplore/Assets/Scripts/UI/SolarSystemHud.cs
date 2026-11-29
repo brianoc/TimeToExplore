@@ -73,7 +73,7 @@ namespace TimeToExplore.UI
         private const int MaxFlightRows = 30;
         private const int MaxLegendRows = 6;
         private const int MaxTradeRows = 6;
-        private const int MaxRouteRows = 4;
+        private const int MaxRouteRows = 5;
         private const int InitialLabelPool = 24;
         private const int InitialIconPool = 12;
 
@@ -271,8 +271,9 @@ namespace TimeToExplore.UI
         public bool RouteListVisible =>
             _routeListGroup != null && _routeListGroup.activeSelf;
 
-        /// <summary>Rows the route list is showing. The three rows are always on
-        /// the list so the panel keeps one shape.</summary>
+        /// <summary>Rows the route list is showing. Fastest, cheapest and next
+        /// window are always on the list; the powered and sprint rows join them
+        /// on a feasible crossing.</summary>
         public int RouteRowCount => _routeRowCount;
 
         public RouteKind RouteRowKind(int index) =>
@@ -887,11 +888,11 @@ namespace TimeToExplore.UI
 
         /// <summary>
         /// Position and fill the compact route list: fastest, cheapest, powered,
-        /// and next window on a crossing. It sits between the body rows and the
-        /// trip-time control, and the panel grows by its height so neither the
-        /// rows nor the slider move into it. A row is a real button so a click
-        /// calls the session's <c>SelectRoute</c>; the next-window row is
-        /// disabled because a future departure is deferred.
+        /// sprint, and next window on a crossing. It sits between the body rows
+        /// and the trip-time control, and the panel grows by its height so
+        /// neither the rows nor the slider move into it. A row is a real button
+        /// so a click calls the session's <c>SelectRoute</c>; the next-window row
+        /// is disabled because a future departure is deferred.
         /// </summary>
         private void PlaceRouteList(bool show, FlightSession flight, float top,
             int count, float contentWidth)
@@ -949,10 +950,13 @@ namespace TimeToExplore.UI
             Color dateColour = selected ? WrapColour : DimColour;
 
             // The powered row compares at the trip time the screen already
-            // shows; the cheapest one waits on the window's other end.
+            // shows, the sprint is the family's minimum, and the cheapest one
+            // waits on the window's other end.
             string waitingOn = option.Kind == RouteKind.Powered
                 ? "the same trip as today"
-                : "the window's slow end";
+                : option.Kind == RouteKind.Sprint
+                    ? "the minimum-time crossing"
+                    : "the window's slow end";
 
             if (pending)
             {
@@ -975,9 +979,11 @@ namespace TimeToExplore.UI
                 row.Value.text = "Refused  ·  " + RefusalLabel(refusal);
                 row.Dates.text = option.Kind == RouteKind.Powered
                     ? "no route at this time"
-                    : double.IsFinite(option.NextWindowJulianDate)
-                        ? "next window  " + JulianDate.FormatShort(option.NextWindowJulianDate)
-                        : "no short-way window";
+                    : option.Kind == RouteKind.Sprint
+                        ? "no minimum-time crossing"
+                        : double.IsFinite(option.NextWindowJulianDate)
+                            ? "next window  " + JulianDate.FormatShort(option.NextWindowJulianDate)
+                            : "no short-way window";
             }
             else if (option.Kind == RouteKind.NextWindow)
             {

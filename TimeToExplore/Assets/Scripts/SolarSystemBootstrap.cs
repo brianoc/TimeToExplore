@@ -616,9 +616,10 @@ namespace TimeToExplore
         /// <summary>
         /// Select a row of the route list and draw the plan it publishes. The
         /// session owns the selection; the fastest row publishes at once and its
-        /// plan is redrawn here, while the cheapest row's plan lands from the
-        /// worker and is drawn by <see cref="ApplyPreviewIfReady"/>. The camera
-        /// is deliberately not touched: a row is a choice, not a new framing.
+        /// plan is redrawn here, and the sprint publishes in the click's own frame,
+        /// while the cheapest and powered rows' plans land from the worker and are
+        /// drawn by <see cref="ApplyPreviewIfReady"/>. The camera is deliberately
+        /// not touched: a row is a choice, not a new framing.
         /// </summary>
         public bool SelectRoute(RouteKind kind)
         {
