@@ -99,10 +99,10 @@ namespace TimeToExplore.Simulation
         public IGravityField Gravity => _gravity;
 
         /// <summary>
-        /// Point this arc at the field its flyer uses. A plan built on the
-        /// session's worker carries the worker's field, which the worker still
-        /// prepares for later requests; flying that plan on the main thread must
-        /// not prepare the same stateful field from two threads.
+        /// Point this arc at a caller-owned field. Publication uses this to move
+        /// a worker-built plan onto the main thread. Autopilot construction then
+        /// rebinds it to a separate reference field, so reference queries cannot
+        /// replace the integrator's actual-state preparation.
         /// </summary>
         internal void RebindGravity(IGravityField gravity) => _gravity = gravity;
 

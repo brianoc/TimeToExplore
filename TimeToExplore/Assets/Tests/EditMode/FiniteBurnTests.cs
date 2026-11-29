@@ -144,6 +144,144 @@ namespace TimeToExplore.Tests.EditMode
                 "the summed-field crossing is measured against the reference body");
         }
 
+        /// <summary>
+        /// The integrator prepares its field for the actual ship, while a burn
+        /// prepares its field for the reference state. An off-plan command must
+        /// not replace the integrator's active set with the burn's set.
+        /// </summary>
+        [Test]
+        public void AutopilotKeepsReferenceGravitySeparateFromTheIntegratorsField()
+        {
+            double julianDate = _model.CurrentJulianDate;
+            var localStartPosition = new Vector3d(4_000_000.0, 0.0, 0.0);
+            var localStartVelocity = new Vector3d(0.0, 3_200.0, 0.0);
+            var thrustDirection = new Vector3d(0.0, 1.0, 0.0);
+            const double duration = 120.0;
+            const double acceleration = 2.5;
+            var gravity = new GravityField(_model,
+                body => body.Id == "sun" || body.Id == "mars")
+            {
+                FloorMps2 = 1e-8,
+                MaxActiveBodies = 1
+            };
+
+            FiniteBurnArc burn = FiniteBurnArc.Create(_model, _mars, julianDate,
+                duration, localStartPosition, localStartVelocity, acceleration,
+                retrograde: true, samples: 256,
+                fixedThrustDirection: thrustDirection, gravity: gravity);
+            double endJulianDate = julianDate + duration / JulianDate.SecondsPerDay;
+            var plan = new TrajectoryPlan("mars", 10.0,
+                new List<PlanArc>
+                {
+                    new PlanArc(FlightPhase.Cruise, "mars", julianDate,
+                        endJulianDate, burn)
+                },
+                new ShipState(julianDate, burn.PositionAt(0.0), burn.VelocityAt(0.0)),
+                new ShipState(endJulianDate, burn.PositionAt(1.0), burn.VelocityAt(1.0)));
+            var autopilot = new Autopilot(gravity, plan);
+
+            const double u = 0.5;
+            Vector3d referencePosition = burn.PositionAt(u);
+            double queryDate = julianDate + burn.SecondsAt(u) / JulianDate.SecondsPerDay;
+            gravity.Prepare(referencePosition, queryDate);
+            Vector3d expectedReferenceAcceleration = gravity.AccelerationAt(
+                referencePosition, queryDate) + thrustDirection * acceleration;
+            Vector3d expectedFullAcceleration = gravity.AccelerationAtFull(
+                referencePosition, queryDate);
+
+            Vector3d actualPosition = referencePosition + new Vector3d(150_000_000.0, 0.0, 0.0);
+            gravity.Prepare(actualPosition, queryDate);
+            var actualActiveBodies = new List<string>();
+            for (int i = 0; i < gravity.ActiveBodyCount; i++)
+                actualActiveBodies.Add(gravity.ActiveBodyAt(i).Id);
+            Assert.That(actualActiveBodies, Is.EquivalentTo(new[] { "sun" }),
+                "the off-plan state and the reference state must select different bodies");
+
+            var ship = new ShipState(queryDate, actualPosition,
+                burn.VelocityAt(u) + new Vector3d(0.0, 5.0, 0.0));
+            autopilot.ComputeForArc(ship, plan.Arcs[0], queryDate);
+
+            MathAssert.AreClose(gravity.PreparedPositionM, actualPosition, 0.0);
+            Assert.That(gravity.PreparedJulianDate, Is.EqualTo(queryDate));
+            var actualActiveBodiesAfter = new List<string>();
+            for (int i = 0; i < gravity.ActiveBodyCount; i++)
+                actualActiveBodiesAfter.Add(gravity.ActiveBodyAt(i).Id);
+            CollectionAssert.AreEqual(actualActiveBodies, actualActiveBodiesAfter,
+                "the reference query must not replace the integrator's active set");
+
+            Assert.That(burn.Gravity, Is.Not.SameAs(gravity));
+            var referenceGravity = burn.Gravity as GravityField;
+            Assert.That(referenceGravity, Is.Not.Null);
+            Assert.That(referenceGravity.SourceCount, Is.EqualTo(gravity.SourceCount));
+            Assert.That(referenceGravity.FloorMps2, Is.EqualTo(gravity.FloorMps2));
+            Assert.That(referenceGravity.MaxActiveBodies, Is.EqualTo(gravity.MaxActiveBodies));
+            MathAssert.AreClose(referenceGravity.AccelerationAtFull(
+                referencePosition, queryDate), expectedFullAcceleration, 1e-12);
+            MathAssert.AreClose(burn.AccelerationAt(u), expectedReferenceAcceleration, 1e-12);
+            MathAssert.AreClose(referenceGravity.PreparedPositionM, referencePosition, 0.0);
+            Assert.That(referenceGravity.PreparedJulianDate, Is.EqualTo(queryDate));
+            Assert.That(referenceGravity.IsActive("mars"), Is.True);
+            Assert.That(referenceGravity.IsActive("sun"), Is.False);
+        }
+
+        [Test]
+        public void AutopilotRequiresAReferenceFieldForACustomGravityImplementation()
+        {
+            double julianDate = _model.CurrentJulianDate;
+            var gravity = new DelegatingGravityField(ZeroGravityField.Instance);
+            FiniteBurnArc burn = FiniteBurnArc.Create(_model, _mars, julianDate,
+                60.0, new Vector3d(4_000_000.0, 0.0, 0.0),
+                new Vector3d(0.0, 3_200.0, 0.0), 1.0, retrograde: false,
+                gravity: gravity);
+            double endJulianDate = julianDate + 60.0 / JulianDate.SecondsPerDay;
+            var plan = new TrajectoryPlan("mars", 10.0,
+                new List<PlanArc>
+                {
+                    new PlanArc(FlightPhase.Cruise, "mars", julianDate,
+                        endJulianDate, burn)
+                },
+                new ShipState(julianDate, burn.PositionAt(0.0), burn.VelocityAt(0.0)),
+                new ShipState(endJulianDate, burn.PositionAt(1.0), burn.VelocityAt(1.0)));
+
+            ArgumentException missing = Assert.Throws<ArgumentException>(
+                () => new Autopilot(gravity, plan));
+            Assert.That(missing.ParamName, Is.EqualTo("gravity"));
+
+            ArgumentException shared = Assert.Throws<ArgumentException>(
+                () => new Autopilot(gravity, plan, gravity));
+            Assert.That(shared.ParamName, Is.EqualTo("referenceGravity"));
+
+            var referenceGravity = FlightFixture.FullField(_model);
+            new Autopilot(gravity, plan, referenceGravity);
+            Assert.That(burn.Gravity, Is.SameAs(referenceGravity));
+        }
+
+        [Test]
+        public void AutopilotLeavesATwoBodyBurnNullBackedWithACustomGravityField()
+        {
+            double julianDate = _model.CurrentJulianDate;
+            FiniteBurnArc burn = FiniteBurnArc.Create(_model, _mars, julianDate,
+                60.0, new Vector3d(4_000_000.0, 0.0, 0.0),
+                new Vector3d(0.0, 3_200.0, 0.0), 1.0, retrograde: false);
+            Vector3d accelerationBefore = burn.AccelerationAt(0.5);
+            double endJulianDate = julianDate + 60.0 / JulianDate.SecondsPerDay;
+            var plan = new TrajectoryPlan("mars", 10.0,
+                new List<PlanArc>
+                {
+                    new PlanArc(FlightPhase.Cruise, "mars", julianDate,
+                        endJulianDate, burn)
+                },
+                new ShipState(julianDate, burn.PositionAt(0.0), burn.VelocityAt(0.0)),
+                new ShipState(endJulianDate, burn.PositionAt(1.0), burn.VelocityAt(1.0)));
+            var gravity = new DelegatingGravityField(ZeroGravityField.Instance);
+
+            new Autopilot(gravity, plan);
+
+            Assert.That(burn.Gravity, Is.Null);
+            Assert.That(burn.UsesFullField, Is.False);
+            MathAssert.AreClose(burn.AccelerationAt(0.5), accelerationBefore, 0.0);
+        }
+
         [Test]
         public void AFiniteBurnTessellatesWithinThePlanTolerance()
         {
@@ -384,6 +522,19 @@ namespace TimeToExplore.Tests.EditMode
                                   $"residual {(offset - expected).Magnitude:E3} m");
             Assert.That((offset - expected).Magnitude, Is.LessThan(1e-6),
                 "the local states differ by exactly the two bodies' states");
+        }
+
+        private sealed class DelegatingGravityField : IGravityField
+        {
+            private readonly IGravityField _field;
+
+            public DelegatingGravityField(IGravityField field) => _field = field;
+
+            public void Prepare(Vector3d positionM, double julianDate) =>
+                _field.Prepare(positionM, julianDate);
+
+            public Vector3d AccelerationAt(Vector3d positionM, double julianDate) =>
+                _field.AccelerationAt(positionM, julianDate);
         }
     }
 

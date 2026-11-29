@@ -74,6 +74,30 @@ namespace TimeToExplore.Simulation
             NearestClearanceM = double.PositiveInfinity;
         }
 
+        /// <summary>
+        /// Copy the fixed configuration and source selection into an independent
+        /// prepared state. The class does not mutate the model, source array, or
+        /// slot map after construction, so the fork shares them.
+        /// </summary>
+        internal GravityField Fork() => new GravityField(this);
+
+        private GravityField(GravityField source)
+        {
+            _model = source._model;
+            _sources = source._sources;
+            _slot = source._slot;
+
+            _sourcePosition = new Vector3d[_sources.Length];
+            _sourceVelocity = new Vector3d[_sources.Length];
+            _sourceAcceleration = new double[_sources.Length];
+            _used = new bool[_sources.Length];
+            _stagePosition = new Vector3d[_sources.Length];
+
+            FloorMps2 = source.FloorMps2;
+            MaxActiveBodies = source.MaxActiveBodies;
+            NearestClearanceM = double.PositiveInfinity;
+        }
+
         /// <summary>Smallest acceleration that still contributes to the sum.</summary>
         public double FloorMps2 { get; set; } = DefaultFloorMps2;
 

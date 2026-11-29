@@ -6,6 +6,10 @@ namespace TimeToExplore.Simulation
     /// Gravitational acceleration at a point and time. The planets stay on
     /// their rails, so the field is a function of position and Julian date
     /// only; the ship never perturbs it.
+    ///
+    /// <see cref="Prepare"/> may cache a selected set of bodies. A caller must
+    /// not share a stateful instance between actual-state integration and
+    /// reference-path evaluation.
     /// </summary>
     public interface IGravityField
     {
