@@ -264,9 +264,10 @@ static void AutoCreate()
 If the open scene has no bootstrap, pressing Play creates one. If the scene has
 one—for example `Assets/Scenes/SolarSystem.unity`, or a scene created by
 `Tools > Time to Explore > Create Solar System Scene`—the duplicate is skipped.
-The shipped scene is a convenience, not a requirement: the bootstrap still runs
-in an empty scene, which keeps the prototype easy to inspect while it is finding
-its shape.
+The shipped scene is also the first enabled scene in Build Settings, so a normal
+player build starts there. The bootstrap does not require the shipped scene: it
+still runs in an empty scene, which keeps the prototype easy to inspect while it
+is finding its shape.
 
 One scene, `Assets/Scenes/SolarSystem.unity`, holds only the camera and the
 bootstrap; the rig is added at runtime. `Tools > Time to Explore > Create Solar

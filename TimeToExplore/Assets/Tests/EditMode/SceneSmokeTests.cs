@@ -1,5 +1,7 @@
+using System;
 using NUnit.Framework;
 using TimeToExplore;
+using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
@@ -11,6 +13,21 @@ namespace TimeToExplore.Tests.EditMode
     public class SceneSmokeTests
     {
         private const string ScenePath = "Assets/Scenes/SolarSystem.unity";
+
+        [Test]
+        [Category("smoke")]
+        public void ShippedSceneIsTheFirstEnabledBuildSettingsScene()
+        {
+            EditorBuildSettingsScene[] scenes = EditorBuildSettings.scenes;
+            Assert.That(scenes, Is.Not.Empty,
+                "Build Settings needs an enabled startup scene");
+
+            EditorBuildSettingsScene firstEnabled = Array.Find(scenes, scene => scene.enabled);
+            Assert.That(firstEnabled, Is.Not.Null,
+                "Build Settings needs an enabled startup scene");
+            Assert.That(firstEnabled.path, Is.EqualTo(ScenePath),
+                "the shipped scene must be the first enabled Build Settings scene");
+        }
 
         [Test]
         public void ShippedSceneLoadsWithTheBootstrapAttached()

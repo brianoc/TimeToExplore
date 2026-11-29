@@ -67,8 +67,9 @@ generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-27T11:00:00Z }
   capture chain. Four stations are heliocentric rendezvous and Gateway and Titan
   Reach start inside a planet's sphere; docking is a later phase
   ([ADR-019](../decisions/adr-019-station-calls-and-departure.md)).
-* Shipped scene at `Assets/Scenes/SolarSystem.unity`, an editor menu to rebuild
-  it, and a bootstrap that also self-installs in an empty scene.
+* Shipped scene at `Assets/Scenes/SolarSystem.unity` as the normal Build Settings
+  startup, an editor menu to rebuild it, and a bootstrap that also self-installs
+  in an empty scene.
 * Automated verification: `tools/check.sh` runs the OKF validator, the catalogue
   validator, a byte-for-byte catalogue check, a pixel-for-pixel sky check, and
   the Unity EditMode suite.
