@@ -159,6 +159,12 @@ Both run on **one managed worker thread** with latest-wins semantics:
    with a generation number, pulses the worker, and returns. The frame does
    not wait.
 2. The worker builds the plan with its **own** `TripPlanner` and `GravityField`.
+   Each request carries one `PlannerSettings` snapshot, taken from the session's
+   planner on the requesting thread and applied to the worker's planner before
+   the build, so the session planner and the worker's planner cannot disagree on
+   a tolerance or sample count. The arrival style, burn level and departure
+   model stay on the request itself, and the diagnostics stay on the thread that
+   attached them.
    The simulation's field keeps a prepared active set and stays on the main
    thread; the worker reads only the catalogue (elements and `ComputeState`),
    never `FlightSession`'s `_gravity`, the integrator, or the autopilot.
