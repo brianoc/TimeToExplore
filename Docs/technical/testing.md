@@ -159,9 +159,10 @@ you touched. Add `--deep` when the change reaches the planner maths.
 # Picking the narrowest gate
 
 An agent should not run the merge gate for a one-line tweak. `--changed` reads
-the branch's commits against `main` (`git diff main...HEAD`) plus the working
-tree and untracked files, then selects the categories below. It prints the
-files and the choice before Unity starts.
+the branch's commits against `main` (`git diff main...HEAD`) and the working-tree
+diff against `HEAD`, including deletions, then adds untracked files. It maps
+each `.meta` path to its companion asset and selects the categories below. It
+prints the files and the choice before Unity starts.
 
 | Changed path | Categories |
 |---|---|
@@ -174,17 +175,21 @@ files and the choice before Unity starts.
 | `Assets/Scripts/Editor/` | `core` |
 | `Assets/Resources/` | `core,presentation` |
 | `Assets/Scenes/` | `smoke` |
-| `Assets/Settings/`, `ProjectSettings/`, `Packages/` | `presentation,smoke` or `core,smoke` |
+| `Assets/Settings/`, `ProjectSettings/` | `presentation,smoke` or `core,smoke` |
+| `Packages/` | `core,presentation,smoke,playmode` |
 | any `.asmdef` | `core` |
 | `Assets/Tests/EditMode/<fixture>` | the fixture's `[Category]` |
 | `Assets/Tests/PlayMode/` | `playmode` |
 | any other `Assets/` path | `presentation,smoke` |
+| any `.meta` | its companion asset's categories |
 
 The mapping lives in `tools/check_plan.py`; its tests are in
-`tools/test_check_plan.py` and run in `--fast`. A path with no rule fails the
-run rather than defaulting to the whole suite. Unity rewrites
+`tools/test_check_plan.py` and run in `--fast`. A new asset and its `.meta` are
+planned once. A deleted EditMode fixture has no readable `[Category]`, so the
+planner fails and requires an explicit `--tests` choice. A path with no rule
+fails the run rather than defaulting to the whole suite. Unity rewrites
 `UniversalRenderPipelineGlobalSettings.asset` on every batch import, so that
-file is ignored as generated noise.
+file and its `.meta` sidecar are ignored as generated noise.
 
 `--changed` is path-shaped, not semantic. A change that reaches across areas,
 or a refactor of the planner's certifying path, still needs `--deep` or a bare
