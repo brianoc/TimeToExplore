@@ -178,7 +178,9 @@ namespace TimeToExplore.UI
         /// <summary>What the drive is doing on one arc. The same path type reads
         /// differently by phase: a fixed burn on the cruise is the profile's
         /// departure burn, the one at the target's sphere of influence is the
-        /// second burn, and the hybrid's is the capture burn. A station's final
+        /// second burn, and the hybrid's is the capture burn. A fixed burn under
+        /// <see cref="FlightPhase.Climb"/> is the **spiral departure** out of a
+        /// well the ballistic break cannot lift through. A station's final
         /// finite burn is a **velocity match** — a rendezvous may add or shed
         /// speed — so it is never labelled a brake. The second burn reads
         /// <b>brake</b> when it sheds speed and <b>second burn</b> when it adds
@@ -194,7 +196,7 @@ namespace TimeToExplore.UI
             if (arc.IsFiniteBurn)
             {
                 if (stationTarget && arc.Phase == FlightPhase.Capture) return "match";
-                if (arc.Phase == FlightPhase.Climb) return "powered climb";
+                if (arc.Phase == FlightPhase.Climb) return "spiral departure";
                 if (aboutSun && arc.Phase == FlightPhase.Cruise) return "prograde burn";
                 if (aboutSun && arc.Phase == FlightPhase.Capture)
                     return secondBurnSense == SecondBurnSense.Accelerate
@@ -249,7 +251,7 @@ namespace TimeToExplore.UI
             PlanArc coast = null;
             PlanArc approach = null;
             PlanArc escape = null;
-            PlanArc poweredClimb = null;
+            PlanArc spiralDeparture = null;
             int chainStart = plan.Arcs.Count;
 
             for (int i = 0; i < plan.Arcs.Count; i++)
@@ -268,7 +270,7 @@ namespace TimeToExplore.UI
                 else if (arc.Phase == FlightPhase.Escape)
                     escape = arc;
                 else if (arc.Phase == FlightPhase.Climb)
-                    poweredClimb = arc;
+                    spiralDeparture = arc;
 
                 if (chainStart == plan.Arcs.Count && !aboutSun &&
                     (arc.Phase == FlightPhase.Coast || arc.Phase == FlightPhase.Capture ||
@@ -302,14 +304,15 @@ namespace TimeToExplore.UI
                     $"drive off  ·  {SolarSystemHud.FormatDuration(escape.DurationSeconds)}"));
             }
 
-            if (poweredClimb != null)
+            if (spiralDeparture != null)
             {
-                // The powered climb replaces the break and the escape conic on a
-                // body the drive cannot lift through ballistically: one finite
-                // burn at the commanded level all the way to the ceiling.
-                rows.Add(DetailRow.Of("Powered climb",
-                    $"{poweredClimb.DeltaVMps / 1000.0:F1} km/s  ·  " +
-                    $"{SolarSystemHud.FormatDuration(poweredClimb.DurationSeconds)}  ·  " +
+                // The spiral departure replaces the break and the escape conic
+                // on a body the drive cannot lift through ballistically: a
+                // prograde finite burn to the split's energy, then a coast to
+                // the ceiling.
+                rows.Add(DetailRow.Of("Spiral departure",
+                    $"{spiralDeparture.DeltaVMps / 1000.0:F1} km/s  ·  " +
+                    $"{SolarSystemHud.FormatDuration(spiralDeparture.DurationSeconds)}  ·  " +
                     $"{level:0.0} g"));
             }
 

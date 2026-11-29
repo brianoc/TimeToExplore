@@ -198,27 +198,25 @@ class DotnetBenchProbeTests(unittest.TestCase):
             self.assertEqual(available, "-")
             self.assertEqual(climb, "-")
 
-    def test_a_jupiter_departure_refuses_on_the_break_not_the_trip_cap(self) -> None:
-        """At 0.3 g the powered climb's level gate keeps the ballistic departure,
-        and the conic parking orbit sits inside the drive's gravity ceiling, so
-        the break never falls below the commanded level. The refusal names a
-        break inside the parking orbit, not the whole trip."""
+    def test_a_jupiter_departure_plots_at_point_three_g(self) -> None:
+        """The spiral has no level gate: at 0.3 g the second departure model
+        flies the prograde burn and conic coast, so both probes plot. The
+        ballistic refusal is pinned in the Unity suite with the seam off."""
         output = probe_output("Jupiter", "Earth", 200, 0.3)
         lines = LINE.findall(output)
         self.assertEqual(len(lines), 2)
         for refusal, angle, available, climb in lines:
-            self.assertEqual(refusal, "Thrust")
+            self.assertEqual(refusal, "None")
             self.assertEqual(angle, "-")
-            self.assertNotEqual(available, "-", "the refusal names its time")
-            self.assertNotEqual(climb, "-", "and the time the climb needed")
-        self.assertEqual(output.count("stays above the 2.942 m/s² drive"), 2)
-        self.assertEqual(output.count("of Jupiter's parking orbit"), 2)
-        self.assertNotIn("break alone needs", output)
+            self.assertEqual(available, "-")
+            self.assertEqual(climb, "-")
+        self.assertEqual(output.count("feasible True"), 2)
+        self.assertNotIn("stays above", output)
 
     def test_a_jupiter_departure_plots_at_one_g(self) -> None:
-        """The powered climb's exit measurement: at 1 g the second departure
-        model flies one finite burn through the sphere of influence and both the
-        coast and full probes plot."""
+        """The spiral's exit measurement: at 1 g the second departure
+        model flies a prograde finite burn to the split's energy and a conic
+        coast, so both the coast and full probes plot."""
         output = probe_output("Jupiter", "Earth", 200, 1.0)
         lines = LINE.findall(output)
         self.assertEqual(len(lines), 2, "the coast and full probes both print")
@@ -294,10 +292,13 @@ class DotnetBenchPoweredTests(unittest.TestCase):
         self.assertEqual((row["from"], row["to"], row["levelG"]),
                          ("jupiter", "mars", 0.3))
         self.assertEqual(data["levels"], [0.3])
-        self.assertFalse(row["today"]["feasible"])
-        self.assertEqual(row["today"]["refusal"], "Thrust")
-        self.assertIsNone(row["spiralCoast"],
-                          "a refused Today has no spiral + coast time")
+        self.assertTrue(row["today"]["feasible"],
+                        "the spiral departure plots Jupiter at 0.3 g")
+        self.assertIsNone(row["today"]["refusal"])
+        self.assertAlmostEqual(row["today"]["flightDays"], 62.11, delta=0.05)
+        self.assertAlmostEqual(row["today"]["deltaVMps"], 452_300, delta=1_000)
+        self.assertIsNotNone(row["spiralCoast"],
+                             "a plotted Today has a spiral + coast time")
         self.assertAlmostEqual(row["sprint"]["days"], 10.4, delta=0.1)
         self.assertAlmostEqual(row["sprint"]["deltaVMps"], 2_642_000, delta=5_000)
 
@@ -311,10 +312,10 @@ class DotnetBenchPoweredTests(unittest.TestCase):
         row = data["rows"][0]
         self.assertEqual(data["levels"], [1.0])
         self.assertTrue(row["today"]["feasible"])
-        self.assertAlmostEqual(row["today"]["flightDays"], 85.47, delta=0.05)
-        self.assertAlmostEqual(row["today"]["deltaVMps"], 1_978_800, delta=2_000)
+        self.assertAlmostEqual(row["today"]["flightDays"], 84.74, delta=0.05)
+        self.assertAlmostEqual(row["today"]["deltaVMps"], 290_300, delta=2_000)
         self.assertAlmostEqual(
-            row["spiralCoast"]["deltaVMps"], 214_300, delta=1_000
+            row["spiralCoast"]["deltaVMps"], 216_200, delta=1_000
         )
         self.assertEqual(row["spiralCoast"]["days"], row["today"]["flightDays"])
         self.assertAlmostEqual(row["sprint"]["days"], 6.57, delta=0.05)
@@ -342,7 +343,7 @@ class DotnetBenchPoweredTests(unittest.TestCase):
         output = probe_output("Jupiter", "Earth", 200, 1.0)
         match = re.search(r"delta-v ([\d.]+) m/s", output)
         self.assertIsNotNone(match, output)
-        self.assertAlmostEqual(float(match.group(1)), 1_936_522.2, delta=1_000)
+        self.assertAlmostEqual(float(match.group(1)), 95_854, delta=1_000)
 
 
 if __name__ == "__main__":

@@ -13,13 +13,13 @@ namespace TimeToExplore.Simulation
         /// body, with the drive off. A long trip uses the minimum-energy
         /// parabolic climb; a shorter one a hyperbolic excess speed.</summary>
         Escape,
-        /// <summary>The powered climb out of a giant planet's well: one finite
-        /// burn at the commanded level, thrust prograde along the instantaneous
-        /// velocity, integrated through the summed field from the parking state
-        /// to the departure handover ceiling. It replaces the break and the
+        /// <summary>The spiral departure out of a giant planet's well: one
+        /// prograde finite burn at the commanded level from the parking state to
+        /// the split's specific energy, followed by a two-body conic coast to
+        /// the departure handover ceiling. It replaces the break and the
         /// ballistic escape conic only when the drive is weaker than the local
-        /// gravity at the parking radius, so no body the break can lift
-        /// takes it ([the powered climb](/simulation/powered-climb.md)).</summary>
+        /// gravity at the parking radius, so no body the break can lift takes it
+        /// ([the spiral departure](/simulation/spiral-departure.md)).</summary>
         Climb,
         /// <summary>Heliocentric transfer between spheres of influence.</summary>
         Cruise,

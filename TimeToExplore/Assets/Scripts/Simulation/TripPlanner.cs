@@ -377,14 +377,14 @@ namespace TimeToExplore.Simulation
         internal bool UseDepartureSplit { get; set; } = true;
 
         /// <summary>
-        /// Use the powered climb as the second departure model when the drive is
-        /// weaker than the local gravity at the parking radius. **On by
+        /// Use the prograde spiral as the second departure model when the drive
+        /// is weaker than the local gravity at the parking radius. **On by
         /// default**: it is the fallback that makes a giant-planet departure
         /// plot. Internal so a test can turn it off and pin the ballistic
         /// refusal that stood before it. It never runs when the break can lift the
         /// ship, so no existing plan depends on it.
         /// </summary>
-        internal bool UsePoweredClimb { get; set; } = true;
+        internal bool UseSpiralDeparture { get; set; } = true;
 
         /// <summary>How long the last <see cref="UseDepartureSplit"/> search took,
         /// in seconds. Diagnostics only: it is written when the search runs and
@@ -475,7 +475,32 @@ namespace TimeToExplore.Simulation
             if (band.IsValid) entryRadius = ArrivalEntryRadiusM(band, target);
             total += EstimateConicCaptureSeconds(target, entryRadius);
 
-            return PlanBurnCoastBurnMinimum(ship, target, total);
+            TrajectoryPlan floor = PlanBurnCoastBurnMinimum(ship, target, total);
+            if (floor.IsFeasible) return floor;
+
+            // A spiral departure's burn and coast are measured in weeks, not
+            // minutes, so its floor can sit beyond the growth loop's cap: the
+            // first search then stops short and surfaces whichever refusal that
+            // produces — a time budget, an over-thrust break, or a coast that
+            // cannot be joined to the brake. Retry once with the measured climb
+            // added to the seed, and only on a body whose local gravity exceeds
+            // the drive. A body whose first search plots never reaches here, so a
+            // plan that already works keeps its floor.
+            BodyRuntime departureBody = FindDepartureBody(ship, target, ship.JulianDate);
+            if (departureBody == null) return floor;
+            _model.ComputeState(departureBody, ship.JulianDate,
+                out Vector3d departurePosition, out _);
+            double localRadius = Vector3d.Distance(ship.PositionM, departurePosition);
+            if (!(localRadius > 0.0)
+                || !(departureBody.Gm / (localRadius * localRadius)
+                     > FixedBurnAccelerationMps2))
+                return floor;
+
+            Trace?.Invoke("coast floor: retrying with the spiral's climb " +
+                          $"{SpiralFloorSeedSeconds / SecondsPerDay:F0} d seed");
+            TrajectoryPlan retry = PlanBurnCoastBurnMinimum(ship, target,
+                total + SpiralFloorSeedSeconds);
+            return retry.IsFeasible ? retry : floor;
         }
 
         /// <summary>
@@ -3133,22 +3158,22 @@ namespace TimeToExplore.Simulation
                     ClimbBurnStart(departureBody, climb, out burnStartPosition,
                         out burnStartVelocity);
 
-                    // A powered climb leaves the well at a speed the ballistic
+                    // A spiral departure leaves the well at a speed the ballistic
                     // conic never reaches, so the old scalar seed — the coast's
                     // speed less the local escape speed — is thousands of
                     // seconds short of the burn the crossing needs. Seed the
                     // departure burn from the change the climb's own end
                     // velocity must make instead. The ballistic path keeps its
                     // seed, so no existing plan moves.
-                    if (climb.IsPowered && pass == 0)
+                    if (climb.IsSpiral && pass == 0)
                     {
-                        Vector3d poweredChange =
+                        Vector3d spiralChange =
                             referenceCruise.Path.VelocityAt(0.0) - burnStartVelocity;
-                        if (poweredChange.SqrMagnitude > 0.5)
+                        if (spiralChange.SqrMagnitude > 0.5)
                         {
-                            burnDirection = poweredChange.Normalized;
+                            burnDirection = spiralChange.Normalized;
                             burnSeconds = Math.Max(MinimumArcSeconds,
-                                poweredChange.Magnitude / acceleration);
+                                spiralChange.Magnitude / acceleration);
                         }
                     }
                 }
@@ -4896,10 +4921,11 @@ namespace TimeToExplore.Simulation
             /// quality, so this number never reaches a plan.</summary>
             private double BreakCost(DepartureClimb climb)
             {
-                // A powered climb has no break: its cost is the finite burn
-                // itself, at the commanded level for its whole duration.
-                if (climb.IsPowered)
-                    return climb.BreakPeakMps2 * climb.EscapeSeconds;
+                // A spiral departure has no quintic break: its cost is the
+                // prograde burn itself, at the commanded level for its whole
+                // duration. The coast that follows it spends no thrust.
+                if (climb.IsSpiral)
+                    return climb.BreakPeakMps2 * climb.BreakSeconds;
 
                 _planner._model.ComputeState(_departureBody, climb.BreakEndJulianDate,
                     out Vector3d bodyAtEnd, out Vector3d bodyVelocityAtEnd);
@@ -5155,6 +5181,22 @@ namespace TimeToExplore.Simulation
 
                 if (rankOnly)
                 {
+                    // The split costs a spiral candidate here rather than
+                    // refusing: the ballistic break cannot cross at this body,
+                    // and the candidate's v∞ is what the spiral would fly.
+                    if (TryBuildSpiralDeparture(ship, body, radius, ceilingRadiusM,
+                            availableSeconds, cheap: true, forcedVInfinityMps,
+                            out climb, out string rankReason,
+                            out double? rankSeconds))
+                        return true;
+
+                    if (!string.IsNullOrEmpty(rankReason))
+                    {
+                        reason = rankReason;
+                        climbReportedSeconds = rankSeconds;
+                        return false;
+                    }
+
                     reason = $"the departure break stays above the " +
                              $"{FixedBurnAccelerationMps2:F3} m/s² drive for " +
                              $"{BreakPeriodFraction:F1} of {body.Name}'s parking orbit";
@@ -5168,24 +5210,23 @@ namespace TimeToExplore.Simulation
                 // fly a path the solve says cannot exist.
                 breakSeconds = Math.Max(MinimumArcSeconds,
                     Math.Min(cap, breakPeriodCap));
-                if (!rankOnly)
-                {
-                    // A second departure model stands beside the ballistic one.
-                    // When the drive is weaker than the local gravity at the
-                    // parking radius, no break can lift the ship, so one finite
-                    // prograde burn through the sphere of influence replaces
-                    // the break and the conic.
-                    if (TryBuildPoweredClimb(ship, body, radius, ceilingRadiusM,
-                            availableSeconds, cheap, out climb,
-                            out string poweredReason, out double? poweredSeconds))
-                        return true;
 
-                    if (!string.IsNullOrEmpty(poweredReason))
-                    {
-                        reason = poweredReason;
-                        climbReportedSeconds = poweredSeconds;
-                        return false;
-                    }
+                // The spiral stands beside the ballistic model. When the drive
+                // is weaker than the local gravity at the parking radius, no
+                // break can lift the ship, so one prograde burn to the split's
+                // energy and a conic coast replace the break and the escape
+                // conic.
+                if (TryBuildSpiralDeparture(ship, body, radius, ceilingRadiusM,
+                        availableSeconds, cheap, forcedVInfinityMps,
+                        out climb, out string spiralReason,
+                        out double? spiralSeconds))
+                    return true;
+
+                if (!string.IsNullOrEmpty(spiralReason))
+                {
+                    reason = spiralReason;
+                    climbReportedSeconds = spiralSeconds;
+                    return false;
                 }
 
                 reason = $"the departure break stays above the " +
@@ -5280,19 +5321,17 @@ namespace TimeToExplore.Simulation
 
                     breakSeconds = Math.Max(MinimumArcSeconds,
                         Math.Min(cap, breakPeriodCap));
-                    if (!rankOnly)
-                    {
-                        if (TryBuildPoweredClimb(ship, body, radius, ceilingRadiusM,
-                                availableSeconds, cheap, out climb,
-                                out string poweredReason, out double? poweredSeconds))
-                            return true;
+                    if (TryBuildSpiralDeparture(ship, body, radius, ceilingRadiusM,
+                            availableSeconds, cheap, forcedVInfinityMps,
+                            out climb, out string spiralReason,
+                            out double? spiralSeconds))
+                        return true;
 
-                        if (!string.IsNullOrEmpty(poweredReason))
-                        {
-                            reason = poweredReason;
-                            climbReportedSeconds = poweredSeconds;
-                            return false;
-                        }
+                    if (!string.IsNullOrEmpty(spiralReason))
+                    {
+                        reason = spiralReason;
+                        climbReportedSeconds = spiralSeconds;
+                        return false;
                     }
 
                     reason = $"the departure break stays above the " +
@@ -5431,71 +5470,79 @@ namespace TimeToExplore.Simulation
             return true;
         }
 
-        /// <summary>Integration samples for a cheap powered-climb search probe.
-        /// The climb is one smooth burn, and the coarse table is a search input
-        /// only; the reported climb is rebuilt at the certified count.</summary>
-        private const int PoweredClimbSearchSamples = 256;
+        /// <summary>Integration samples for a cheap spiral-departure search probe.
+        /// The burn is one smooth arc, and the coarse table is a search input
+        /// only; the reported burn is rebuilt at the certified count.</summary>
+        private const int SpiralSearchSamples = 256;
 
-        /// <summary>Integration samples for the reported powered climb. The same
-        /// count builds the arc, so the solve's end state and the plan's arc end
-        /// are the same arithmetic and the climb-to-burn seam is structural.</summary>
-        private const int PoweredClimbCertifiedSamples = 1_024;
+        /// <summary>Integration samples for the reported spiral departure. The
+        /// same count builds the arc, so the solve's end state and the plan's arc
+        /// end are the same arithmetic and the climb-to-coast seam is
+        /// structural.</summary>
+        private const int SpiralCertifiedSamples = 1_024;
 
-        /// <summary>How far past the ceiling the solve may stop, as a fraction of
-        /// the ceiling. At a giant the radius grows by millions of metres per
-        /// RK4 step, so the crossing is a band; 0.2% of Jupiter's 48-million-km
-        /// ceiling is 100,000 km, far inside the handover band's own scale.</summary>
-        private const double PoweredClimbOvershootFraction = 0.002;
+        /// <summary>The smallest hyperbolic excess the spiral's conic may carry.
+        /// A chosen v∞ of zero would leave the coast exactly parabolic, where the
+        /// time to reach the ceiling diverges; 100 m/s keeps it hyperbolic and
+        /// costs nothing measurable.</summary>
+        private const double SpiralMinimumExcessMps = 100.0;
 
-        /// <summary>The lowest commanded level that offers the powered climb.
-        /// The climb is the 1 g fallback the route-options plan targeted: at
-        /// 0.3 g the matrix already reaches Venus, Saturn, Uranus and Neptune
-        /// with its measured 1 g retry, and taking the powered spiral there would
-        /// move those plots. Jupiter stays refused at 0.3 g, which the plan
-        /// allows. Lowering this gate is a deliberate re-baseline of those rows,
-        /// not a tweak.</summary>
-        private const double PoweredClimbMinimumLevelG = 1.0;
+        /// <summary>Relative energy overshoot the spiral stop accepts before it
+        /// stops refining. The stop is an energy band, not a radius: the burn is
+        /// integrated, so the accepted end is the smallest overshoot found at or
+        /// above the target energy.</summary>
+        private const double SpiralEnergyTolerance = 2e-3;
 
-        private DepartureClimb _poweredClimb;
-        private bool _poweredClimbSolved;
-        private bool _poweredClimbCheap;
-        private string _poweredClimbBodyId;
-        private double _poweredClimbJulianDate;
-        private double _poweredClimbRadiusM;
-        private double _poweredClimbCeilingM;
-        private double _poweredClimbAccelerationMps2;
-        private Vector3d _poweredClimbLocalPositionM;
-        private Vector3d _poweredClimbLocalVelocityMps;
+        /// <summary>How many monotone energy corrections the spiral stop may
+        /// take. Each pass costs one integration, so the cap is a safety net
+        /// rather than a normal path.</summary>
+        private const int SpiralSolvePasses = 32;
+
+        /// <summary>Extra time the coast floor's retry allows for a spiral
+        /// departure. The spiral's burn and ceiling coast are about 34 days at
+        /// Jupiter, longer than the kinematic crossing estimate, so its floor can
+        /// sit beyond the growth loop's cap. A refused floor on a body whose
+        /// local gravity exceeds the drive is retried once with this added to the
+        /// original seed; a body whose first search plots never pays it.</summary>
+        private const double SpiralFloorSeedSeconds = 34.0 * 86400.0;
+
+        private DepartureClimb _spiralClimb;
+        private bool _spiralClimbSolved;
+        private bool _spiralClimbCheap;
+        private string _spiralClimbBodyId;
+        private double _spiralClimbJulianDate;
+        private double _spiralClimbRadiusM;
+        private double _spiralClimbCeilingM;
+        private double _spiralClimbAccelerationMps2;
+        private double _spiralClimbVInfinityMps;
+        private Vector3d _spiralClimbLocalPositionM;
+        private Vector3d _spiralClimbLocalVelocityMps;
 
         /// <summary>
-        /// The powered climb: one finite burn out of a well the ballistic break
-        /// cannot lift through. It applies only after the break solve has failed
-        /// for want of thrust, and only when the drive is weaker than the local
-        /// gravity at the ship's parking radius — the condition that makes the
-        /// break impossible in the first place. Every body the break can lift
-        /// keeps the break and the escape conic unchanged.
+        /// The spiral departure: a prograde thrust out of a well the ballistic
+        /// break cannot lift through. It applies only after the break solve has
+        /// failed for want of thrust, and only when the drive is weaker than the
+        /// local gravity at the ship's parking radius — the condition that makes
+        /// the break impossible in the first place. Every body the break can
+        /// lift keeps the break and the escape conic unchanged.
         ///
         /// The burn thrusts prograde along the instantaneous velocity, is
-        /// integrated through the summed field, and ends where the radius
-        /// reaches the departure handover ceiling. The crossing time is an
-        /// output of the simulation, not a share of the trip. The solved end
-        /// state is the departure burn's start, exactly as the escape conic's
-        /// ceiling state is on the ballistic path.
+        /// integrated through the summed field, and stops when the specific
+        /// energy relative to the departure body reaches `v∞²/2`. A two-body
+        /// conic then carries the end state to the departure handover ceiling.
+        /// The solved ceiling state is the departure burn's start, exactly as
+        /// the escape conic's ceiling state is on the ballistic path.
         /// </summary>
-        private bool TryBuildPoweredClimb(ShipState ship, BodyRuntime body,
+        private bool TryBuildSpiralDeparture(ShipState ship, BodyRuntime body,
             double radiusM, double ceilingRadiusM, double availableSeconds, bool cheap,
-            out DepartureClimb climb, out string reason, out double? climbReportedSeconds)
+            double forcedVInfinityMps, out DepartureClimb climb, out string reason,
+            out double? climbReportedSeconds)
         {
             climb = default;
             reason = null;
             climbReportedSeconds = null;
 
-            if (!UsePoweredClimb) return false;
-
-            // Scope gate: the powered climb is the 1 g fallback. See
-            // PoweredClimbMinimumLevelG for why 0.3 g stays on the ballistic
-            // refusal even where the spiral would physically fly.
-            if (BurnLevelG < PoweredClimbMinimumLevelG - 1e-9) return false;
+            if (!UseSpiralDeparture) return false;
 
             double acceleration = FixedBurnAccelerationMps2;
             if (!(acceleration > 0.0) || !(radiusM > 0.0)) return false;
@@ -5506,50 +5553,59 @@ namespace TimeToExplore.Simulation
             double localGravity = body.Gm / (radiusM * radiusM);
             if (!(localGravity > acceleration)) return false;
 
+            double vInfinity = DepartureVInfinityOverrideMps >= 0.0
+                ? DepartureVInfinityOverrideMps
+                : forcedVInfinityMps >= 0.0 ? forcedVInfinityMps : 0.0;
+
             _model.ComputeState(body, ship.JulianDate,
                 out Vector3d bodyPosition, out Vector3d bodyVelocity);
             Vector3d localPosition = ship.PositionM - bodyPosition;
             Vector3d localVelocity = ship.VelocityMps - bodyVelocity;
 
-            bool cached = _poweredClimbSolved
-                          && _poweredClimbCheap == cheap
-                          && string.Equals(_poweredClimbBodyId, body.Id,
+            // The chosen excess is part of the key: the burn duration and the
+            // coast both follow from it, so a cached spiral for one v∞ must not
+            // be read for another.
+            bool cached = _spiralClimbSolved
+                          && _spiralClimbCheap == cheap
+                          && string.Equals(_spiralClimbBodyId, body.Id,
                               StringComparison.Ordinal)
-                          && Math.Abs(_poweredClimbJulianDate - ship.JulianDate) <= 1e-9
-                          && Math.Abs(_poweredClimbRadiusM - radiusM) <= 1.0
-                          && Math.Abs(_poweredClimbCeilingM - ceilingRadiusM) <= 1.0
-                          && Math.Abs(_poweredClimbAccelerationMps2 - acceleration) <= 1e-9
-                          && Vector3d.Distance(_poweredClimbLocalPositionM,
+                          && Math.Abs(_spiralClimbJulianDate - ship.JulianDate) <= 1e-9
+                          && Math.Abs(_spiralClimbRadiusM - radiusM) <= 1.0
+                          && Math.Abs(_spiralClimbCeilingM - ceilingRadiusM) <= 1.0
+                          && Math.Abs(_spiralClimbAccelerationMps2 - acceleration) <= 1e-9
+                          && Math.Abs(_spiralClimbVInfinityMps - vInfinity) <= 1e-9
+                          && Vector3d.Distance(_spiralClimbLocalPositionM,
                               localPosition) <= 1.0
-                          && (_poweredClimbLocalVelocityMps - localVelocity).Magnitude
+                          && (_spiralClimbLocalVelocityMps - localVelocity).Magnitude
                           <= 1e-6;
 
             if (!cached)
             {
-                if (!TrySolvePoweredClimb(ship, body, localPosition, localVelocity,
-                        radiusM, ceilingRadiusM, acceleration, cheap,
+                if (!TrySolveSpiralDeparture(ship, body, localPosition, localVelocity,
+                        radiusM, ceilingRadiusM, acceleration, vInfinity, cheap,
                         out DepartureClimb solved, out string failure))
                 {
                     reason = failure;
                     return false;
                 }
 
-                _poweredClimb = solved;
-                _poweredClimbSolved = true;
-                _poweredClimbCheap = cheap;
-                _poweredClimbBodyId = body.Id;
-                _poweredClimbJulianDate = ship.JulianDate;
-                _poweredClimbRadiusM = radiusM;
-                _poweredClimbCeilingM = ceilingRadiusM;
-                _poweredClimbAccelerationMps2 = acceleration;
-                _poweredClimbLocalPositionM = localPosition;
-                _poweredClimbLocalVelocityMps = localVelocity;
+                _spiralClimb = solved;
+                _spiralClimbSolved = true;
+                _spiralClimbCheap = cheap;
+                _spiralClimbBodyId = body.Id;
+                _spiralClimbJulianDate = ship.JulianDate;
+                _spiralClimbRadiusM = radiusM;
+                _spiralClimbCeilingM = ceilingRadiusM;
+                _spiralClimbAccelerationMps2 = acceleration;
+                _spiralClimbVInfinityMps = vInfinity;
+                _spiralClimbLocalPositionM = localPosition;
+                _spiralClimbLocalVelocityMps = localVelocity;
             }
 
-            climb = _poweredClimb;
+            climb = _spiralClimb;
             if (climb.ClimbSeconds > availableSeconds + 1e-6)
             {
-                reason = $"the powered climb needs " +
+                reason = $"the spiral departure needs " +
                          $"{climb.ClimbSeconds / SecondsPerDay:F5} d at the " +
                          $"{acceleration:F3} m/s² level, and the trip leaves " +
                          $"{availableSeconds / SecondsPerDay:F5} d";
@@ -5557,100 +5613,173 @@ namespace TimeToExplore.Simulation
                 return false;
             }
 
-            Trace?.Invoke($"powered climb about {body.Name}: " +
-                          $"{climb.ClimbSeconds:F1} s " +
-                          $"({climb.ClimbSeconds / SecondsPerDay:F4} d), " +
+            Trace?.Invoke($"spiral departure about {body.Name}: " +
+                          $"{climb.BreakSeconds:F1} s " +
+                          $"({climb.BreakSeconds / SecondsPerDay:F4} d) burn, " +
+                          $"{climb.EscapeSeconds / SecondsPerDay:F3} d coast, " +
                           $"commanded {acceleration:F3} m/s²");
             return true;
         }
 
         /// <summary>
-        /// Solve the powered climb's crossing: the burn duration at which the
-        /// radius first reaches the ceiling. The seed is the kinematic
-        /// two-phase estimate — thrust to escape speed, then accelerate out —
-        /// and the correction reads the end state's own outward speed, so each
-        /// pass moves the crossing by roughly its residual. The final state is
-        /// the one the plan's arc reproduces: both integrate the same start,
-        /// duration, sample count, and field.
+        /// Solve the spiral's two segments. The burn duration is the one whose
+        /// specific energy relative to the body first reaches `v∞²/2`; the
+        /// energy rate while thrusting is `a × speed`, so a monotone correction
+        /// on the energy is the whole solve. The conic is then the two-body
+        /// orbit of the burn's end state, and the coast is the time from its
+        /// start anomaly to the outbound ceiling crossing.
         /// </summary>
-        private bool TrySolvePoweredClimb(ShipState ship, BodyRuntime body,
+        private bool TrySolveSpiralDeparture(ShipState ship, BodyRuntime body,
             Vector3d localPosition, Vector3d localVelocity, double radiusM,
-            double ceilingRadiusM, double acceleration, bool cheap,
-            out DepartureClimb climb, out string reason)
+            double ceilingRadiusM, double acceleration, double vInfinityMps,
+            bool cheap, out DepartureClimb climb, out string reason)
         {
             climb = default;
             reason = null;
 
-            int samples = cheap
-                ? PoweredClimbSearchSamples
-                : PoweredClimbCertifiedSamples;
-            double seconds = EstimatePoweredClimbSeconds(body.Gm, radiusM,
-                localVelocity.Magnitude, acceleration, ceilingRadiusM);
-            double band = ceilingRadiusM * PoweredClimbOvershootFraction;
+            int samples = cheap ? SpiralSearchSamples : SpiralCertifiedSamples;
+
+            // A chosen zero excess would make the coast parabolic, where the
+            // ceiling crossing takes infinite time. The floor keeps the conic
+            // hyperbolic; the reported VInfinityMps stays the chosen value.
+            double energyVInfinity = Math.Max(vInfinityMps, SpiralMinimumExcessMps);
+            double targetEnergy = 0.5 * energyVInfinity * energyVInfinity;
+
+            double seconds = EstimateSpiralSeconds(body.Gm, radiusM,
+                localVelocity.Magnitude, acceleration, energyVInfinity);
+            double tolerance = SpiralEnergyTolerance * Math.Max(targetEnergy, 1.0);
 
             double bestSeconds = 0.0;
-            double bestOvershoot = double.PositiveInfinity;
+            double bestEnergy = double.PositiveInfinity;
             Vector3d bestPosition = Vector3d.Zero;
             Vector3d bestVelocity = Vector3d.Zero;
             bool haveBest = false;
 
-            for (int pass = 0; pass < 10; pass++)
+            // The energy is monotone in the burn duration. Grow from below with
+            // the `a × speed` rate, then bisect once a duration at or above the
+            // target brackets it. The accepted end is always at or above the
+            // target; bisection makes the overshoot shrink to the tolerance
+            // instead of stopping a few joules short.
+            double lowSeconds = 0.0;
+            double highSeconds = 0.0;
+
+            for (int pass = 0; pass < SpiralSolvePasses; pass++)
             {
-                SimulatePoweredClimb(ship, body, localPosition, localVelocity,
+                SimulateSpiral(ship, body, localPosition, localVelocity,
                     acceleration, seconds, samples, cheap,
                     out Vector3d endPosition, out Vector3d endVelocity, out _);
-                double endRadius = endPosition.Magnitude;
-                double overshoot = endRadius - ceilingRadiusM;
+                double speed = endVelocity.Magnitude;
+                double energy = 0.5 * speed * speed - body.Gm / endPosition.Magnitude;
 
-                if (overshoot >= 0.0)
+                if (energy >= targetEnergy)
                 {
-                    if (overshoot < bestOvershoot)
+                    highSeconds = seconds;
+                    if (energy < bestEnergy)
                     {
-                        bestOvershoot = overshoot;
                         bestSeconds = seconds;
+                        bestEnergy = energy;
                         bestPosition = endPosition;
                         bestVelocity = endVelocity;
                         haveBest = true;
                     }
 
-                    if (overshoot <= band) break;
+                    if (energy - targetEnergy <= tolerance) break;
+
+                    if (lowSeconds > MinimumArcSeconds)
+                    {
+                        seconds = 0.5 * (lowSeconds + highSeconds);
+                        if (highSeconds - lowSeconds <= 1e-3) break;
+                        continue;
+                    }
                 }
-
-                double outward = Vector3d.Dot(endVelocity, endPosition.Normalized);
-                if (!(outward > 1.0))
-                    outward = Math.Max(endRadius / Math.Max(seconds, 1.0), 1.0);
-
-                double delta = (ceilingRadiusM - endRadius) / outward;
-                if (delta >= 0.0)
-                    delta = Math.Clamp(delta, 1e-4 * seconds, 0.25 * seconds);
                 else
-                    delta = Math.Clamp(delta, -0.25 * seconds, -1e-4 * seconds);
-
-                seconds += delta;
-                if (!(seconds > MinimumArcSeconds))
                 {
-                    reason = "the powered climb has no burn duration that " +
-                             "reaches the departure ceiling";
-                    return false;
+                    lowSeconds = seconds;
+                    if (highSeconds > MinimumArcSeconds)
+                    {
+                        seconds = 0.5 * (lowSeconds + highSeconds);
+                        if (highSeconds - lowSeconds <= 1e-3) break;
+                        continue;
+                    }
                 }
+
+                double rate = acceleration * speed;
+                if (!(rate > 0.0)) break;
+
+                double delta = (targetEnergy - energy) / rate;
+                double maxStep = Math.Max(1.0, 0.5 * seconds);
+                delta = Math.Clamp(delta, -maxStep, maxStep);
+                seconds += delta;
+                if (!(seconds > MinimumArcSeconds)) break;
             }
 
             if (!haveBest)
             {
-                reason = $"the powered climb cannot reach {body.Name}'s " +
-                         $"{ceilingRadiusM / 1000.0:F0} km departure ceiling " +
-                         $"from the {radiusM / 1000.0:F0} km parking radius";
+                reason = $"the spiral departure cannot reach the " +
+                         $"{targetEnergy:F0} J/kg departure energy from " +
+                         $"{body.Name}'s {radiusM / 1000.0:F0} km parking radius " +
+                         $"at the {acceleration:F3} m/s² level";
                 return false;
             }
 
-            climb = DepartureClimb.Powered(radiusM, bestSeconds, acceleration,
-                ship.JulianDate,
-                ship.JulianDate + bestSeconds / SecondsPerDay,
-                localPosition, localVelocity, bestPosition, bestVelocity, samples);
+            ConicElements elements;
+            try
+            {
+                elements = ConicElements.FromState(bestPosition, bestVelocity, body.Gm);
+            }
+            catch (Exception)
+            {
+                reason = "the spiral's end state has no two-body departure conic";
+                return false;
+            }
+
+            if (!(elements.Eccentricity > 1.0 + 1e-7))
+            {
+                reason = "the spiral's departure conic is not hyperbolic";
+                return false;
+            }
+
+            double cosNu = (elements.SemiLatusRectumM / ceilingRadiusM - 1.0)
+                           / elements.Eccentricity;
+            if (!(cosNu >= -1.0 && cosNu <= 1.0))
+            {
+                reason = $"the spiral's conic cannot reach {body.Name}'s " +
+                         $"{ceilingRadiusM / 1000.0:F0} km ceiling";
+                return false;
+            }
+
+            double nuCeiling = Math.Acos(cosNu);
+            double nuStart = elements.TrueAnomalyRad;
+            double coastSeconds = elements.TimeSincePeriapsis(nuCeiling)
+                                  - elements.TimeSincePeriapsis(nuStart);
+            if (!(coastSeconds > 0.0))
+            {
+                nuCeiling = -nuCeiling;
+                coastSeconds = elements.TimeSincePeriapsis(nuCeiling)
+                               - elements.TimeSincePeriapsis(nuStart);
+            }
+
+            if (!(coastSeconds > 0.0) || !double.IsFinite(coastSeconds))
+            {
+                reason = $"the spiral's conic has no outbound crossing of " +
+                         $"{body.Name}'s {ceilingRadiusM / 1000.0:F0} km ceiling";
+                return false;
+            }
+
+            elements.StateAtTrueAnomaly(nuCeiling,
+                out Vector3d ceilingPosition, out Vector3d ceilingVelocity);
+
+            double burnEndJd = ship.JulianDate + bestSeconds / SecondsPerDay;
+            double burnStartJd = burnEndJd + coastSeconds / SecondsPerDay;
+
+            climb = DepartureClimb.Spiral(radiusM, vInfinityMps, bestSeconds,
+                coastSeconds, acceleration, ship.JulianDate, burnEndJd, burnStartJd,
+                localPosition, localVelocity, bestPosition, bestVelocity,
+                ceilingPosition, ceilingVelocity, samples);
             return true;
         }
 
-        private void SimulatePoweredClimb(ShipState ship, BodyRuntime body,
+        private void SimulateSpiral(ShipState ship, BodyRuntime body,
             Vector3d localPosition, Vector3d localVelocity, double acceleration,
             double seconds, int samples, bool cheap,
             out Vector3d endPosition, out Vector3d endVelocity,
@@ -5670,21 +5799,18 @@ namespace TimeToExplore.Simulation
                 out minimumRadius);
         }
 
-        /// <summary>The two-phase kinematic seed for the powered climb: the time
-        /// to thrust from the parking speed to escape, then the time to
-        /// accelerate from the parking radius to the ceiling at the residual
-        /// speed. It lands within a few percent, and the solver's own correction
-        /// closes the rest.</summary>
-        private static double EstimatePoweredClimbSeconds(double mu, double radiusM,
-            double speedMps, double accelerationMps2, double ceilingRadiusM)
+        /// <summary>The spiral's seed: the time to raise the parking speed to
+        /// the speed the target energy needs, all at the commanded level. The
+        /// gravity falls as the ship climbs, so the real burn is a little longer
+        /// or shorter; the energy correction closes the rest.</summary>
+        private static double EstimateSpiralSeconds(double mu, double radiusM,
+            double speedMps, double accelerationMps2, double vInfinityMps)
         {
-            double escapeSpeed = Math.Sqrt(2.0 * mu / radiusM);
-            double toEscape = Math.Max(0.0, escapeSpeed - speedMps) / accelerationMps2;
-            double remaining = Math.Max(0.0, ceilingRadiusM - radiusM);
-            double discriminant = escapeSpeed * escapeSpeed
-                                  + 2.0 * accelerationMps2 * remaining;
-            double coast = (-escapeSpeed + Math.Sqrt(discriminant)) / accelerationMps2;
-            return Math.Max(MinimumArcSeconds, toEscape + Math.Max(coast, 0.0));
+            double targetSquared = 2.0 * mu / radiusM
+                                   + vInfinityMps * vInfinityMps;
+            double targetSpeed = Math.Sqrt(targetSquared);
+            return Math.Max(MinimumArcSeconds,
+                Math.Max(0.0, targetSpeed - speedMps) / accelerationMps2);
         }
 
         /// <summary>The departure body's velocity at a date, in the heliocentric
@@ -5703,24 +5829,34 @@ namespace TimeToExplore.Simulation
         private void AppendDepartureClimb(List<PlanArc> arcs, ShipState ship,
             BodyRuntime body, DepartureClimb climb, bool fast)
         {
-            if (climb.IsPowered)
+            if (climb.IsSpiral)
             {
-                // The powered climb is one finite burn at the commanded level,
-                // prograde along the instantaneous velocity, from the ship's
-                // parking state to the departure ceiling. It is integrated with
-                // the same samples and the same field the solve used, so its own
-                // end state is exactly the departure burn's start state.
+                // The spiral departure is one finite burn at the commanded
+                // level, prograde along the instantaneous velocity, from the
+                // ship's parking state to the energy the split's v∞ asks for.
+                // A two-body conic then coasts from the burn's end to the
+                // departure ceiling. Both arcs use the samples and the field
+                // the solve used, so the burn's end state is the conic's start
+                // state and the conic's ceiling state is the departure burn's
+                // start state.
                 _model.ComputeState(body, ship.JulianDate,
                     out Vector3d bodyAtClimbStart, out Vector3d bodyVelocityAtClimbStart);
-                FiniteBurnArc powered = FiniteBurnArc.Create(_model, body,
-                    ship.JulianDate, climb.EscapeSeconds,
+                FiniteBurnArc spiral = FiniteBurnArc.Create(_model, body,
+                    ship.JulianDate, climb.BreakSeconds,
                     ship.PositionM - bodyAtClimbStart,
                     ship.VelocityMps - bodyVelocityAtClimbStart,
                     FixedBurnAccelerationMps2, retrograde: false,
-                    samples: climb.PoweredSamples,
+                    samples: climb.SpiralSamples,
                     gravity: fast ? null : _gravity);
                 arcs.Add(MakeFiniteBurnArc(FlightPhase.Climb, body.Id, ship.JulianDate,
-                    climb.BurnStartJulianDate, powered, fast));
+                    climb.BreakEndJulianDate, spiral, fast));
+
+                ConicArc coast = ConicArc.Create(_model, body,
+                    climb.BreakEndJulianDate, climb.EscapeSeconds,
+                    climb.BreakEndLocalPositionM, climb.BreakEndLocalVelocityMps);
+                arcs.Add(MakeConicArc(FlightPhase.Escape, body.Id,
+                    climb.BreakEndJulianDate, climb.BurnStartJulianDate, coast,
+                    Vector3d.Zero, fast));
                 return;
             }
 
@@ -7589,7 +7725,12 @@ namespace TimeToExplore.Simulation
         /// radius on the ship's own prograde direction; the conic starts there and
         /// ends on the departure handover ceiling. The departure burn starts at the
         /// conic's ceiling state, which is why the burn's start is a state and not
-        /// an (escape ray, radius, speed) triple.</summary>
+        /// an (escape ray, radius, speed) triple.
+        /// <para>
+        /// A **spiral** climb has no break: its <see cref="BreakSeconds"/> is the
+        /// prograde burn out of the well, and its <see cref="EscapeSeconds"/> is
+        /// the two-body coast from that burn's end state to the same ceiling.
+        /// </para></summary>
         private readonly struct DepartureClimb
         {
             public DepartureClimb(double parkingRadiusM, double periapsisSpeedMps,
@@ -7598,7 +7739,7 @@ namespace TimeToExplore.Simulation
                 double breakEndJulianDate, double burnStartJulianDate,
                 Vector3d breakEndLocalPositionM, Vector3d breakEndLocalVelocityMps,
                 Vector3d escapeEndLocalPositionM, Vector3d escapeEndLocalVelocityMps,
-                bool powered = false, int poweredSamples = 0)
+                bool spiral = false, int spiralSamples = 0)
             {
                 ParkingRadiusM = parkingRadiusM;
                 PeriapsisSpeedMps = periapsisSpeedMps;
@@ -7613,23 +7754,27 @@ namespace TimeToExplore.Simulation
                 BreakEndLocalVelocityMps = breakEndLocalVelocityMps;
                 EscapeEndLocalPositionM = escapeEndLocalPositionM;
                 EscapeEndLocalVelocityMps = escapeEndLocalVelocityMps;
-                IsPowered = powered;
-                PoweredSamples = poweredSamples;
+                IsSpiral = spiral;
+                SpiralSamples = spiralSamples;
             }
 
-            /// <summary>One finite burn from the ship's parking state to the
-            /// departure ceiling at the commanded level, thrust prograde along
-            /// the instantaneous velocity. It replaces the break and the
-            /// ballistic conic; the departure burn starts at its end state.</summary>
-            public static DepartureClimb Powered(double parkingRadiusM, double seconds,
-                double accelerationMps2, double startJulianDate, double endJulianDate,
-                Vector3d startLocalPositionM, Vector3d startLocalVelocityMps,
-                Vector3d endLocalPositionM, Vector3d endLocalVelocityMps, int samples) =>
-                new DepartureClimb(parkingRadiusM, startLocalVelocityMps.Magnitude, 0.0,
-                    false, 0.0, seconds, accelerationMps2, startJulianDate,
-                    endJulianDate, startLocalPositionM, startLocalVelocityMps,
-                    endLocalPositionM, endLocalVelocityMps, powered: true,
-                    poweredSamples: samples);
+            /// <summary>One prograde finite burn from the ship's parking state to
+            /// the energy the split's v∞ asks for, then a two-body conic coast to
+            /// the departure ceiling. It replaces the break and the ballistic
+            /// escape conic; the departure burn starts at the conic's ceiling
+            /// state.</summary>
+            public static DepartureClimb Spiral(double parkingRadiusM,
+                double vInfinityMps, double burnSeconds, double coastSeconds,
+                double accelerationMps2, double startJulianDate, double burnEndJulianDate,
+                double burnStartJulianDate, Vector3d startLocalPositionM,
+                Vector3d startLocalVelocityMps, Vector3d burnEndLocalPositionM,
+                Vector3d burnEndLocalVelocityMps, Vector3d endLocalPositionM,
+                Vector3d endLocalVelocityMps, int samples) =>
+                new DepartureClimb(parkingRadiusM, startLocalVelocityMps.Magnitude,
+                    vInfinityMps, false, burnSeconds, coastSeconds, accelerationMps2,
+                    burnEndJulianDate, burnStartJulianDate, burnEndLocalPositionM,
+                    burnEndLocalVelocityMps, endLocalPositionM, endLocalVelocityMps,
+                    spiral: true, spiralSamples: samples);
 
             public double ParkingRadiusM { get; }
             public double PeriapsisSpeedMps { get; }
@@ -7641,17 +7786,19 @@ namespace TimeToExplore.Simulation
             public double BreakEndJulianDate { get; }
             public double BurnStartJulianDate { get; }
 
-            /// <summary>True when the climb is one finite burn out of a well the
-            /// break cannot lift through; the break and the escape conic are
-            /// absent.</summary>
-            public bool IsPowered { get; }
+            /// <summary>True when the climb is a prograde spiral out of a well
+            /// the break cannot lift through; the quintic break and the ballistic
+            /// escape conic are absent.</summary>
+            public bool IsSpiral { get; }
 
-            /// <summary>Integration samples the powered climb's finite burn uses,
-            /// so the reported arc reproduces the solved end state exactly.</summary>
-            public int PoweredSamples { get; }
+            /// <summary>Integration samples the spiral's finite burn uses, so the
+            /// reported arc reproduces the solved end state exactly.</summary>
+            public int SpiralSamples { get; }
 
-            /// <summary>Break end state, relative to the departure body at the
-            /// break's end. This is the escape conic's start state.</summary>
+            /// <summary>Spiral end state (or the break's end state), relative to
+            /// the departure body at that date. For a spiral this is the coast
+            /// conic's start state; for the ballistic climb it is the escape
+            /// conic's start state.</summary>
             public Vector3d BreakEndLocalPositionM { get; }
             public Vector3d BreakEndLocalVelocityMps { get; }
 

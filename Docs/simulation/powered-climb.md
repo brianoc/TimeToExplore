@@ -3,9 +3,17 @@ type: Design Document
 title: The powered climb out of a giant's well
 description: The second departure model for a body whose gravity exceeds the drive — one prograde finite burn through the sphere of influence, its selection, endpoint, limits, and why the ballistic break cannot fly it.
 tags: [simulation, navigation, departure, trajectory, propulsion, planning]
-status: accepted
+status: superseded
 generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
 ---
+
+> **Superseded on the refusal path (2026-11-29).** The burn-to-ceiling powered
+> climb no longer flies. A `Thrust` refusal now takes the [spiral
+> departure](/simulation/spiral-departure.md): a prograde burn to the departure
+> split's specific energy, then a conic coast to the `1.02 × SOI` handover. The
+> 1 g gate is gone and the spiral runs at the plan's level. This page stays as
+> the historical record of the climb that Phase 1 replaced; its measured
+> numbers are the **After (powered climb)** column below.
 
 # The model
 
@@ -18,7 +26,7 @@ the conic parking orbit sits at **80,400 km**, where the local gravity is
 **19.6 m/s²** against a **9.7 m/s²** drive at 1 g, so no quintic break of any
 duration brings its peak under the drive.
 
-The **powered climb** replaces the break and the conic with one finite burn:
+The **powered climb** replaced the break and the conic with one finite burn:
 
 1. start at the ship's parking state — the planetocentric parking orbit, or the
    station's state where a station is the departure body;
@@ -28,9 +36,9 @@ The **powered climb** replaces the break and the conic with one finite burn:
 5. hand the burn's end state to the existing departure burn, which then matches
    the coast exactly as it does on the ballistic path.
 
-It is one `FiniteBurnArc`, so the route legend draws it as a fixed burn, the
-flight report calls it a **Powered climb**, and the autopilot flies it through
-the same arc path it already handles. The plan is still certified full-field,
+It was one `FiniteBurnArc`, so the route legend drew it as a fixed burn, the
+flight report called it a **Powered climb**, and the autopilot flew it through
+the same arc path it already handles. The plan was certified full-field,
 measured, and gated by the same 1 km / 1 m/s chain.
 
 # Why the ballistic model fails at a giant
@@ -50,27 +58,27 @@ That is why one continuous burn can leave a well the break cannot break out of.
 
 # Selection
 
-The powered climb is tried **only after the ballistic climb refuses for want of
-thrust**, and only when all of these hold:
+The powered climb was tried **only after the ballistic climb refused for want of
+thrust**, and only when all of these held:
 
-* the refusal is the over-thrust case, not a time budget: the break solve did
+* the refusal was the over-thrust case, not a time budget: the break solve did
   not cross the drive at any duration, and a longer break would not cross
   either;
-* the drive is **weaker than the local gravity at the ship's parking radius**,
+* the drive was **weaker than the local gravity at the ship's parking radius**,
   `GM / r² > a` — the measured condition that makes the break impossible;
-* the commanded level is **1 g or above**. This is a scope gate, not a physics
+* the commanded level was **1 g or above**. This was a scope gate, not a physics
   gate: at 0.3 g the spiral would also fly, but the 0.3 g matrix reaches Venus,
   Saturn, Uranus and Neptune with its measured 1 g retry, and offering the
-  climb there would move those plots. Jupiter stays refused at 0.3 g, which the
-  route-options plan allows. Lowering the gate is a deliberate re-baseline of
-  those rows.
+  climb there would move those plots. Jupiter stayed refused at 0.3 g.
 
-Every body the break can lift keeps the shipped departure unchanged. A body
-whose local gravity is below the drive never enters the second model; a station
-departure never does either, because its hold orbit sits in a weak field.
+Every body the break could lift kept the shipped departure unchanged. A body
+whose local gravity was below the drive never entered the second model; a station
+departure never did either, because its hold orbit sits in a weak field.
 
-The ballistic path stays in place beside it. The refusal it returns is unchanged,
-and a diagnostic or a test can switch the second model off to measure it.
+The ballistic path stayed in place beside it. The refusal it returned was
+unchanged, and a diagnostic or a test could switch the second model off to
+measure it. Phase 1 then removed both the climb and the level gate; the
+[spiral departure](/simulation/spiral-departure.md) runs at the plan's level.
 
 # The burn law and the endpoint
 
@@ -117,7 +125,8 @@ climb's own end state to the coast; the ballistic path keeps its old scalar seed
   represented.
 * **It applies after a refusal.** It never runs on the successful path, so it
   cannot move a plan the ballistic break already builds.
-* **0.3 g stays refused at Jupiter.** See the level gate above.
+* **0.3 g stayed refused at Jupiter until Phase 1 removed the gate.** See the
+  level gate above.
 
 # Measured at the epoch
 
@@ -133,8 +142,9 @@ plain .NET harness. `Jupiter → Earth`, 200 d:
 | Clearance | — | **319 km** |
 | Climb | — | **98,986.4 s (1.1457 d)**, ends at the 1.02 × SOI ceiling |
 
-The climb's measured profile is in the tests:
-`BurnCoastBurnTripPlannerTests.AJupiterDepartureAtOneGPlotsACertifiedPoweredClimb`.
+The climb's measured profile is the **After (powered climb)** column above; the
+spiral replacement is pinned by
+`BurnCoastBurnTripPlannerTests.AJupiterDepartureAtOneGPlotsACertifiedSpiralDeparture`.
 The ballistic refusal is pinned beside it by
 `TheBallisticDepartureStillRefusesAtJupiter`, with the second model switched off.
 The 400 d probe refuses on the short-way geometry (a 49.4° retrograde arc), not

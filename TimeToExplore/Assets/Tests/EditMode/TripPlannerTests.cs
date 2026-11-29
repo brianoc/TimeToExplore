@@ -280,23 +280,27 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         [Test]
-        public void AWeakDriveCannotUseTheShortBreakFromLowEarthOrbit()
+        public void AWeakDriveUsesTheSpiralFromLowEarthOrbit()
         {
             // A 400 km Earth orbit has 8.7 m/s² of local gravity against 2.94 m/s²
-            // of thrust at 0.3 g: the short break cannot lift it, and the refusal
-            // names the level it cannot hold. The same orbit at 1 g builds.
+            // of thrust at 0.3 g: the short break cannot lift it, so the spiral
+            // departure flies. The spiral is physical at any positive thrust, so
+            // there is no level gate. The same orbit at 1 g keeps the shipped
+            // break.
             _planner.BurnLevelG = 0.3;
             ShipState ship = FlightFixture.ShipInEquatorialOrbit(_model, "earth", 400_000.0);
-            TrajectoryPlan refused = _planner.PlanAtDuration(ship, "mars",
+            TrajectoryPlan spiral = _planner.PlanAtDuration(ship, "mars",
                 60.0 * JulianDate.SecondsPerDay);
 
-            TestContext.WriteLine("weak LEO: " + refused.InfeasibleReason);
-            Assert.That(refused.IsFeasible, Is.False,
-                "0.3 g cannot fly the short break from low Earth orbit");
-            Assert.That(refused.InfeasibleReason, Does.Contain("2.942 m/s²"),
-                "the reason names the level the break cannot hold");
-            Assert.That(refused.InfeasibleReason, Does.Contain("break"),
-                "the reason names the arc that is over the drive");
+            TestContext.WriteLine("weak LEO: " + spiral.InfeasibleReason);
+            Assert.That(spiral.IsFeasible, Is.True, spiral.InfeasibleReason);
+            PlanArc climb = null;
+            foreach (PlanArc arc in spiral.Arcs)
+                if (arc.Phase == FlightPhase.Climb) climb = arc;
+            Assert.That(climb, Is.Not.Null, "the weak drive takes the spiral");
+            Assert.That(climb.IsFiniteBurn, Is.True);
+            Assert.That(spiral.ArcForPhase(FlightPhase.Departure), Is.Null,
+                "the spiral replaces the break");
 
             _planner.BurnLevelG = 1.0;
             TrajectoryPlan built = _planner.PlanAtDuration(ship, "mars",

@@ -2167,3 +2167,93 @@ of about five seconds — **5.6 → 19.5 ms** and **7.0 → 128.0 ms** — so th
 0.1–3% of the phase they are subtracted from, not a cost that was added. The
 baseline is worth re-recording on a quiet machine; this step did not re-record
 it, so the stale cells stay visible.
+
+## The spiral departure (2026-11-29)
+
+Phase 1 of [the spiral departure plan](/production/spiral-route-plan.md) replaced
+the burn-to-ceiling climb on the `Thrust` refusal path with a **prograde spiral
+departure**: burn at the plan's level until the specific energy relative to the
+departure body reaches the split's `v∞²/2`, then coast a two-body conic to the
+`1.02 × SOI` handover. The model is in [the spiral
+departure](/simulation/spiral-departure.md); the superseded climb is [the
+powered climb](/simulation/powered-climb.md).
+
+**The stop is an energy, not a radius.** At Jupiter, 1 g, `v∞ = 16 km/s`, the
+burn is **1,966.2 s (0.55 h) / 19.1 km/s** and ends at about **93,300 km**, with
+a **34.06 d** conic coast to the 49,169,399 km ceiling. At 0.3 g the same stop is
+**7,393.8 s (2.05 h) / 21.8 km/s**, ending near 182,000 km. The local gravity at
+the 1 g stop is still about 14.5 m/s², above the 9.7 m/s² drive: `v²/r` lifts the
+ship, the drive never out-thrusts gravity. Escape energy (`v∞ = 0`) is
+**0.48 h / 16.7 km/s** and the coast is the long near-parabolic one, so a 200-day
+route uses a positive `v∞`.
+
+**Probe, `Jupiter → Earth` 200 d.**
+
+| Level | Before (burn-to-ceiling climb) | After (spiral) |
+|---|---:|---:|
+| 1 g | 1,936,522.2 m/s, 8 arcs, climb 98,986.4 s to the ceiling | **95,853.6 m/s, 9 arcs**, spiral 1,966.2 s / 19.1 km/s, coast 34.06 d |
+| 0.3 g | refused `Thrust` | **104,125.6 m/s, 9 arcs**, spiral 7,393.8 s / 21.8 km/s, coast 34.05 d |
+
+The 1 g departure (the `Climb` burn) is **19.1 km/s**, not the old climb's
+~960 km/s. The plan peaks at the commanded level and closes the usual 1 km /
+1 m/s chain.
+
+**The matrix.** `tools/dotnet-bench.sh --matrix --runs 1` goes from **39 plots /
+17 refusals** to **40 / 16**, but the rows move. The Jupiter row:
+
+| Cell | Before | After |
+|---|---|---|
+| Jupiter → Mercury | 7.70427 d / 3,432,977.7 m/s at 1 g | **47.41733 d / 1,998,843.9 m/s at 0.3 g** |
+| Jupiter → Venus | 45.52876 d / 1,994,305.3 m/s at 1 g | **24.46555 d / 2,819,626.0 m/s at 0.3 g** |
+| Jupiter → Earth | 85.47083 d / 1,978,828.8 m/s at 1 g | **24.67357 d / 2,872,478.5 m/s at 0.3 g** |
+| Jupiter → Mars | refused on trip time | **62.11638 d / 452,153.4 m/s at 0.3 g** |
+
+The three old 1 g cells now publish at **0.3 g**, the level at which the spiral
+first plots; their floors are the full-blast crossings. The trade is **not a
+uniform win**: Mercury's minimum is slower but cheaper (7.70 d/3,433 km/s →
+47.42 d/1,999 km/s), Venus is faster and costs **825.3 km/s** more (45.53/1,994 →
+24.47/2,820, +41%), and Earth is much faster and costs **893.6 km/s** more
+(85.47/1,979 → 24.67/2,872, +45%) — about **0.8–0.9 Mm/s** each. At the old
+85.47 d time the spiral plan is **285.9 km/s** against **1,978.8 km/s**.
+Jupiter → Mars is the one other Jupiter cell that flips, and it is recorded, not
+hidden.
+
+The refusal classes also moved. Jupiter → Saturn and Uranus changed from
+`ShortWayGeometry` at both levels to **`TimeBudget`** at both: the spiral's
+**167.55883 d** is now the binding term — "the spiral departure needs 167.55883 d
+… and the trip leaves 122.19534 d" at Saturn — and both lost the next-window
+date they used to report. Neptune keeps `ShortWayGeometry`. The departure is now
+the stated blocker for Saturn and Uranus, not a short-way geometry.
+
+**The 23 non-Jupiter cells.** Removing the 1 g gate also moves the 0.3 g attempts
+on the **Venus, Saturn, Uranus and Neptune** rows. Those cells used to refuse at
+0.3 g with `Thrust` and plot on the 1 g retry; the spiral now flies at 0.3 g, so
+the matrix publishes the lower-level plan. **23 cells** move: Venus 5, Saturn 6,
+Uranus 5, Neptune 7. The change is not uniform: the new 0.3 g floors span
+**3.50 d** (Venus → Earth) to **947.53 d** (Venus → Uranus), and the examples run
+from **Saturn → Uranus 69.65656 → 35.81598 d (−49%)** to **Neptune → Jupiter
+30.60371 → 54.45875 d (+78%)**:
+
+| Cell | 1 g retry (before) | 0.3 g spiral (after) |
+|---|---:|---:|
+| Venus → Mercury | 2.56155 d | **4.05239 d** |
+| Uranus → Jupiter | 20.89908 d | **37.09614 d** |
+| Neptune → Jupiter | 30.60371 d | **54.45875 d** |
+| Saturn → Uranus | 69.65657 d | **35.81598 d** |
+
+The 1 g plans the retry used are still available and **unchanged**; only the
+published 0.3 g attempt moved. This is the deliberate cost of the front-loaded
+no-gate decision: the plan's "no 1 g gate" and "every cell outside the Jupiter
+row is unchanged" cannot both hold, and the no-gate decision wins. A later gate
+can restore the old rows.
+
+**The floor search.** A refused coast floor on a body whose local gravity
+exceeds the drive is retried once with the measured spiral climb (34 d) added to
+the seed, and the feasible retry is returned; a body whose first search plots
+never pays it, so a plan that already works keeps its floor. If the retry is also
+infeasible, the first refusal is returned.
+
+**Cost.** The Jupiter cells' plot times are 1.6–2.1 s, in line with the other
+Jupiter row cells. No matrix route outside the Jupiter row takes the spiral **at
+the level it used to publish**; the 23 cells take it at 0.3 g, where they used to
+refuse. The six-route benchmark has no Jupiter departure, so it is unchanged.

@@ -129,7 +129,7 @@ anchors within the ideal model.
 
 **Tests:** the spiral's energy stop; `Jupiter → Earth` 200 d at 1 g plots with a
 departure Δv under 100 km/s; the same route at 0.3 g plots; the three Jupiter
-cells' new numbers; a test that a non-Jupiter cell does not move.
+cells' new numbers; a test that a non-Jupiter cell's 1 g plan does not move.
 
 **Gate:** `tools/check.sh --changed --deep` plus the matrix.
 
@@ -137,6 +137,15 @@ cells' new numbers; a test that a non-Jupiter cell does not move.
 cheaper, and their published level may move to 0.3 g; the 0.3 g Jupiter cells
 plot where the conic geometry allows; every matrix cell outside the Jupiter row
 is unchanged, and the plot count may rise as those cells flip.
+
+**Outcome (2026-11-29):** Phase 1 shipped the no-1 g-gate decision, so the
+**23 non-Jupiter cells** (Venus 5, Saturn 6, Uranus 5, Neptune 7) that used to
+refuse at 0.3 g and plot on the 1 g retry were re-baselined at 0.3 g; their 1 g
+plans are unchanged. The plan's "no 1 g gate" and "every cell outside the
+Jupiter row is unchanged" cannot both hold, and the no-gate decision wins. The
+conflict and the measured cells are recorded in [the log](/log.md) and the
+handoff. Jupiter → Saturn and Uranus also moved from short-way geometry to a
+trip-time refusal.
 
 **Trap:** the spiral stops on an energy, not a radius. The conic starts from
 that state. The 0.3 g stop is higher and slower.

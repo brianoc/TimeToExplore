@@ -762,37 +762,37 @@ What shipped is narrower and preserves every plan:
 The `CoastRefusal` is **`Thrust`**, not `Climb`: the trip has time for the climb;
 the drive cannot fly the break.
 
-# The powered climb (2026-11-28)
+# The spiral departure (2026-11-29)
 
 A giant planet is the one departure the ballistic model cannot fly. Jupiter's
 conic parking orbit sits at **80,400 km** in **19.6 m/s²** of gravity against a
 **9.7 m/s²** drive, so no quintic break can bring its peak under the level. The
-second departure model replaces the break and the escape conic with **one finite
-burn**: prograde along the instantaneous velocity, at the commanded level,
-integrated through the summed field from the parking state to the handover
-ceiling (`1.02 × SOI`). The burn's duration is its radius crossing. Its end state
-is the departure burn's start state, exactly as the conic's ceiling state is on
-the ballistic path; the departure burn, the coast, the approach, the brake and
-the capture are the ones the profile always flies.
+second departure model is the **spiral departure**: a prograde finite burn at the
+commanded level until the specific energy reaches the split's `v∞²/2`, then a
+two-body conic coast from that state to the handover ceiling (`1.02 × SOI`). The
+coast's ceiling state is the departure burn's start state, exactly as the escape
+conic's is on the ballistic path; the departure burn, the coast, the approach,
+the brake and the capture are the ones the profile always flies.
 
-The climb is **refusal-gated**: it runs only after the ballistic build refuses
-for want of thrust, only when the drive is weaker than the local gravity at the
-parking radius, and only at 1 g or above. Every body the break can lift keeps the
-shipped departure. The arc is a `FiniteBurnArc` under the new
-`FlightPhase.Climb`, so the legend draws it as a fixed burn, the flight report
-adds a **Powered climb** row, and the autopilot flies it with no new path.
-Because a finite burn's measured peak is its commanded acceleration, the
-climb's peak is the level by construction.
+The spiral is **refusal-gated**: it runs only after the ballistic build refuses
+for want of thrust and only when the drive is weaker than the local gravity at
+the parking radius. There is **no 1 g gate**; it runs at the plan's level, 0.3 g
+included. Every body the break can lift keeps the shipped departure unchanged.
+The burn is a `FiniteBurnArc` under `FlightPhase.Climb` and the coast a
+`ConicArc` under `FlightPhase.Escape`, so the legend draws a fixed burn and a
+coast, the flight report adds a **Spiral departure** row, and the autopilot flies
+them with no new path. Because a finite burn's measured peak is its commanded
+acceleration, the spiral's peak is the level by construction.
 
 Measured at the epoch from Jupiter's conic parking orbit at 1 g, `Jupiter →
-Earth` at 200 d plots **200.00000 d, 1,936,522.2 m/s, 9.7000 m/s² peak, 8 arcs,
-319 km**, with the climb at **98,986.4 s (1.1457 d)**. Before the change the same
-probe refused `Thrust` with the bounded break. The 400 d probe still refuses on
-the short-way transfer angle (49.4°), not on the departure. The matrix goes from
-**36 plots / 20 refusals** to **39 / 17**; the three cells that flip are Jupiter's
-1 g retries, and no other cell moves. The model, its gates and its limits are in
-[The powered climb](/simulation/powered-climb.md); the decision is
-[ADR-030](/decisions/adr-030-powered-climb.md).
+Earth` at 200 d plots **200.00000 d, 95,853.6 m/s, 9.7000 m/s² peak, 9 arcs,
+319 km**, with the spiral burn at **1,966.2 s (0.55 h) / 19.1 km/s** ending at
+about **93,300 km**, and a **34.1 d** conic coast to the 49.2-million-km ceiling.
+At 0.3 g the same route plots **104,125.6 m/s** with a **2.05 h / 21.8 km/s**
+burn. Before the change the same 1 g probe spent 1,936,522.2 m/s, of which the
+burn-to-ceiling climb was about 960 km/s. The model, its gates and its limits
+are in [The spiral departure](/simulation/spiral-departure.md); the superseded
+climb is [The powered climb](/simulation/powered-climb.md).
 
 # The typed refusal
 

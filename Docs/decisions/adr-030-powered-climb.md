@@ -1,11 +1,16 @@
 ---
 type: Decision Record
 title: "ADR-030: the powered climb for a giant-planet departure"
-description: Jupiter's conic parking orbit sits in twice the 1 g drive's gravity, so the ballistic break can never cross. A second departure model — one prograde finite burn through the sphere of influence — plots it, gated on an honest thrust refusal, a drive weaker than the local gravity, and a 1 g level. No other plot moves.
+description: "Jupiter's conic parking orbit sits in twice the 1 g drive's gravity, so the ballistic break can never cross. A second departure model — one prograde finite burn through the sphere of influence — plots it, gated on an honest thrust refusal, a drive weaker than the local gravity, and a 1 g level. No other plot moves. Superseded in part on 2026-11-29: the spiral replaced it and the 1 g gate is gone."
 tags: [decision, simulation, navigation, departure, trajectory, propulsion, giant-planets]
-status: accepted
+status: superseded in part
 generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
 ---
+
+> **Superseded in part (2026-11-29).** The [spiral
+> departure](/simulation/spiral-departure.md) replaced the powered climb on the
+> `Thrust` refusal path, and the 1 g gate is gone. This decision stays as the
+> record of what was chosen then; the climb itself no longer flies.
 
 # Context
 
@@ -55,10 +60,10 @@ required. The decision is now made: **build the powered climb**.
    geometry seed are untouched.
 
 4. **The 1 g gate is scope, not physics.** At 0.3 g the spiral would also fly,
-   but the 0.3 g matrix reaches Venus, Saturn, Uranus and Neptune with its
+   but the 0.3 g matrix reached Venus, Saturn, Uranus and Neptune with its
    measured 1 g retry. Taking the powered climb there would move those plots,
-   which Phase 4b forbids. Jupiter stays refused at 0.3 g, which the plan
-   allows. Lowering the gate is a later re-baseline of those rows.
+   which Phase 4b forbids. Jupiter stayed refused at 0.3 g until Phase 1 removed
+   the gate. Lowering the gate was a later re-baseline of those rows.
 
 5. **The climb is its own flight phase.** `FlightPhase.Climb` names it for the
    legend, the flight report and the tests. The report's drive row says
@@ -122,26 +127,27 @@ fast end already makes. Planning time grows only on the Jupiter cells; the
 climb solve is cached per build and reused by the skeleton and every pin pass.
 
 **The refusal is preserved.** The ballistic build still refuses exactly where it
-did, and an internal `UsePoweredClimb` seam lets a test or a diagnostic measure
-it. The refusal sentence and the class are unchanged.
+did, and an internal `UseSpiralDeparture` seam (then `UsePoweredClimb`) lets a
+test or a diagnostic measure it. The refusal sentence and the class are
+unchanged.
 
-**0.3 g is unchanged.** Jupiter stays a `Thrust` refusal at 0.3 g; the matrix's
-Jupiter row plots because its existing 1 g retry now succeeds.
+**0.3 g stayed a `Thrust` refusal until Phase 1 removed the gate.** The matrix's
+Jupiter row plotted because its 1 g retry succeeded.
 
 # Acceptance
 
-`BurnCoastBurnTripPlannerTests.AJupiterDepartureAtOneGPlotsACertifiedPoweredClimb`
-pins the plot, the 200 d time, the measured delta-v, the commanded peak, the
-`a × T` spend, the ceiling crossing, the absent break and escape arcs, the
-report words and the closed chain.
-`TheBallisticDepartureStillRefusesAtJupiter` pins the old refusal with the second
-model off; `ADriveThatCanLiftKeepsTheBallisticDeparture`,
-`AStationDepartureKeepsTheBallisticClimb` and
-`JupiterAtPointThreeGKeepsTheBallisticRefusal` pin the gates. The existing
+`BurnCoastBurnTripPlannerTests.AJupiterDepartureAtOneGPlotsACertifiedSpiralDeparture`
+now pins the spiral replacement: the plot, the 200 d time, the energy stop, the
+conic ceiling, the report words and the closed chain. The climb's historical plot
+test was `AJupiterDepartureAtOneGPlotsACertifiedPoweredClimb` and no longer
+exists. `TheBallisticDepartureStillRefusesAtJupiter` pins the old refusal with
+the second model off; `ADriveThatCanLiftKeepsTheBallisticDeparture` and
+`AStationDepartureKeepsTheBallisticClimb` pin the boundary. The existing
 fixed-duration and floor tests are the regression fence: they must not move.
 `tools/test_dotnet_bench.py` pins both Jupiter probe verdicts.
 
-The model is in [The powered climb](/simulation/powered-climb.md), the profile in
-[Burn–coast–burn](/simulation/burn-coast-burn.md#the-powered-climb-2026-11-28),
-and the measurement in [Planning
+The model it chose is recorded in [The powered climb](/simulation/powered-climb.md);
+its departure profile was replaced by the [spiral
+departure](/simulation/spiral-departure.md) in [Burn–coast–burn](/simulation/burn-coast-burn.md#the-spiral-departure-2026-11-29),
+and the climb's measurement is in [Planning
 performance](/technical/planning-performance.md#the-powered-climb-2026-11-28).
