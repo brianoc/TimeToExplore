@@ -1211,6 +1211,83 @@ namespace TimeToExplore.Simulation
         }
 
         /// <summary>
+        /// The **powered route**: the brachistochrone with a coast, built at an
+        /// explicit trip time. The departure burn accelerates at the plan's
+        /// level along the line of sight to where the target will be at arrival,
+        /// a heliocentric conic coasts at the peak, the brake decelerates onto
+        /// the target's handover, and the existing approach and capture chain
+        /// finish the trip.
+        /// <para>
+        /// The build is the short-coast seam with its direction seed replaced by
+        /// the line of sight
+        /// (<see cref="BuildShortCoast"/>'s <c>seedDirection</c>): one accelerate
+        /// burn, one flip, one brake. The seam solve refines the attitude from
+        /// that seed, because the coast still has to meet the capture chain; this
+        /// is the first slice, not an optimal steering law.
+        /// </para>
+        /// <para>
+        /// A **station** has no capture chain to brake onto, so it is refused
+        /// rather than given a plan that does not exist. Every refusal is
+        /// reported under the `powered route:` prefix, with the seam's own text
+        /// after it and the refusal class and numbers unchanged; a build that
+        /// returns no plan at all is refused against the line of sight, never
+        /// given a fake plan.
+        /// </para>
+        /// </summary>
+        public TrajectoryPlan PlanPowered(ShipState ship, string targetId,
+            double durationSeconds)
+        {
+            BodyRuntime target = RequireDurationTarget(targetId, durationSeconds);
+
+            if (target.Data.IsStation)
+            {
+                return Reported(InfeasiblePlan(ship, target, durationSeconds,
+                    "powered route: a station is a point target with no capture chain").Plan);
+            }
+
+            // The line of sight to the lead point: where the target is when the
+            // trip arrives, not where it is at departure. That is the shape the
+            // powered family flies, and the only attitude the first slice
+            // steers by.
+            double arrivalJulianDate = ship.JulianDate + durationSeconds / SecondsPerDay;
+            _model.ComputeState(target, arrivalJulianDate,
+                out Vector3d leadPositionM, out _);
+            Vector3d direction = (leadPositionM - ship.PositionM).Normalized;
+            if (direction.SqrMagnitude < 0.5)
+            {
+                return Reported(InfeasiblePlan(ship, target, durationSeconds,
+                    "powered route: the target and the ship share a position").Plan);
+            }
+
+            BuildResult? build = BuildShortCoast(ship, target, durationSeconds,
+                seedDirection: direction);
+            if (!build.HasValue)
+            {
+                // The seam builder returns null without a sentence, so this is
+                // the generic cause: the class is ShortWayGeometry and the trace
+                // holds why (at Jupiter 1 g the burn-only seed misses its 1 m/s
+                // gate). Do not invent a more specific reason here.
+                return Reported(InfeasiblePlan(ship, target, durationSeconds,
+                    "powered route: the line-of-sight crossing has no seam").Plan);
+            }
+
+            TrajectoryPlan plan = Reported(build.Value.Plan);
+            if (plan != null && !plan.IsFeasible
+                && !string.IsNullOrEmpty(plan.InfeasibleReason))
+            {
+                // The seam speaks as the short coast; the row's reader needs the
+                // family's name. The class and numbers are the seam's own.
+                string reason = plan.InfeasibleReason;
+                const string seamPrefix = "short coast: ";
+                if (reason.StartsWith(seamPrefix, StringComparison.Ordinal))
+                    reason = reason.Substring(seamPrefix.Length);
+                plan.SetRefusal("powered route: " + reason, plan.RefusalInfo);
+            }
+
+            return plan;
+        }
+
+        /// <summary>
         /// The **coast profile's** answer at an explicit flight time, without the
         /// short-coast rescue. The rescue's range is the gap between the
         /// full-blast minimum and the coast floor; above the floor the coast's own
@@ -1380,16 +1457,19 @@ namespace TimeToExplore.Simulation
         /// <item><see cref="RouteKind.Cheapest"/> is a certified
         /// <see cref="PlanAtDuration"/> at the window's slow end, which is the
         /// lowest delta-v trip in the measured window.</item>
+        /// <item><see cref="RouteKind.Powered"/> is <see cref="PlanPowered"/> at
+        /// the requested duration: the accelerate/coast/decelerate crossing.</item>
         /// <item><see cref="RouteKind.NextWindow"/> is **not built**: the route
         /// departs in the future and that design is deferred, so the caller
         /// gets null and the row carries the date the scan reported.</item>
         /// </list>
         /// <paramref name="ship"/> is the departure state, at the candidate's
         /// <see cref="RouteCandidate.DepartureJulianDate"/>. The candidate's
-        /// geometry does not change a build today — the long-way branch was
-        /// rejected and the accelerating second burn is the planner's own
-        /// refusal-gated fallback — but it is what the session keys its caches
-        /// on, so a long-way candidate never reads a short-way plan.
+        /// geometry does not change a build today apart from the powered family
+        /// — the long-way branch was rejected and the accelerating second burn is
+        /// the planner's own refusal-gated fallback — but it is what the session
+        /// keys its caches on, so a long-way candidate never reads a short-way
+        /// plan and a coast plan is never read as a powered one.
         /// </summary>
         public TrajectoryPlan PlanCandidate(RouteCandidate candidate, ShipState ship,
             string targetId, double durationSeconds)
@@ -1400,28 +1480,34 @@ namespace TimeToExplore.Simulation
                     return PlanFastest(ship, targetId);
                 case RouteKind.Cheapest:
                     return PlanAtDuration(ship, targetId, durationSeconds);
+                case RouteKind.Powered:
+                    return PlanPowered(ship, targetId, durationSeconds);
                 default:
                     return null;
             }
         }
 
         /// <summary>
-        /// The route list for a plotted target: **fastest**, **cheapest**, and
-        /// **next window**. The three rows are always present so the panel keeps
-        /// one shape; the next-window row is disabled and carries a date only
-        /// when the refused fastest plan reports a short-way window. The
-        /// cheapest row is generated without a plan on purpose: building it on
-        /// the plot would make the common plot pay for a row most players never
-        /// choose and would move its cost away from the measured baseline.
+        /// The route list for a plotted target: **fastest**, **cheapest**,
+        /// **powered**, and **next window**. Fastest and cheapest are always
+        /// present, and the next-window row is always present, so the panel keeps
+        /// one shape; the powered row appears only when a feasible plan has a
+        /// heliocentric crossing to accelerate across. The next-window row is
+        /// disabled and carries a date only when the refused fastest plan reports
+        /// a short-way window. The cheapest and powered rows are generated
+        /// without a plan on purpose: building them on the plot would make the
+        /// common plot pay for a row most players never choose and would move its
+        /// cost away from the measured baseline.
         /// <para>
         /// The fastest row carries the fast plan the plot publishes — the start
         /// trip, eight slider steps above the window's minimum — because a row
         /// must never show numbers or fly a plan the screen does not hold.
         /// <paramref name="publishedFastest"/> is that plan; the window's
         /// <see cref="PlanFastest"/> remains the slider's left end and the
-        /// source of the next-window date. A refused plan makes the fastest and
-        /// cheapest rows unselectable and leaves the next-window row's date and
-        /// refusal class beside it.
+        /// source of the next-window date. A refused plan makes the fastest,
+        /// cheapest and powered rows unselectable (the powered row is not offered
+        /// at all) and leaves the next-window row's date and refusal class beside
+        /// it.
         /// </para>
         /// </summary>
         /// <param name="fastest">The window's <see cref="PlanFastest"/> result.
@@ -1435,7 +1521,7 @@ namespace TimeToExplore.Simulation
 
             TrajectoryPlan fastestRow = publishedFastest ?? fastest;
             bool feasible = fastestRow.IsFeasible;
-            var options = new List<RouteOption>(3);
+            var options = new List<RouteOption>(4);
             options.Add(new RouteOption(
                 new RouteCandidate(RouteKind.Fastest, RouteCandidate.LabelFor(RouteKind.Fastest),
                     fastestRow.DepartureJulianDate, CoastBranch.ShortWay,
@@ -1447,6 +1533,20 @@ namespace TimeToExplore.Simulation
                     fastest.DepartureJulianDate, CoastBranch.ShortWay,
                     SecondBurnSense.Brake),
                 null, fastest.IsFeasible, CoastRefusal.None, double.NaN));
+
+            // The powered row is a comparison at the time the player already
+            // sees, so it exists only where that time is a heliocentric crossing
+            // of a planet: a station has no capture chain to brake onto and a
+            // trip that starts inside the target's sphere has no crossing.
+            if (feasible && HasHeliocentricCrossing(fastestRow))
+            {
+                options.Add(new RouteOption(
+                    new RouteCandidate(RouteKind.Powered,
+                        RouteCandidate.LabelFor(RouteKind.Powered),
+                        fastestRow.DepartureJulianDate, CoastBranch.ShortWay,
+                        SecondBurnSense.Brake, RouteFamily.Powered),
+                    null, true, CoastRefusal.None, double.NaN));
+            }
 
             // The row is always on the list: a future departure is deferred, so
             // it is display only. A refused fastest plan fills its date; a
@@ -1461,6 +1561,24 @@ namespace TimeToExplore.Simulation
                 hasWindow ? fastest.NextWindowJulianDate : double.NaN));
 
             return options;
+        }
+
+        /// <summary>True when a plan crosses from one body's sphere to
+        /// another's: a planet target, not a station, and a full arc chain rather
+        /// than the single quintic capture of a trip that starts inside the
+        /// target's sphere. The powered row uses it to decide whether there is a
+        /// crossing to build at all.</summary>
+        private bool HasHeliocentricCrossing(TrajectoryPlan plan)
+        {
+            if (plan == null || string.IsNullOrEmpty(plan.TargetId)) return false;
+
+            BodyRuntime target = _model.Get(plan.TargetId);
+            if (target == null || target.Data.IsStation) return false;
+
+            foreach (PlanArc arc in plan.Arcs)
+                if (arc.Phase == FlightPhase.Cruise) return true;
+
+            return false;
         }
 
         /// <summary>
@@ -2035,11 +2153,17 @@ namespace TimeToExplore.Simulation
         /// no branch reports the residual it reached rather than a plan.
         ///
         /// This runs only from <see cref="PlanAtDuration"/> for a coast refusal in
-        /// the gap. <see cref="Plan"/>, its floor search, and the fixed-duration
+        /// the gap, and from <see cref="PlanPowered"/>, which supplies a
+        /// <paramref name="seedDirection"/> in place of the burn-only solution's
+        /// ray. <see cref="Plan"/>, its floor search, and the fixed-duration
         /// anchors never take this branch.
         /// </summary>
+        /// <param name="seedDirection">The line-of-sight direction a powered
+        /// build starts the seam from, or null for the burn-only solution's own
+        /// ray and brake direction. The burn-only durations are kept either
+        /// way, so the existing callers' plans do not move.</param>
         private BuildResult? BuildShortCoast(ShipState ship, BodyRuntime target,
-            double totalSeconds)
+            double totalSeconds, Vector3d? seedDirection = null)
         {
             double acceleration = FixedBurnAccelerationMps2;
             if (!(acceleration > 0.0)) return null;
@@ -2166,8 +2290,24 @@ namespace TimeToExplore.Simulation
 
             double coastSeedSeconds = Math.Max(
                 totalSeconds - burnOnly.FlightTimeSeconds, 0.0);
-            var seed = new BurnOnlySeed(burnOnlySolution.Ray,
-                burnOnlySolution.BrakeDirection, burnOnlySolution.BurnSeconds,
+
+            // A powered build starts the seam along the line of sight to the
+            // lead point, with the brake opposed to it. The durations are the
+            // burn-only solution's, so only the attitude seed moves.
+            Vector3d seedRay = burnOnlySolution.Ray;
+            Vector3d seedBrakeDirection = burnOnlySolution.BrakeDirection;
+            if (seedDirection.HasValue)
+            {
+                Vector3d seeded = seedDirection.Value.Normalized;
+                if (seeded.SqrMagnitude > 0.5)
+                {
+                    seedRay = seeded;
+                    seedBrakeDirection = -seeded;
+                }
+            }
+
+            var seed = new BurnOnlySeed(seedRay,
+                seedBrakeDirection, burnOnlySolution.BurnSeconds,
                 burnOnlySolution.BrakeSeconds);
 
             Trace?.Invoke($"short coast: seed c {coastSeedSeconds:F1} s from the " +

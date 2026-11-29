@@ -175,6 +175,27 @@ default plot is byte-identical, and the tests pass.
 **Trap:** the route list is three rows today. A fourth row changes the panel
 height and the layout tests; grow the panel, do not overlap the footer.
 
+**Outcome (2026-11-29):** Phase 2 shipped the **Powered** row at the current
+default plan's trip time. `TripPlanner.PlanPowered` is the short-coast seam with
+a line-of-sight direction seed, so it reuses the departure climb and the conic
+capture; `RouteKind.Powered` and `RouteFamily` carry the row, and the family is
+part of the candidate's cache geometry. Measured at the epoch, Jupiter → Earth at
+0.3 g and **52.76016 d** (the trip time a plot opens at) is **933,417.0 m/s** in
+eight arcs; Gateway → Mars at the default **8.55319 d** is **722,616.4 m/s** on
+both the coast and powered rows. The plot and selection did not move: the matrix
+stays **40 plots / 16 refusals**, and the plot still publishes the start trip and
+selects Fastest. Two limits are measured and tested at the epoch: a 200 d build
+at 0.3 g refuses `Approach` because the short-coast seam has no planetocentric
+approach (the brake would start 285,440 km from Earth, inside the 943,144 km
+ceiling), and a 200 d build at 1 g refuses with the generic line-of-sight seam
+sentence (`ShortWayGeometry`); the trace's cause is the burn-only seed missing
+the chain gate, which the plan cannot carry. A refused selection returns to the
+row whose plan is still on screen (Fastest when no row holds it) with the preview
+unchanged; a refused retime keeps the published plan and caches nothing; a
+refused rebuild keeps the row and its previous plan. A feasible powered rebuild
+keeps the coast window measured at the old level and style, so the slider's
+advertised range is frozen at that window.
+
 ## Phase 3 — the sprint (optional)
 
 **Goal:** the minimum-time end of the powered family.

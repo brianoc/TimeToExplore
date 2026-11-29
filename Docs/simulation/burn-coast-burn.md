@@ -794,6 +794,59 @@ burn-to-ceiling climb was about 960 km/s. The model, its gates and its limits
 are in [The spiral departure](/simulation/spiral-departure.md); the superseded
 climb is [The powered climb](/simulation/powered-climb.md).
 
+# The powered route (2026-11-29)
+
+The **powered route** is the brachistochrone with a coast, added as a fourth
+route row at the trip time the nav computer already shows. It is not a new
+default: `Plot` still publishes the fastest row's start trip. The profile
+accelerates at the plan's level along the **line of sight to the target's
+arrival position**, coasts at the peak, flips once, and brakes onto the capture
+chain. The build is the **short-coast seam** with its direction seed replaced by
+that line of sight (`BuildShortCoast`'s `seedDirection`): one accelerate burn,
+one flip, one brake, the profile's own departure climb, and the conic or hybrid
+capture where the brake starts clear of it. The seam solve still refines the
+attitude, because the coast has to meet the capture chain; that refinement is
+the first slice, not an optimal steering law.
+
+`RouteKind.Powered` and `RouteFamily.Powered` carry the row. The family is part
+of the candidate's cache geometry beside the coast branch and the second-burn
+sense, so a coast plan and a powered plan at the same duration never read each
+other. `TripPlanner.PlanPowered(ship, target, durationSeconds)` is the builder;
+a station is refused with a reason (it has no capture chain), and a seam that
+does not close returns its refusal rather than a fake plan.
+
+Measured at the epoch from Jupiter's conic parking orbit to **Earth at 0.3 g and
+52.76016 d**, the trip time a plot opens at (the default preview time):
+
+| Arc | Duration | Δv (km/s) | Drive |
+|---|---:|---:|---|
+| Spiral departure (finite burn) | 0.0852 d (122.7 min) | 21.664 | prograde about Jupiter |
+| Escape (conic) | 34.4985 d | 0.038 | off |
+| Cruise accelerate (finite burn) | 1.7328 d (2,495.2 min) | 440.450 | along the line of sight |
+| Cruise coast (conic) | 14.5488 d | 0.003 | off |
+| Brake (finite burn) | 1.8371 d (2,645.5 min) | 466.978 | retrograde |
+| Capture chain (three conics) | 0.0577 d | 4.284 | off |
+| **Total** | **52.76016 d** | **933.417** | 8 arcs, peak 2.9420 m/s² |
+
+The first slice has two measured limits, both at the epoch. A **long coast** is
+refused, not stitched: at 200 d and 0.3 g the brake would start 285,440 km from
+Earth, inside the 943,144 km handover ceiling, and the short-coast seam does not
+build the planetocentric approach leg. At **1 g** the `Jupiter → Earth` build
+refuses at every measured duration; the plan can only report the generic
+line-of-sight seam sentence (`powered route: … no seam`, class
+`ShortWayGeometry`), because the seam builder returns no plan and no reason. The
+trace shows the burn-only seed missing its 1 m/s chain gate by about 1.4 m/s,
+but that cause is not carried on the plan and is not what the test asserts.
+Jupiter's published level is 0.3 g. Where the coast profile builds the same
+total, the refined seam lands on the same trajectory: Gateway → Mars at a fixed
+**8.55 d** is **723,079.7 m/s** on both rows, and at the plot's default
+**8.55319 d** both read **722,616.4 m/s**. The row is a comparison at the time on
+screen, and the sprint is where the family is meant to change the answer. A
+feasible rebuild of the powered row — an arrival-style or burn-level change —
+keeps the coast window the plot measured at the old level and style, so the
+slider's advertised range stays frozen at that window. Phase 4 writes the full
+concept and ADR-031.
+
 # The typed refusal
 
 A plan that cannot be built carries two answers: the sentence a person reads and

@@ -1027,12 +1027,19 @@ namespace TimeToExplore.Tests.EditMode
             Update();
 
             Assert.That(_hud.RouteListVisible, Is.True);
-            Assert.That(_hud.RouteRowCount, Is.EqualTo(3),
-                "the list keeps one shape: fastest, cheapest, next window");
+            Assert.That(_hud.RouteRowCount, Is.EqualTo(4),
+                "fastest, cheapest, powered, next window");
             Assert.That(TextNamed("RouteRow0Name").text, Is.EqualTo("Fastest"));
             Assert.That(TextNamed("RouteRow1Name").text, Is.EqualTo("Cheapest"));
-            Assert.That(TextNamed("RouteRow2Name").text, Is.EqualTo("Next window"));
-            Assert.That(ButtonNamed("RouteRow2").interactable, Is.False,
+            Assert.That(TextNamed("RouteRow2Name").text, Is.EqualTo("Powered"));
+            Assert.That(TextNamed("RouteRow3Name").text, Is.EqualTo("Next window"));
+            Assert.That(ButtonNamed("RouteRow2").interactable, Is.True,
+                "the powered row is selectable before it is built");
+            Assert.That(TextNamed("RouteRow2Value").text, Is.EqualTo("Not built"));
+            Assert.That(TextNamed("RouteRow2Dates").text,
+                Does.Contain("same trip as today"),
+                "the powered row compares at the time already on screen");
+            Assert.That(ButtonNamed("RouteRow3").interactable, Is.False,
                 "a successful route has no next window to select");
             Assert.That(_hud.RouteRowSelected(0), Is.True,
                 "the plot selects the fastest row by default");
@@ -1083,6 +1090,53 @@ namespace TimeToExplore.Tests.EditMode
                 "the row shows its values once the plan lands");
             Assert.That(TextNamed("RouteRow1Dates").text, Does.Contain("→"));
             Assert.That(TextNamed("RouteRow1Value").text, Does.Not.Contain("Building"));
+        }
+
+        [Test]
+        public void ClickingPoweredCallsTheSessionShowsPendingThenValues()
+        {
+            Build();
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            _bootstrap.Select(mars);
+            _hud.OpenDetails();
+            _bootstrap.PlotRoute(mars);
+            WaitForPreview();
+            Update();
+            Update();
+
+            double duration = _bootstrap.Flight.Preview.FlightTimeSeconds;
+            Button powered = ButtonNamed("RouteRow2");
+            Assert.That(powered.interactable, Is.True);
+            Assert.That(TextNamed("RouteRow2Value").text, Is.EqualTo("Not built"));
+
+            powered.onClick.Invoke();
+            Update();
+
+            Assert.That(_bootstrap.Flight.SelectedRoute, Is.EqualTo(RouteKind.Powered),
+                "the row click calls the session's SelectRoute");
+            Assert.That(_bootstrap.Flight.IsRoutePending, Is.True,
+                "the powered row is building");
+            Assert.That(TextNamed("RouteRow2Value").text, Does.Contain("Building"));
+            Assert.That(TextNamed("RouteRow2Dates").text,
+                Does.Contain("same trip as today"));
+            Assert.That(_hud.RouteRowSelected(2), Is.True);
+
+            PumpUntil(() => !_bootstrap.Flight.IsRoutePending
+                            && _bootstrap.Flight.RouteOptions
+                                .First(option => option.Kind == RouteKind.Powered)
+                                .Plan != null,
+                "the powered plan was never published");
+
+            Assert.That(TextNamed("RouteRow2Value").text, Does.Contain("km/s"),
+                "the row shows its values once the plan lands");
+            Assert.That(TextNamed("RouteRow2Dates").text, Does.Contain("→"));
+            Assert.That(TextNamed("RouteRow2Value").text, Does.Not.Contain("Building"));
+            Assert.That(_bootstrap.Flight.Preview.FlightTimeSeconds,
+                Is.EqualTo(duration).Within(1.0),
+                "the powered row builds at the time the plot opened at");
+            Assert.That(_bootstrap.Trajectory.Plan,
+                Is.SameAs(_bootstrap.Flight.Preview),
+                "the drawn route follows the powered row");
         }
 
         [Test]
@@ -1137,6 +1191,9 @@ namespace TimeToExplore.Tests.EditMode
                 "Saturn's plot is the refused short-way geometry");
             Assert.That(_hud.RouteRowCount, Is.EqualTo(3),
                 "fastest, cheapest, and the next window");
+            Assert.That(_bootstrap.Flight.RouteOptions
+                    .Any(option => option.Kind == RouteKind.Powered),
+                Is.False, "a refused route has no crossing to power across");
 
             RouteOption next = _bootstrap.Flight.RouteOptions
                 .First(option => option.Kind == RouteKind.NextWindow);

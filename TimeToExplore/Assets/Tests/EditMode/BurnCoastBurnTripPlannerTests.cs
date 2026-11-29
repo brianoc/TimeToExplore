@@ -1435,6 +1435,132 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         /// <summary>
+        /// The powered route is the brachistochrone with a coast: accelerate at
+        /// the plan's level along the line of sight to the lead point, coast, flip
+        /// and decelerate onto the target's handover, then the existing capture.
+        /// It reuses the short-coast seam, so it inherits the departure climb
+        /// (here Jupiter's spiral) and the conic capture, and the seam solve
+        /// refines the attitude from that seed.
+        /// <para>
+        /// Measured at the epoch at **0.3 g and 52.76016 d**, the trip time a
+        /// plot of `Jupiter → Earth` opens at. The spiral climbs in **7,364 s /
+        /// 21.66 km/s**, the escape conic takes **34.50 d**, the accelerate burn
+        /// **1.73 d / 440.45 km/s**, the cruise coast **14.55 d**, the brake
+        /// **1.84 d / 466.98 km/s**, and the capture chain closes on the conic
+        /// parking orbit. The plan is eight arcs and **933,417 m/s**.
+        /// </para>
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void APoweredJupiterEarthBuildPlotsTheAccelerateCoastDecelerate()
+        {
+            _planner.BurnLevelG = 0.3;
+            double seconds = 52.76016 * JulianDate.SecondsPerDay;
+            TrajectoryPlan plan = _planner.PlanPowered(PlanetDeparture("jupiter"),
+                "earth", seconds);
+            PrintPlan(plan);
+
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(plan.FlightTimeSeconds, Is.EqualTo(seconds).Within(1.0),
+                "the requested time is the plan's time");
+            Assert.That(plan.DeltaVMps, Is.EqualTo(933_417.0).Within(2_000.0),
+                "the measured 0.3 g powered profile");
+            Assert.That(plan.ArcForPhase(FlightPhase.Departure), Is.Null,
+                "the spiral replaces the ballistic break on Jupiter");
+            Assert.That(plan.PeakThrustMps2,
+                Is.LessThanOrEqualTo(_planner.FixedBurnAccelerationMps2 * (1.0 + 1e-6)));
+
+            // The departure climb is the spiral the coast path flies.
+            PlanArc climb = FindArc(plan, FlightPhase.Climb, finiteBurn: true);
+            Assert.That(climb, Is.Not.Null, "the spiral departure is one finite burn");
+            Assert.That(climb.DeltaVMps, Is.EqualTo(21_664.0).Within(1_000.0),
+                "the 0.3 g spiral stop");
+            Assert.That(plan.ArcForPhase(FlightPhase.Escape), Is.Not.Null,
+                "a conic coast follows the spiral burn");
+
+            // One accelerate burn, one coast, one brake.
+            PlanArc accelerate = FindArc(plan, FlightPhase.Cruise, finiteBurn: true);
+            Assert.That(accelerate, Is.Not.Null, "the powered crossing accelerates");
+            Assert.That(((FiniteBurnArc)accelerate.Path).IsRetrograde, Is.False,
+                "the first burn follows the line of sight");
+            Assert.That(accelerate.DeltaVMps,
+                Is.EqualTo(440_450.0).Within(2_000.0), "the measured accelerate burn");
+
+            PlanArc coast = FindArc(plan, FlightPhase.Cruise, finiteBurn: false);
+            Assert.That(coast, Is.Not.Null, "a cruise coast separates the two burns");
+            Assert.That(coast.IsCoast, Is.True);
+            Assert.That(coast.DurationSeconds / JulianDate.SecondsPerDay,
+                Is.EqualTo(14.5488).Within(0.01), "the measured coast");
+
+            PlanArc brake = FindArc(plan, FlightPhase.Capture, finiteBurn: true);
+            Assert.That(brake, Is.Not.Null, "the powered crossing decelerates");
+            Assert.That(((FiniteBurnArc)brake.Path).IsRetrograde, Is.True);
+            Assert.That(brake.DeltaVMps,
+                Is.EqualTo(466_978.0).Within(2_000.0), "the measured brake");
+
+            Assert.That(plan.Arcs.Count, Is.EqualTo(8));
+            Assert.That(plan.Arcs[plan.Arcs.Count - 1].Phase,
+                Is.EqualTo(FlightPhase.Parking), "the existing capture chain parks");
+            AssertChainCloses(plan);
+        }
+
+        /// <summary>
+        /// The first slice's limit: the short-coast seam does not build a
+        /// planetocentric approach, so a long coast that ends inside the target's
+        /// handover ceiling is refused rather than stitched to a brake that starts
+        /// below it. Measured at the epoch, `Jupiter → Earth` at 0.3 g and 200 d
+        /// puts the brake's start **285,440 km** from Earth, inside the
+        /// **943,144 km** ceiling, and the plan is a refusal with the reason, not
+        /// a fake plan. The sentence carries the `powered route:` prefix and the
+        /// seam's own words after it.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void APoweredBuildAtTwoHundredDaysRefusesTheCoastInsideTheCeiling()
+        {
+            _planner.BurnLevelG = 0.3;
+            TrajectoryPlan plan = _planner.PlanPowered(PlanetDeparture("jupiter"),
+                "earth", 200.0 * JulianDate.SecondsPerDay);
+            TestContext.WriteLine(plan.InfeasibleReason);
+
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.Approach),
+                plan.InfeasibleReason);
+            Assert.That(plan.InfeasibleReason, Does.StartWith("powered route: "));
+            Assert.That(plan.InfeasibleReason, Does.Contain("handover ceiling"));
+            Assert.That(plan.InfeasibleReason, Does.Contain("planetocentric approach"));
+            Assert.That(plan.Arcs.Count, Is.EqualTo(1),
+                "a refusal carries no route arcs, only the placeholder");
+        }
+
+        /// <summary>
+        /// The second measured limit: at **1 g** the Jupiter → Earth build returns
+        /// no seam. `BuildShortCoast` returns null without a reason, so the plan
+        /// can only report the generic line-of-sight sentence, class
+        /// `ShortWayGeometry`; the trace shows the burn-only seed missing its
+        /// 1 m/s chain gate by about 1.4 m/s, but that cause is not carried on the
+        /// plan and is not what this test asserts. Measured at the epoch, 200 d.
+        /// </summary>
+        [Category("flight")]
+        [Test]
+        public void APoweredJupiterEarthBuildAtOneGRefusesWithoutASeam()
+        {
+            _planner.BurnLevelG = 1.0;
+            TrajectoryPlan plan = _planner.PlanPowered(PlanetDeparture("jupiter"),
+                "earth", 200.0 * JulianDate.SecondsPerDay);
+            TestContext.WriteLine(plan.InfeasibleReason);
+
+            Assert.That(plan.IsFeasible, Is.False);
+            Assert.That(plan.Refusal, Is.EqualTo(CoastRefusal.ShortWayGeometry),
+                plan.InfeasibleReason);
+            Assert.That(plan.InfeasibleReason, Does.StartWith("powered route: "));
+            Assert.That(plan.InfeasibleReason, Does.Contain("no seam"));
+            Assert.That(plan.Arcs.Count, Is.EqualTo(1),
+                "a refusal carries no route arcs, only the placeholder");
+        }
+
+        /// <summary>
         /// A non-Jupiter cell the spiral moves at 0.3 g. Venus → Mercury used to
         /// refuse at 0.3 g and plot on the 1 g retry; the spiral now flies at
         /// 0.3 g and the floor moves from 2.5616 d to 4.0524 d. The 1 g plan is

@@ -3,8 +3,8 @@ using System;
 namespace TimeToExplore.Simulation
 {
     /// <summary>Which of the route list's rows a plan belongs to. The list is
-    /// fastest, cheapest, next window; the accelerating second burn is a
-    /// variant of a build, not a row.</summary>
+    /// fastest, cheapest, powered, next window; the accelerating second burn is
+    /// a variant of a build, not a row.</summary>
     public enum RouteKind
     {
         /// <summary>The planner's <see cref="TripPlanner.PlanFastest"/>
@@ -16,10 +16,36 @@ namespace TimeToExplore.Simulation
         /// plot.</summary>
         Cheapest,
 
+        /// <summary>The brachistochrone with a coast at the current default
+        /// plan's trip time: accelerate along the line of sight, coast, brake,
+        /// then the existing capture. Built on selection, never by the
+        /// plot.</summary>
+        Powered,
+
         /// <summary>The date the short-way geometry returns. Display only: a
         /// future departure is deferred, so this row is never selected or
         /// flown.</summary>
         NextWindow
+    }
+
+    /// <summary>Which physical family a route row belongs to. The family is part
+    /// of the candidate's cache geometry, so a coast plan and a powered plan at
+    /// the same duration are never read as each other. <see cref="Sprint"/> is
+    /// the reserved minimum-time member of the powered family; it is not a row
+    /// yet.</summary>
+    public enum RouteFamily
+    {
+        /// <summary>The burn–coast–burn profile the planner has always
+        /// flown.</summary>
+        Coast,
+
+        /// <summary>The accelerate/coast/decelerate crossing, built at a fixed
+        /// trip time.</summary>
+        Powered,
+
+        /// <summary>The powered crossing at its minimum time. Reserved: no row
+        /// and no builder uses it yet.</summary>
+        Sprint
     }
 
     /// <summary>
@@ -39,21 +65,23 @@ namespace TimeToExplore.Simulation
 
     /// <summary>
     /// One route a plot can offer: which row it is, the departure it is dated
-    /// at, the coast branch and the second-burn sense that built it. The
-    /// candidate is the cache's geometry: a window, a plan or a pin seed built
-    /// for one candidate is never read by another, even when the departure
-    /// date, target, burn level and arrival style match.
+    /// at, the coast branch, the second-burn sense and the family that built it.
+    /// The candidate is the cache's geometry: a window, a plan or a pin seed
+    /// built for one candidate is never read by another, even when the
+    /// departure date, target, burn level and arrival style match.
     /// </summary>
     public readonly struct RouteCandidate : IEquatable<RouteCandidate>
     {
         public RouteCandidate(RouteKind kind, string label, double departureJulianDate,
-            CoastBranch branch, SecondBurnSense secondBurn)
+            CoastBranch branch, SecondBurnSense secondBurn,
+            RouteFamily family = RouteFamily.Coast)
         {
             Kind = kind;
             Label = label;
             DepartureJulianDate = departureJulianDate;
             Branch = branch;
             SecondBurn = secondBurn;
+            Family = family;
         }
 
         public RouteKind Kind { get; }
@@ -74,18 +102,24 @@ namespace TimeToExplore.Simulation
         /// not another row.</summary>
         public SecondBurnSense SecondBurn { get; }
 
-        /// <summary>The candidate's cache geometry: the branch and the
-        /// second-burn sense, without the row's kind or date.</summary>
-        internal RouteGeometry Geometry => new RouteGeometry(Branch, SecondBurn);
+        /// <summary>Which physical family built the candidate. The powered row
+        /// is <see cref="RouteFamily.Powered"/>; every other row is the
+        /// coast.</summary>
+        public RouteFamily Family { get; }
 
-        /// <summary>The row's label. The three are fixed words, so a caller
-        /// that only holds a <see cref="RouteKind"/> can name it.</summary>
+        /// <summary>The candidate's cache geometry: the branch, the second-burn
+        /// sense and the family, without the row's kind or date.</summary>
+        internal RouteGeometry Geometry => new RouteGeometry(Branch, SecondBurn, Family);
+
+        /// <summary>The row's label. The four are fixed words, so a caller that
+        /// only holds a <see cref="RouteKind"/> can name it.</summary>
         public static string LabelFor(RouteKind kind)
         {
             switch (kind)
             {
                 case RouteKind.Fastest: return "Fastest";
                 case RouteKind.Cheapest: return "Cheapest";
+                case RouteKind.Powered: return "Powered";
                 case RouteKind.NextWindow: return "Next window";
                 default: return kind.ToString();
             }
@@ -96,7 +130,8 @@ namespace TimeToExplore.Simulation
             && string.Equals(Label, other.Label, StringComparison.Ordinal)
             && DepartureJulianDate.Equals(other.DepartureJulianDate)
             && Branch == other.Branch
-            && SecondBurn == other.SecondBurn;
+            && SecondBurn == other.SecondBurn
+            && Family == other.Family;
 
         public override bool Equals(object obj) =>
             obj is RouteCandidate other && Equals(other);
@@ -110,6 +145,7 @@ namespace TimeToExplore.Simulation
                 hash = hash * 397 ^ DepartureJulianDate.GetHashCode();
                 hash = hash * 397 ^ (int)Branch;
                 hash = hash * 397 ^ (int)SecondBurn;
+                hash = hash * 397 ^ (int)Family;
                 return hash;
             }
         }
@@ -119,11 +155,11 @@ namespace TimeToExplore.Simulation
 
     /// <summary>
     /// One row of the route list, as the HUD reads it. The row exists whether
-    /// or not its plan does: the cheapest row is on the list from the plot but
-    /// carries no plan until the player selects it, and the next-window row
-    /// carries the date and the refusal that produced it and is never
-    /// selectable. <see cref="Plan"/> is the route's own plan at the duration
-    /// that defines it — the fastest row's is the window's
+    /// or not its plan does: the cheapest and powered rows are on the list from
+    /// the plot but carry no plan until the player selects one, and the
+    /// next-window row carries the date and the refusal that produced it and is
+    /// never selectable. <see cref="Plan"/> is the route's own plan at the
+    /// duration that defines it — the fastest row's is the window's
     /// <see cref="TripPlanner.PlanFastest"/> plan, not the plotted start trip.
     /// </summary>
     public sealed class RouteOption
@@ -145,7 +181,8 @@ namespace TimeToExplore.Simulation
         public string Label => Candidate.Label;
 
         /// <summary>The route's plan, or null while it has not been built. The
-        /// cheapest row is unbuilt until the player selects it.</summary>
+        /// cheapest and powered rows are unbuilt until the player selects
+        /// one.</summary>
         public TrajectoryPlan Plan { get; internal set; }
 
         /// <summary>Fill the row's plan once a build delivers it. The session
@@ -154,8 +191,8 @@ namespace TimeToExplore.Simulation
 
         public bool IsBuilt => Plan != null;
 
-        /// <summary>True when selecting the row can publish a plan. The fastest
-        /// and cheapest rows are selectable on a route that plotted; the
+        /// <summary>True when selecting the row can publish a plan. The fastest,
+        /// cheapest and powered rows are selectable on a route that plotted; the
         /// next-window row never is, because its departure is in the future and
         /// that design is deferred.</summary>
         public bool IsSelectable { get; }
@@ -163,7 +200,7 @@ namespace TimeToExplore.Simulation
         /// <summary>The refusal class the row reports. The fastest row carries
         /// its own build's class, the next-window row the class of the refused
         /// fastest plan it waits on (or <see cref="CoastRefusal.None"/> when
-        /// there is no window), and an unbuilt cheapest row
+        /// there is no window), and an unbuilt cheapest or powered row
         /// <see cref="CoastRefusal.None"/>.</summary>
         public CoastRefusal Refusal { get; }
 
@@ -179,38 +216,45 @@ namespace TimeToExplore.Simulation
     /// <summary>
     /// The part of a <see cref="RouteCandidate"/> the caches key on. The
     /// departure date, target, burn level and arrival style are already in the
-    /// window key; the branch and the second-burn sense complete it, so a
-    /// long-way plan or seed can never be read by a short-way build and an
-    /// accelerating plan can never seed a braking one.
+    /// window key; the branch, the second-burn sense and the family complete it,
+    /// so a long-way plan or seed can never be read by a short-way build, an
+    /// accelerating plan can never seed a braking one, and a coast plan is never
+    /// read as a powered one at the same duration.
     /// </summary>
     internal readonly struct RouteGeometry : IEquatable<RouteGeometry>
     {
-        public RouteGeometry(CoastBranch branch, SecondBurnSense secondBurn)
+        public RouteGeometry(CoastBranch branch, SecondBurnSense secondBurn,
+            RouteFamily family = RouteFamily.Coast)
         {
             Branch = branch;
             SecondBurn = secondBurn;
+            Family = family;
         }
 
         public CoastBranch Branch { get; }
         public SecondBurnSense SecondBurn { get; }
 
-        /// <summary>The geometry every route row asks for today: the short way,
-        /// braking.</summary>
+        /// <summary>Which family the window or plan was built for.</summary>
+        public RouteFamily Family { get; }
+
+        /// <summary>The geometry every coast route row asks for today: the short
+        /// way, braking.</summary>
         public static RouteGeometry ShortWayBrake =>
             new RouteGeometry(CoastBranch.ShortWay, SecondBurnSense.Brake);
 
         public RouteGeometry WithSense(SecondBurnSense sense) =>
-            new RouteGeometry(Branch, sense);
+            new RouteGeometry(Branch, sense, Family);
 
         public bool Equals(RouteGeometry other) =>
-            Branch == other.Branch && SecondBurn == other.SecondBurn;
+            Branch == other.Branch && SecondBurn == other.SecondBurn
+            && Family == other.Family;
 
         public override bool Equals(object obj) =>
             obj is RouteGeometry other && Equals(other);
 
         public override int GetHashCode() =>
-            (int)Branch * 397 ^ (int)SecondBurn;
+            ((int)Branch * 397 ^ (int)SecondBurn) * 397 ^ (int)Family;
 
-        public override string ToString() => $"{Branch}/{SecondBurn}";
+        public override string ToString() => $"{Branch}/{SecondBurn}/{Family}";
     }
 }

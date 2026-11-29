@@ -12,79 +12,101 @@ commit.
   (56 ordered pairs × 0.3 g and 1 g), plus `--spiral-stop` for the Phase 1
   anchor. No production code changed. The artefact directory is gitignored.
 - **Phase 1 — the spiral departure (2026-11-29).** On a `Thrust` refusal the
-  planner now burns prograde at the plan's level until the specific energy
-  reaches the split's `v∞²/2`, then coasts a two-body conic to the `1.02 × SOI`
-  handover. The burn-to-ceiling climb, the 1 g gate and `DepartureClimb.Powered`
-  are gone. `UseSpiralDeparture` is the test seam; the report says **Spiral
-  departure**. Concept: [The spiral departure](Docs/simulation/spiral-departure.md).
-  The superseded climb stays in `Docs/simulation/powered-climb.md`.
-- The plan, its front-loaded decisions, the index link and the log entry are on
-  `main`.
+  planner burns prograde at the plan's level until the specific energy reaches
+  the split's `v∞²/2`, then coasts a two-body conic to the `1.02 × SOI`
+  handover. `UseSpiralDeparture` is the test seam. Concept: [The spiral
+  departure](Docs/simulation/spiral-departure.md).
+- **Phase 2 — the powered route (2026-11-29).** A plotted planet crossing now
+  offers a fourth row, **Powered**, built on selection at the current default
+  plan's trip time. `TripPlanner.PlanPowered` is the short-coast seam with a
+  line-of-sight direction seed: one accelerate burn, one coast, one brake, then
+  the existing capture. `RouteKind.Powered` and `RouteFamily` carry the row,
+  and the family is part of the candidate's cache geometry. The default plot
+  and selection do not move. Concepts: [The flight
+  session](Docs/technical/flight-session.md#the-route-list) and [the powered
+  route](Docs/simulation/burn-coast-burn.md#the-powered-route-2026-11-29).
 
 ## Next
 
-**Phase 2 — the powered route.** Add the brachistochrone-with-coast as a
-`RouteKind.Powered` row at the current default plan's trip time: accelerate
-along the line of sight, coast, decelerate, then the existing capture. The
-default plot and selection do not move. Then Phase 3 (the sprint, optional) and
-Phase 4 (the table, `ADR-031`, and clearing this handoff).
+**Phase 3 — the sprint (optional).** `PlanPowered` at the minimum time as a
+second row, **Sprint**, beside Powered: five rows maximum, Fastest, Cheapest,
+Powered, Sprint, Next window. Phase 2 is green, so the sprint is unblocked.
+Then Phase 4 (the 112-row table, `Docs/simulation/powered-route.md`, `ADR-031`,
+and clearing this handoff).
 
-**Carry this into Phase 2 and the person's decision:** the no-gate decision
-re-baselined **23 non-Jupiter 0.3 g cells** (Venus 5, Saturn 6, Uranus 5,
-Neptune 7) that used to refuse at 0.3 g and plot on the 1 g retry. Their 1 g
-plans are unchanged and still available; the matrix now publishes the 0.3 g
-spiral plan. "No 1 g gate" and "every non-Jupiter cell unchanged" cannot both
-hold; the no-gate decision won. A gate can be reinstated later.
+**Carry these Phase 2 limits into Phase 3 and the person's decision:**
 
-## Phase 1 measurements
+- A **long powered coast refuses**: the short-coast seam does not build the
+  planetocentric approach, so a coast that ends inside the target's handover
+  ceiling is refused with `Approach`. `Jupiter → Earth` at 0.3 g and 200 d puts
+  the brake's start 285,440 km from Earth, inside the 943,144 km ceiling.
+- At **1 g** the `Jupiter → Earth` build refuses at every measured duration. The
+  plan reports the generic line-of-sight seam sentence (`powered route: … no
+  seam`, class `ShortWayGeometry`); the trace's cause is the burn-only seed
+  missing its 1 m/s chain gate, and the plan cannot carry it. Jupiter's
+  published level is 0.3 g.
+- At a fixed total the refined seam can land on the coast profile's own
+  trajectory: Gateway → Mars 0.3 g is **723,079.7 m/s on both rows at 8.55 d**,
+  and **722,616.4 m/s on both at the plot's default 8.55319 d**. The row is a
+  comparison at the time on screen, not a new time; the sprint is where the
+  family is meant to differ.
+- **A refused powered selection does not publish.** It keeps the refusal on its
+  row, records the failure text, returns the selection to the row whose plan is
+  still on screen (Fastest when no row holds it), and leaves the preview and the
+  route line unchanged. A **refused powered retime** keeps the previous plan too,
+  records the failure, and caches nothing; a **refused rebuild** keeps the
+  powered row and its previous plan. A retime refusal is gated in the worker, so
+  a row selected while it builds cannot make it publishable. A **feasible**
+  rebuild keeps the coast window measured at the old level and style, so the
+  slider's advertised range is frozen at that window.
 
-| Case | Before | After |
-|---|---|---|
-| Matrix, `tools/dotnet-bench.sh --matrix --runs 1` | **39 plots / 17 refusals** | **40 / 16** |
-| Jupiter → Mercury, `PlanFastest` | 7.704265841748565 d / 3,432,977.7 m/s at 1 g | **47.41732587991282 d / 1,998,843.9 m/s at 0.3 g** |
-| Jupiter → Venus, `PlanFastest` | 45.52876395592466 d / 1,994,305.3 m/s at 1 g | **24.46554863732308 d / 2,819,626.0 m/s at 0.3 g** |
-| Jupiter → Earth, `PlanFastest` | 85.47083062771708 d / 1,978,828.8 m/s at 1 g | **24.67356869438663 d / 2,872,478.5 m/s at 0.3 g** |
-| Jupiter → Earth, 200 d at 1 g probe | 1,936,522.2 m/s, 8 arcs | **95,853.6 m/s, 9 arcs** (spiral 1,966.2 s / 19.1 km/s, coast 34.06 d) |
-| Jupiter → Earth, 200 d at 0.3 g probe | refused `Thrust` | **104,125.6 m/s, 9 arcs** (spiral 7,393.8 s / 21.8 km/s) |
+## Phase 2 measurements
 
-Jupiter → Mars is the one other Jupiter cell that flipped: refused before, now
-**62.11637759767473 d / 452,153.4 m/s at 0.3 g**. Jupiter → Saturn and Uranus
-moved from `ShortWayGeometry` to `TimeBudget` at both levels (the spiral's
-167.55883 d is binding, and their next-window dates are gone); Neptune keeps
-`ShortWayGeometry`.
+| Case | Value |
+|---|---|
+| Matrix, `tools/dotnet-bench.sh --matrix --runs 1` | **40 plots / 16 refusals** (unchanged from Phase 1) |
+| Jupiter → Earth, powered, 0.3 g, 52.76016 d | **933,417.0 m/s**, 8 arcs, peak 2.9420 m/s² |
+| The same plan's arcs | spiral 122.7 min / 21.664 km/s · escape 34.4985 d · accelerate 1.7328 d / 440.450 km/s · coast 14.5488 d · brake 1.8371 d / 466.978 km/s · capture 0.0577 d / 4.284 km/s |
+| Gateway → Mars, default plot (Fastest row) | **8.55319 d / 722.6 km/s**, window minimum 6.66965 d |
+| Gateway → Mars, powered at the default time | **8.55319 d / 722,616.4 m/s**, the same as the coast plan's own seam at that time |
+| Jupiter → Earth, powered, 0.3 g, 200 d | refused `Approach`, brake starts 285,440 km out |
+| Jupiter → Earth, powered, 1 g | refused `ShortWayGeometry` with the generic seam sentence (the trace shows the seed missing its gate) |
 
-**The 23 non-Jupiter cells** that used to refuse at 0.3 g and plot on the 1 g
-retry now plot at 0.3 g. Examples: Venus → Mercury **2.56155 → 4.05239 d**,
-Uranus → Jupiter **20.89908 → 37.09614 d**, Neptune → Jupiter **30.60371 →
-54.45875 d**, Saturn → Uranus **69.65657 → 35.81598 d**. Their 1 g plans are
-unchanged.
+The builder anchors are
+`BurnCoastBurnTripPlannerTests.APoweredJupiterEarthBuildPlotsTheAccelerateCoastDecelerate`,
+`APoweredBuildAtTwoHundredDaysRefusesTheCoastInsideTheCeiling` and
+`APoweredJupiterEarthBuildAtOneGRefusesWithoutASeam`. The row and selection
+anchors are the new tests in `FlightSessionTests` (including
+`ARefusedPoweredBuildReturnsToTheRowThePlayerCameFrom`,
+`APoweredRetimeThatRefusesKeepsThePublishedPlanAndCachesNothing`,
+`ARefusedPoweredRebuildKeepsTheRowAndItsPreviousPlan` and
+`APoweredRetimeRefusalDoesNotPublishOverANewSelection`), `TripPlannerTests` and
+`SolarSystemHudTests`; `RouteListCaptureTests` asserts four rows.
 
 ## Verify
 
-- Phase 1 gate: `PYTHON=$PWD/.venv/bin/python tools/check.sh --changed --deep`
-  — passed every selected category with 0 failed and 0 skipped.
+- Phase 2 gate: `PYTHON=$PWD/.venv/bin/python tools/check.sh --changed` — every
+  selected category and the PlayMode suite passed with 0 failed and 0 skipped.
 - Matrix: `tools/dotnet-bench.sh --matrix --runs 1`
-- 200 d probes: `tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth
-  --probe-days 200 --probe-level 1` (and `--probe-level 0.3`)
-- Spiral anchor: `tools/dotnet-bench.sh --spiral-stop`
+- One fixture: `tools/check.sh --tests deep --filter FlightSessionTests`
 
 ## Traps
 
-- The spiral stops on an **energy**, not a radius; the conic starts from that
-  state. The 0.3 g stop is higher and slower. The stop uses a monotone `a ×
-  speed` correction plus a short bisection, so the accepted duration is always
-  at or above the target.
-- The **34 d SOI coast** means the heliocentric leg starts at the exit, not the
-  burn. The plan keeps the existing departure date.
-- The spiral **cache key includes `v∞`**: a spiral for one excess must never be
-  read for another.
-- The split's rank cost for a spiral is `a × BreakSeconds`, not the coast.
-- A refused coast floor on a body whose local gravity exceeds the drive is
-  retried once with the measured spiral climb (34 d) added to the seed; a body
-  whose first search plots never pays it.
-- **The no-gate decision moved 23 non-Jupiter 0.3 g cells** to the spiral. A
-  non-Jupiter plan the break can lift keeps the ballistic departure, and the 1 g
-  plans are unchanged; `ADriveThatCanLiftKeepsTheBallisticDeparture`,
-  `AStationDepartureKeepsTheBallisticClimb` and the Venus → Mercury
-  0.3 g/1 g test pin that boundary.
-- A fourth route row changes the panel height and the layout tests (Phase 2).
+- **The route family is part of the cache key.** `RouteGeometry` carries
+  `RouteFamily` beside the coast branch and the second-burn sense, so a coast
+  plan and a powered plan at the same duration never read each other. Powered
+  retime, prefetch and rebuild call `PlanPowered` directly (no pin, no window).
+- **The default plot and selection did not move.** `Plot` still publishes the
+  start trip and selects `Fastest`; `RouteOptions` adds Powered only on a
+  feasible planet crossing, after Cheapest and before Next window. The matrix
+  staying at 40 / 16 is the proof.
+- **Four rows are the panel's new maximum.** `MaxRouteRows = 4`; the panel grows
+  by the list's height, and the PlayMode capture test asserts four rows for
+  Mars. A refused route (Saturn) has three and Next window is index 2.
+- **The direction seed only changes the seam's start.** Existing
+  `BuildShortCoast` callers pass `seedDirection: null` and keep the burn-only
+  ray, so their plans are unchanged. A refused powered build must not replace
+  the preview: `TryApplyCompletedPreview` returns false for it.
+- **Only feasible powered plans reach the cache from a row build**, and the
+  selection checks `cached.IsFeasible`, so a refusal cannot be republished as a
+  route by a second click.

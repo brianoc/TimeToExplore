@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using TimeToExplore.Core;
 using TimeToExplore.Simulation;
@@ -366,6 +367,96 @@ namespace TimeToExplore.Tests.EditMode
                 _planner.PlanAtDuration(ship, "mars", 0.0));
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 _planner.PlanAtDuration(ship, "mars", double.NaN));
+        }
+
+        /// <summary>The plot matrix's planet departure: the conic parking orbit
+        /// a capture parks in, phased prograde to the body's own flight.</summary>
+        private ShipState PlanetDeparture(string bodyId)
+        {
+            BodyRuntime body = _model.Get(bodyId);
+            _model.ComputeState(body, _model.CurrentJulianDate,
+                out Vector3d bodyPosition, out Vector3d bodyVelocity);
+            double radius = ParkingOrbit.ConicRadiusM(body);
+            double speed = TwoBody.CircularSpeedMps(body.Gm, radius);
+            Vector3d planeVelocity = bodyVelocity
+                - body.PoleEcliptic * Vector3d.Dot(bodyVelocity, body.PoleEcliptic);
+            Vector3d tangent = planeVelocity.SqrMagnitude > 1.0
+                ? planeVelocity.Normalized
+                : body.EquatorY;
+            Vector3d radial = Vector3d.Cross(tangent, body.PoleEcliptic).Normalized;
+            return new ShipState(_model.CurrentJulianDate,
+                bodyPosition + radial * radius,
+                bodyVelocity + tangent * speed);
+        }
+
+        /// <summary>
+        /// The powered row is a comparison at the trip time already on screen, so
+        /// it sits between the cheapest row and the next window on any feasible
+        /// planet crossing. It arrives unbuilt and selectable: the plot pays
+        /// nothing, and the build is a selection's job. Measured at the epoch
+        /// from Jupiter at 0.3 g to Earth.
+        /// </summary>
+        [Test]
+        public void TheRouteListOffersThePoweredRowOnAFeasibleCrossing()
+        {
+            _planner.BurnLevelG = 0.3;
+            TrajectoryPlan fastest = _planner.PlanFastest(
+                PlanetDeparture("jupiter"), "earth");
+            Assert.That(fastest.IsFeasible, Is.True, fastest.InfeasibleReason);
+
+            IReadOnlyList<RouteOption> options = _planner.RouteOptions(fastest, fastest);
+
+            Assert.That(options.Count, Is.EqualTo(4),
+                "fastest, cheapest, powered, next window");
+            Assert.That(options[0].Kind, Is.EqualTo(RouteKind.Fastest));
+            Assert.That(options[1].Kind, Is.EqualTo(RouteKind.Cheapest));
+            Assert.That(options[2].Kind, Is.EqualTo(RouteKind.Powered));
+            Assert.That(options[3].Kind, Is.EqualTo(RouteKind.NextWindow));
+
+            RouteOption powered = options[2];
+            Assert.That(powered.Label, Is.EqualTo("Powered"));
+            Assert.That(powered.IsBuilt, Is.False, "the plot builds no powered plan");
+            Assert.That(powered.IsSelectable, Is.True);
+            Assert.That(powered.Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(double.IsNaN(powered.NextWindowJulianDate), Is.True);
+            Assert.That(powered.Candidate.Family, Is.EqualTo(RouteFamily.Powered));
+            Assert.That(powered.Candidate.Geometry.Family,
+                Is.EqualTo(RouteFamily.Powered));
+            Assert.That(powered.Candidate.Geometry,
+                Is.Not.EqualTo(options[1].Candidate.Geometry),
+                "the powered family is not the coast family's cache slot");
+        }
+
+        /// <summary>
+        /// No crossing, no powered row: a station is a point target with no
+        /// capture chain, and a refused route has no time to power across. Both
+        /// lists keep three rows and put the next window last.
+        /// </summary>
+        [Test]
+        public void AStationOrARefusedRouteHasNoPoweredRow()
+        {
+            ShipState gateway = FlightFixture.ShipAt(_model, "gateway");
+
+            TrajectoryPlan station = _planner.PlanFastest(gateway, "ares_junction");
+            Assert.That(station.IsFeasible, Is.True, station.InfeasibleReason);
+            IReadOnlyList<RouteOption> stationRows =
+                _planner.RouteOptions(station, station);
+            Assert.That(stationRows.Count, Is.EqualTo(3));
+            Assert.That(stationRows[2].Kind, Is.EqualTo(RouteKind.NextWindow));
+
+            TrajectoryPlan poweredStation = _planner.PlanPowered(gateway,
+                "ares_junction", 120.0 * JulianDate.SecondsPerDay);
+            Assert.That(poweredStation.IsFeasible, Is.False,
+                "a station has no capture chain to brake onto");
+            Assert.That(poweredStation.InfeasibleReason,
+                Does.Contain("capture chain"));
+
+            TrajectoryPlan refused = _planner.PlanFastest(gateway, "saturn");
+            Assert.That(refused.IsFeasible, Is.False);
+            IReadOnlyList<RouteOption> refusedRows =
+                _planner.RouteOptions(refused, refused);
+            Assert.That(refusedRows.Count, Is.EqualTo(3));
+            Assert.That(refusedRows[2].Kind, Is.EqualTo(RouteKind.NextWindow));
         }
 
         [Test]
