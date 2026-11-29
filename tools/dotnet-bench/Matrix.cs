@@ -142,7 +142,7 @@ namespace TimeToExplore.DotnetBench
             string fromKey = fromBody.Id;
             string toKey = toBody.Id;
 
-            ShipState departure = DepartureState(model, DepartureIdFor(fromKey),
+            ShipState departure = BenchInputs.DepartureState(model, DepartureIdFor(fromKey),
                 EpochJulianDate);
 
             double seconds = days * JulianDate.SecondsPerDay;
@@ -203,7 +203,8 @@ namespace TimeToExplore.DotnetBench
             FlightSession session, PlanMetrics metrics, string fromId, string fromName,
             string departureId, string toId, string toName, int runs)
         {
-            ShipState departure = DepartureState(model, departureId, EpochJulianDate);
+            ShipState departure = BenchInputs.DepartureState(model, departureId,
+                EpochJulianDate);
 
             var cell = new MatrixCell
             {
@@ -359,36 +360,6 @@ namespace TimeToExplore.DotnetBench
             maximumSeconds = session.MaximumPreviewSeconds(target, floor, planner,
                 departure);
             return (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
-        }
-
-        /// <summary>The same departure the Editor benchmark uses: the Gateway
-        /// station for Earth, the conic parking orbit for every other planet,
-        /// with the orbit's phase prograde relative to the planet's own flight.
-        /// </summary>
-        private static ShipState DepartureState(SolarSystemModel model, string bodyId,
-            double julianDate)
-        {
-            BodyRuntime body = model.Get(bodyId)
-                ?? throw new ArgumentException($"No body '{bodyId}'.");
-            model.ComputeState(body, julianDate, out Vector3d bodyPosition,
-                out Vector3d bodyVelocity);
-
-            if (body.Data.IsStation)
-                return new ShipState(julianDate, bodyPosition, bodyVelocity);
-
-            double radius = ParkingOrbit.ConicRadiusM(body);
-            double speed = TwoBody.CircularSpeedMps(body.Gm, radius);
-
-            Vector3d planeVelocity = bodyVelocity
-                - body.PoleEcliptic * Vector3d.Dot(bodyVelocity, body.PoleEcliptic);
-            Vector3d tangent = planeVelocity.SqrMagnitude > 1.0
-                ? planeVelocity.Normalized
-                : body.EquatorY;
-            Vector3d radial = Vector3d.Cross(tangent, body.PoleEcliptic).Normalized;
-
-            return new ShipState(julianDate,
-                bodyPosition + radial * radius,
-                bodyVelocity + tangent * speed);
         }
 
         private static string FormatProgress(MatrixCell cell)

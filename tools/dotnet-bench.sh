@@ -10,6 +10,11 @@
 #   tools/dotnet-bench.sh -c Debug --out build/dotnet-bench-debug.json
 #   tools/dotnet-bench.sh --micro
 #   tools/dotnet-bench.sh --matrix
+#   tools/dotnet-bench.sh --powered
+#   tools/dotnet-bench.sh --powered --powered-plan false
+#   tools/dotnet-bench.sh --powered --powered-from Jupiter --powered-to Mars \
+#       --powered-level 0.3
+#   tools/dotnet-bench.sh --spiral-stop
 #   tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth --probe-days 400 \
 #       --probe-level 1
 #   tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth --probe-days 400 \
@@ -25,6 +30,15 @@
 # diagnostics; --probe-trace adds the planner's trace, including the break's
 # duration and how many parking-orbit turns it sweeps.
 #
+# --powered compares every ordered planet pair at 0.3 g and 1 g and writes
+# build/powered-comparison.json and build/powered-comparison.md: today's
+# PlanFastest verdict, the ideal spiral + coast at today's time, and the ideal
+# sprint. --powered-plan false (or --powered-dry-run) writes the same 112-row
+# skeleton without planning anything, and --powered-from/--powered-to/
+# --powered-level narrow the run to one row. --spiral-stop integrates the
+# prograde spiral at Jupiter to v∞ = 16 km/s and prints its duration and
+# delta-v, the Phase 1 anchor.
+#
 # Environment overrides:
 #   DOTNET          dotnet executable (default: dotnet)
 #   DOTNET_*        runtime JIT switches are passed through by the host, e.g.
@@ -39,10 +53,12 @@ DOTNET="${DOTNET:-dotnet}"
 OUT="build/dotnet-bench.json"
 OUT_SET=""
 MARKDOWN="build/plot-matrix.md"
+MARKDOWN_SET=""
 CONFIG="Release"
 MODE=""
 RUNS="3"
 PROBE_ARGS=()
+POWERED_ARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --out)
@@ -52,6 +68,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --markdown)
             MARKDOWN="${2:?--markdown needs a path}"
+            MARKDOWN_SET="1"
             shift 2
             ;;
         --runs)
@@ -62,9 +79,23 @@ while [[ $# -gt 0 ]]; do
             CONFIG="${2:?--configuration needs Debug or Release}"
             shift 2
             ;;
-        --micro|--matrix)
+        --micro|--matrix|--spiral-stop)
             MODE="$1"
             shift
+            ;;
+        --powered)
+            MODE="--powered"
+            shift
+            ;;
+        --powered-dry-run)
+            MODE="--powered"
+            POWERED_ARGS+=(--powered-plan false)
+            shift
+            ;;
+        --powered-plan|--powered-from|--powered-to|--powered-level)
+            MODE="--powered"
+            POWERED_ARGS+=("$1" "${2:?$1 needs a value}")
+            shift 2
             ;;
         --probe-from|--probe-to|--probe-days|--probe-level)
             MODE="--probe"
@@ -77,7 +108,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         -h|--help)
-            sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+            awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"
             exit 0
             ;;
         *)
@@ -95,6 +126,10 @@ esac
 if [[ "$MODE" == "--matrix" && -z "$OUT_SET" ]]; then
     OUT="build/plot-matrix.json"
 fi
+if [[ "$MODE" == "--powered" ]]; then
+    if [[ -z "$OUT_SET" ]]; then OUT="build/powered-comparison.json"; fi
+    if [[ -z "$MARKDOWN_SET" ]]; then MARKDOWN="build/powered-comparison.md"; fi
+fi
 
 "$DOTNET" build tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" >/dev/null
 if [[ "$MODE" == "--micro" ]]; then
@@ -103,6 +138,13 @@ if [[ "$MODE" == "--micro" ]]; then
 elif [[ "$MODE" == "--matrix" ]]; then
     "$DOTNET" run --project tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" \
         --no-build -- --matrix --out "$OUT" --markdown "$MARKDOWN" --runs "$RUNS"
+elif [[ "$MODE" == "--powered" ]]; then
+    "$DOTNET" run --project tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" \
+        --no-build -- --powered --out "$OUT" --markdown "$MARKDOWN" \
+        ${POWERED_ARGS[@]+"${POWERED_ARGS[@]}"}
+elif [[ "$MODE" == "--spiral-stop" ]]; then
+    "$DOTNET" run --project tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" \
+        --no-build -- --spiral-stop
 elif [[ "$MODE" == "--probe" ]]; then
     "$DOTNET" run --project tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" \
         --no-build -- "${PROBE_ARGS[@]}"
@@ -111,9 +153,9 @@ else
         --no-build -- --out "$OUT"
 fi
 
-if [[ "$MODE" != "--probe" ]]; then
+if [[ "$MODE" != "--probe" && "$MODE" != "--spiral-stop" ]]; then
     printf '\nRun JSON: %s\n' "$OUT"
 fi
-if [[ "$MODE" == "--matrix" ]]; then
+if [[ "$MODE" == "--matrix" || "$MODE" == "--powered" ]]; then
     printf 'Table: %s\n' "$MARKDOWN"
 fi

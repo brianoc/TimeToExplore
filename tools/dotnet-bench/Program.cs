@@ -18,12 +18,11 @@ namespace TimeToExplore.DotnetBench
     internal sealed class Route
     {
         internal Route(string name, string displayName, string departureBodyId,
-            bool station, string targetId, double burnLevelG, string why)
+            string targetId, double burnLevelG, string why)
         {
             Name = name;
             DisplayName = displayName;
             DepartureBodyId = departureBodyId;
-            Station = station;
             TargetId = targetId;
             BurnLevelG = burnLevelG;
             Why = why;
@@ -32,36 +31,12 @@ namespace TimeToExplore.DotnetBench
         internal string Name { get; }
         internal string DisplayName { get; }
         internal string DepartureBodyId { get; }
-        internal bool Station { get; }
         internal string TargetId { get; }
         internal double BurnLevelG { get; }
         internal string Why { get; }
 
-        internal ShipState DepartureState(SolarSystemModel model, double julianDate)
-        {
-            BodyRuntime body = model.Get(DepartureBodyId)
-                ?? throw new ArgumentException($"No body '{DepartureBodyId}'.");
-
-            model.ComputeState(body, julianDate, out Vector3d bodyPosition,
-                out Vector3d bodyVelocity);
-
-            if (Station)
-                return new ShipState(julianDate, bodyPosition, bodyVelocity);
-
-            double radius = ParkingOrbit.ConicRadiusM(body);
-            double speed = TwoBody.CircularSpeedMps(body.Gm, radius);
-
-            Vector3d planeVelocity = bodyVelocity
-                - body.PoleEcliptic * Vector3d.Dot(bodyVelocity, body.PoleEcliptic);
-            Vector3d tangent = planeVelocity.SqrMagnitude > 1.0
-                ? planeVelocity.Normalized
-                : body.EquatorY;
-            Vector3d radial = Vector3d.Cross(tangent, body.PoleEcliptic).Normalized;
-
-            return new ShipState(julianDate,
-                bodyPosition + radial * radius,
-                bodyVelocity + tangent * speed);
-        }
+        internal ShipState DepartureState(SolarSystemModel model, double julianDate) =>
+            BenchInputs.DepartureState(model, DepartureBodyId, julianDate);
     }
 
     internal static class Program
@@ -74,17 +49,17 @@ namespace TimeToExplore.DotnetBench
 
         private static readonly Route[] Routes =
         {
-            new Route("earth-mars", "Earth → Mars", "gateway", true, "mars",
+            new Route("earth-mars", "Earth → Mars", "gateway", "mars",
                 DefaultBurnLevelG, "Gateway station"),
-            new Route("earth-venus", "Earth → Venus", "gateway", true, "venus",
+            new Route("earth-venus", "Earth → Venus", "gateway", "venus",
                 DefaultBurnLevelG, "Gateway station"),
-            new Route("earth-uranus", "Earth → Uranus", "gateway", true, "uranus",
+            new Route("earth-uranus", "Earth → Uranus", "gateway", "uranus",
                 DefaultBurnLevelG, "Gateway station"),
-            new Route("mars-earth", "Mars → Earth", "mars", false, "earth",
+            new Route("mars-earth", "Mars → Earth", "mars", "earth",
                 DefaultBurnLevelG, "Mars conic parking orbit"),
-            new Route("venus-earth", "Venus → Earth", "venus", false, "earth",
+            new Route("venus-earth", "Venus → Earth", "venus", "earth",
                 1.0, "Venus conic parking orbit"),
-            new Route("uranus-earth", "Uranus → Earth", "uranus", false, "earth",
+            new Route("uranus-earth", "Uranus → Earth", "uranus", "earth",
                 1.0, "Uranus conic parking orbit")
         };
 
@@ -114,6 +89,12 @@ namespace TimeToExplore.DotnetBench
             double probeDays = double.NaN;
             double probeLevel = 0.3;
             bool probeTrace = false;
+            bool powered = false;
+            bool poweredPlan = true;
+            string poweredFrom = null;
+            string poweredTo = null;
+            double poweredLevel = double.NaN;
+            bool spiralStop = false;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--data" && i + 1 < args.Length)
@@ -142,6 +123,35 @@ namespace TimeToExplore.DotnetBench
                     micro = true;
                 else if (args[i] == "--matrix")
                     matrix = true;
+                else if (args[i] == "--powered")
+                    powered = true;
+                else if (args[i] == "--powered-dry-run")
+                {
+                    powered = true;
+                    poweredPlan = false;
+                }
+                else if (args[i] == "--powered-plan" && i + 1 < args.Length)
+                {
+                    powered = true;
+                    poweredPlan = bool.Parse(args[++i]);
+                }
+                else if (args[i] == "--powered-from" && i + 1 < args.Length)
+                {
+                    powered = true;
+                    poweredFrom = args[++i];
+                }
+                else if (args[i] == "--powered-to" && i + 1 < args.Length)
+                {
+                    powered = true;
+                    poweredTo = args[++i];
+                }
+                else if (args[i] == "--powered-level" && i + 1 < args.Length)
+                {
+                    powered = true;
+                    poweredLevel = double.Parse(args[++i], CultureInfo.InvariantCulture);
+                }
+                else if (args[i] == "--spiral-stop")
+                    spiralStop = true;
             }
 
             if (!string.IsNullOrEmpty(probeFrom) || !string.IsNullOrEmpty(probeTo))
@@ -150,6 +160,21 @@ namespace TimeToExplore.DotnetBench
                     throw new ArgumentException("--probe needs both --probe-from and --probe-to.");
                 return MatrixBench.Probe(dataPath, probeFrom, probeTo, probeDays,
                     probeLevel, probeTrace);
+            }
+
+            if (spiralStop)
+            {
+                return PoweredBench.SpiralStop(dataPath);
+            }
+
+            if (powered)
+            {
+                outputPath = outputPath ?? Path.Combine(root, "build",
+                    "powered-comparison.json");
+                markdownPath = markdownPath ?? Path.Combine(root, "build",
+                    "powered-comparison.md");
+                return PoweredBench.Run(dataPath, outputPath, markdownPath, poweredPlan,
+                    poweredFrom, poweredTo, poweredLevel);
             }
 
             if (matrix)

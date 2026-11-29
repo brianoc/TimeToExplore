@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -20,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ROUTES = ROOT / "TimeToExplore/Assets/Scripts/Simulation/BenchmarkRoutes.cs"
 HARNESS = ROOT / "tools/dotnet-bench/Program.cs"
 MATRIX = ROOT / "tools/dotnet-bench/Matrix.cs"
+POWERED = ROOT / "tools/dotnet-bench/Powered.cs"
 SCRIPT = ROOT / "tools/dotnet-bench.sh"
 CATALOGUE = ROOT / "TimeToExplore/Assets/Resources/solar_system.json"
 
@@ -31,6 +33,14 @@ MAJOR_PLANETS = [
 
 def matrix_planet_ids() -> list[str]:
     text = MATRIX.read_text(encoding="utf-8")
+    block = re.search(r"Planets =\s*\{(.*?)\};", text, re.S)
+    if block is None:
+        return []
+    return re.findall(r'\("([a-z]+)",', block.group(1))
+
+
+def powered_planet_ids() -> list[str]:
+    text = POWERED.read_text(encoding="utf-8")
     block = re.search(r"Planets =\s*\{(.*?)\};", text, re.S)
     if block is None:
         return []
@@ -83,6 +93,29 @@ class DotnetBenchMatrixTests(unittest.TestCase):
         self.assertIn("--runs", script)
 
 
+class DotnetBenchPoweredWiringTests(unittest.TestCase):
+    """The powered comparison is a tooling path, so its wiring and its planet
+    list are checked without running the planner."""
+
+    def test_the_powered_mode_is_wired_into_the_script(self) -> None:
+        script = SCRIPT.read_text(encoding="utf-8")
+        for option in (
+            "--powered",
+            "--powered-plan",
+            "--powered-from",
+            "--powered-to",
+            "--powered-level",
+            "--spiral-stop",
+        ):
+            self.assertIn(option, script)
+        self.assertIn("build/powered-comparison.json", script)
+        self.assertIn("build/powered-comparison.md", script)
+
+    def test_the_powered_planets_match_the_matrix(self) -> None:
+        self.assertEqual(powered_planet_ids(), MAJOR_PLANETS)
+        self.assertEqual(powered_planet_ids(), matrix_planet_ids())
+
+
 DOTNET = os.environ.get("DOTNET", "dotnet")
 LINE = re.compile(
     r"class: (\w+), transfer angle (\d+\.\d+ rad|-), "
@@ -120,6 +153,30 @@ def probe_output(from_id: str, to_id: str, days: float, level: float) -> str:
 def probe(from_id: str, to_id: str, days: float, level: float) -> list[tuple]:
     """Run one probe and return its (class, angle, available, climb) lines."""
     return LINE.findall(probe_output(from_id, to_id, days, level))
+
+
+def powered_output(*args: str) -> tuple[dict, str]:
+    """Run the powered comparison into a temporary directory and return its
+    JSON and Markdown. The temporary files never land in build/."""
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "powered.json"
+        markdown = Path(directory) / "powered.md"
+        result = subprocess.run(
+            [
+                "bash", str(SCRIPT), "--powered", *args,
+                "--out", str(output), "--markdown", str(markdown),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=600,
+        )
+        if result.returncode != 0:
+            raise AssertionError(result.stderr[-3000:])
+        return (
+            json.loads(output.read_text(encoding="utf-8")),
+            markdown.read_text(encoding="utf-8"),
+        )
 
 
 @unittest.skipUnless(shutil.which(DOTNET), "the .NET SDK is not installed")
@@ -193,6 +250,99 @@ class DotnetBenchProbeTests(unittest.TestCase):
             self.assertEqual(SENSE.findall(output), ["Brake", "Accelerate"])
             self.assertEqual(output.count("feasible True"), 1,
                              "only the full build plots")
+
+
+@unittest.skipUnless(shutil.which(DOTNET), "the .NET SDK is not installed")
+class DotnetBenchPoweredTests(unittest.TestCase):
+    """The powered comparison writes the row set the plan asks for, and its
+    hand-worked anchors survive the real planner and the real model."""
+
+    def test_the_skeleton_writes_every_pair_at_both_levels(self) -> None:
+        data, markdown = powered_output("--powered-plan", "false")
+        rows = data["rows"]
+        self.assertEqual(data["rowCount"], 112)
+        self.assertEqual(len(rows), 112)
+        pairs = {(row["from"], row["to"]) for row in rows}
+        self.assertEqual(len(pairs), 56, "every ordered pair, no self pair")
+        keys = {(row["from"], row["to"], row["levelG"]) for row in rows}
+        self.assertEqual(len(keys), 112, "one row per pair and level")
+        self.assertEqual({row["levelG"] for row in rows}, {0.3, 1.0})
+        self.assertEqual(data["levels"], [0.3, 1.0])
+        for row in rows:
+            self.assertNotEqual(row["from"], row["to"])
+            self.assertIsNone(row["today"], "the skeleton builds no plan")
+            self.assertIsNone(row["spiralCoast"], "no Today time, no spiral")
+            self.assertIsNotNone(row["sprint"], "the sprint needs only the distance")
+            self.assertEqual(row["sprint"]["source"], "ideal")
+            self.assertGreater(row["distanceM"], 0.0)
+        self.assertIn("Spiral + coast", markdown)
+        self.assertIn("112 rows", markdown)
+        table_rows = [
+            line for line in markdown.splitlines()
+            if line.startswith("| ") and " g | " in line
+        ]
+        self.assertEqual(len(table_rows), 112, "the table writes every row")
+
+    def test_one_row_reproduces_the_jupiter_mars_sprint(self) -> None:
+        data, _ = powered_output(
+            "--powered-from", "Jupiter",
+            "--powered-to", "Mars",
+            "--powered-level", "0.3",
+        )
+        self.assertEqual(data["rowCount"], 1)
+        row = data["rows"][0]
+        self.assertEqual((row["from"], row["to"], row["levelG"]),
+                         ("jupiter", "mars", 0.3))
+        self.assertEqual(data["levels"], [0.3])
+        self.assertFalse(row["today"]["feasible"])
+        self.assertEqual(row["today"]["refusal"], "Thrust")
+        self.assertIsNone(row["spiralCoast"],
+                          "a refused Today has no spiral + coast time")
+        self.assertAlmostEqual(row["sprint"]["days"], 10.4, delta=0.1)
+        self.assertAlmostEqual(row["sprint"]["deltaVMps"], 2_642_000, delta=5_000)
+
+    def test_one_row_reproduces_the_jupiter_earth_spiral(self) -> None:
+        data, _ = powered_output(
+            "--powered-from", "Jupiter",
+            "--powered-to", "Earth",
+            "--powered-level", "1",
+        )
+        self.assertEqual(data["rowCount"], 1)
+        row = data["rows"][0]
+        self.assertEqual(data["levels"], [1.0])
+        self.assertTrue(row["today"]["feasible"])
+        self.assertAlmostEqual(row["today"]["flightDays"], 85.47, delta=0.05)
+        self.assertAlmostEqual(row["today"]["deltaVMps"], 1_978_800, delta=2_000)
+        self.assertAlmostEqual(
+            row["spiralCoast"]["deltaVMps"], 214_300, delta=1_000
+        )
+        self.assertEqual(row["spiralCoast"]["days"], row["today"]["flightDays"])
+        self.assertAlmostEqual(row["sprint"]["days"], 6.57, delta=0.05)
+        self.assertAlmostEqual(
+            row["sprint"]["deltaVMps"], 5_567_000, delta=5_000
+        )
+
+    def test_the_spiral_stop_anchor(self) -> None:
+        result = subprocess.run(
+            ["bash", str(SCRIPT), "--spiral-stop"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        match = re.search(r"hours ([\d.]+), delta-v ([\d,]+) m/s", result.stdout)
+        self.assertIsNotNone(match, result.stdout)
+        self.assertAlmostEqual(float(match.group(1)), 0.55, delta=0.03)
+        self.assertAlmostEqual(
+            float(match.group(2).replace(",", "")), 19_100, delta=400
+        )
+
+    def test_the_jupiter_one_g_probe_delta_v_anchor(self) -> None:
+        output = probe_output("Jupiter", "Earth", 200, 1.0)
+        match = re.search(r"delta-v ([\d.]+) m/s", output)
+        self.assertIsNotNone(match, output)
+        self.assertAlmostEqual(float(match.group(1)), 1_936_522.2, delta=1_000)
 
 
 if __name__ == "__main__":

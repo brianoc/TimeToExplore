@@ -33,6 +33,30 @@ starts it, and running it never fails the build. See
 [Planning performance](/technical/planning-performance.md#the-route-benchmark-2026-11-24)
 for the numbers and the warm-up rule.
 
+The plain .NET harness runs the same Core and Simulation sources without the
+Editor. Its modes:
+
+```bash
+tools/dotnet-bench.sh                    # the six-route benchmark
+tools/dotnet-bench.sh --micro            # the numeric probe
+tools/dotnet-bench.sh --matrix           # every planet pair's plot cost
+tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth \
+    --probe-days 200 --probe-level 1     # one fixed-duration plan
+tools/dotnet-bench.sh --powered          # 56 pairs at 0.3 g and 1 g
+tools/dotnet-bench.sh --powered --powered-plan false   # the 112-row skeleton
+tools/dotnet-bench.sh --spiral-stop      # the Jupiter spiral energy stop
+```
+
+`--powered` writes `build/powered-comparison.json` and `.md`: for every ordered
+planet pair at both levels it records today's `PlanFastest` verdict and, when
+the plan plots, the ideal kinematic spiral + coast at the same total time, plus
+the ideal zero-coast sprint. The ideal columns are straight-line and two-body;
+they ignore the wells and carry no capture, and a refused Today has no spiral +
+coast time. `--powered-from`, `--powered-to`, and `--powered-level` plan one
+row, and `--powered-plan false` skips planning so the tooling tests check the
+112-row writer without the full run. `--spiral-stop` prints the prograde
+spiral's duration and delta-v at Jupiter, the Phase 1 anchor.
+
 `check.sh` runs its gates in order:
 
 | Gate | Tool | What it proves |
