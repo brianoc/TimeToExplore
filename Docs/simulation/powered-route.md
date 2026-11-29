@@ -1,7 +1,7 @@
 ---
 type: Design Document
-title: The powered route and the sprint
-description: The two comparison rows on a plotted crossing — the powered transfer at the default trip time and the sprint at the nav computer's minimum — their builders, the reused departure and capture chain, the measured numbers, and the limits of the first slice.
+title: The powered route and sprint builders
+description: The powered transfer at a fixed trip time and the sprint at the nav computer's minimum as measurement builders — no longer route rows — the reused departure and capture chain, the measured numbers, and the limits of the first slice.
 tags: [simulation, navigation, routes, brachistochrone, sprint, powered, planning]
 status: accepted
 generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-29T08:30:00Z }
@@ -9,18 +9,19 @@ generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-29T08:30:00Z }
 
 # The family
 
-A plotted planet crossing offers two rows beside the shipped fastest and
-cheapest plans, and neither is a new default. **Powered** is the brachistochrone
-with a coast, built at the **trip time the plot already shows**. **Sprint** is
-the powered family at the nav computer's **minimum**, which is the full-blast
-zero-coast crossing `PlanFastest` searches. The plot still publishes the start
-trip and selects Fastest, so a player who ignores the list sees the same plan,
-cost, and camera as before
-([the flight session](/technical/flight-session.md#the-route-list)).
+`TripPlanner.PlanPowered` is the brachistochrone with a coast at a fixed trip
+time, and `TripPlanner.PlanSprint` is the powered family at the nav computer's
+**minimum**, which is the full-blast zero-coast crossing `PlanFastest` searches.
+They began as the **Powered** and **Sprint** route rows. Those rows are gone:
+the list is now the departure choice, ballistic or spiral, and
+[ADR-032](/decisions/adr-032-departure-choice.md) removed the two comparison
+rows. **The builders remain the measurement family** — the 112-row table and the
+docs' numbers come from them — but no route row selects them and no session
+selection calls them.
 
-The rows are a comparison, not a replacement. A route whose fastest plan already
-works keeps its measured answer; the family exists to show what continuous
-thrust at the plan's level would cost, and where the minimum-time end sits.
+The family is a comparison, not a replacement. A route whose fastest plan already
+works keeps its measured answer; the builders show what continuous thrust at the
+plan's level would cost, and where the minimum-time end sits.
 
 # The builders
 
@@ -38,11 +39,12 @@ route where no full-blast candidate beats the coast floor — Gateway → Uranus
 0.3 g — `PlanFastest` returns that floor, and the floor is the sprint's plan, so
 the row keeps its cruise coast.
 
-`RouteKind.Powered` and `RouteKind.Sprint` carry the rows, and `RouteFamily`
-carries the geometry. The family is part of the candidate's cache key beside the
-coast branch and the second-burn sense, so a coast plan, a powered plan and a
-sprint plan at the same duration never read each other. The sprint has no
-duration key at all and writes no retime slot.
+`RouteFamily.Powered` and `RouteFamily.Sprint` remain the family slots in a
+candidate's cache geometry, but no route row carries them today: both departure
+rows are `RouteFamily.Coast`. The family is still part of the geometry key beside
+the coast branch and the second-burn sense, so a coast plan and a powered plan at
+the same duration would never read each other if a powered row returned. The
+sprint has no duration key at all and writes no retime slot.
 
 # The departure and the capture chain
 
@@ -81,26 +83,19 @@ sprint on the same route spends **39.0 km/s** in its spiral, **13.33 d** in the
 escape conic, **1,384.8 km/s** accelerating, and **1,444.3 km/s** braking; the
 burns meet at the flip, so there is no cruise coast.
 
-# Five rows, and what a refusal does
+# The measurement family, not the UI
 
-The list is Fastest, Cheapest, Powered, Sprint, Next window — five rows at most.
-The powered family is offered only on a feasible planet crossing, so a refused
-route keeps three rows and a station offers neither comparison row.
+There is no powered or sprint UI any more. The route list is **Ballistic**,
+**Spiral**, **Next window**, and its selection, refusal and retime semantics are
+in [the flight session](/technical/flight-session.md#the-route-list). What
+survives here is the builder contract:
 
-* A **refused selection** does not publish. The row keeps its refusal so it stays
-  readable, the failure text is recorded, and the selection returns to the row
-  whose plan is still on screen — Fastest when no row holds it — with the route
-  line unchanged.
-* A **refused retime** keeps the published plan, records the failure, and caches
-  nothing, so a later ask builds and reports it again.
-* A **refused rebuild** — an arrival-style or burn-level change on the powered
-  row — keeps the row and its previous plan; only the failure is recorded.
-* A **feasible powered rebuild** keeps the coast window measured at the old level
-  and style, so the slider's advertised range is **frozen at that window**.
-
-The sprint publishes the window's `PlanFastest` at once and builds nothing. A
-sprint selection disarms the prefetch, because every neighbour would be the same
-minimum.
+* `PlanPowered` returns its refusal when the seam does not close, and refuses a
+  station, which has no capture chain.
+* `PlanSprint` is `PlanFastest`. Its time is an **output**, not a duration, so it
+  is not keyed by one.
+* The builders are called by the measurement harness and by their plan-level
+  tests, not by `FlightSession.RouteOptions` or `SelectRoute`.
 
 # Limits
 

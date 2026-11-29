@@ -9,6 +9,13 @@ generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-29T08:30:00Z }
 
 # Context
 
+> **Superseded in part by [ADR-032](/decisions/adr-032-departure-choice.md).**
+> Decisions 4 and 5's **Powered** and **Sprint rows** are gone: the route list is
+> now the departure choice, **Ballistic / Spiral / Next window**, and no row
+> selects `PlanPowered` or `PlanSprint`. The spiral, the no-gate decision, the
+> 112-row table and both builders stand; the builders remain the measurement
+> family.
+
 Jupiter's conic parking orbit sits at **80,400 km** in **19.6 m/s²** of gravity
 against a **9.7 m/s²** drive, so the ballistic quintic break can never cross
 ([ADR-030](/decisions/adr-030-powered-climb.md)). ADR-030 answered with one
@@ -143,11 +150,10 @@ plans; the near-floor basin is a scatter. The Editor's number ships.
 `BurnCoastBurnTripPlannerTests` pins the spiral's energy stop and 200 d plot,
 the re-baselined Jupiter cells, the ballistic refusal with the seam off, the
 powered builder's 933,417.0 m/s plan and its two limits, and the sprint's nav
-minimum, coast-floor fallback, station refusal and refused-route class.
-`FlightSessionTests` pins the five-row list, the sprint's no-build selection,
-the powered retime and rebuild, and the refused-selection return.
-`SolarSystemHudTests` pins the five-row layout, and `RouteListCaptureTests`
-captures it. `tools/test_dotnet_bench.py` pins the 112-row final table's eight
+minimum, coast-floor fallback, station refusal and refused-route class. The
+five-row session and HUD tests in this ADR were removed with the rows by
+[ADR-032](/decisions/adr-032-departure-choice.md); the builders' plan-level tests
+remain. `tools/test_dotnet_bench.py` pins the 112-row final table's eight
 columns, the Earth → Mars ideal anchor, the Jupiter → Earth shipped anchor, and
 the spiral stop. The acceptance run is
 `tools/dotnet-bench.sh --powered` into `build/powered-comparison-final.json` and

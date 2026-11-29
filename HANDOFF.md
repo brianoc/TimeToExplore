@@ -1,19 +1,20 @@
 # Handoff
 
-**No active handoff (2026-11-29).** The spiral departure and powered route plan
-is complete on the local `work/spiral-route` branch, waiting for the person's
-test. It adds the prograde spiral on the `Thrust`
-refusal with no 1 g gate, the **Powered** route row at the time on screen, the
-**Sprint** row at the nav computer's minimum, and the 112-row acceptance table
-in [Planning performance](Docs/technical/planning-performance.md#the-powered-route-table-2026-11-29).
+**No active handoff (2026-11-29).** The departure choice is implemented on the
+local `work/departure-choice` branch, staged for review; the plan is done in this
+commit and the evidence is in its report and
+[Docs/log.md](Docs/log.md). The route list is **Ballistic / Spiral / Next
+window**, `Auto` is the default, a click forces a departure at the trip time on
+screen, and a second click clears it.
 
-Verification on the final tree: `PYTHON=$PWD/.venv/bin/python tools/check.sh
---fast` passed the OKF bundle, catalogue and generator gates, and the tooling
-suite; `tools/dotnet-bench.sh --matrix --runs 1` reports **40 plots / 16
-refusals**.
+Verification: `PYTHON=$PWD/.venv/bin/python tools/check.sh --changed --deep` passed
+the fast gates and the flight, deep, presentation, smoke and playmode categories
+with 0 failed and 0 skipped; the review fixes re-ran `--fast` and the
+`FlightSessionTests` and `SolarSystemHudTests` fixtures, all 0 failed and
+0 skipped.
 
-Start from [the plan](Docs/production/spiral-route-plan.md),
-[the powered route](Docs/simulation/powered-route.md),
-[ADR-031](Docs/decisions/adr-031-spiral-and-powered-route.md),
+Start from [the flight session](Docs/technical/flight-session.md#the-route-list),
+[ADR-032](Docs/decisions/adr-032-departure-choice.md),
+[the spiral departure](Docs/simulation/spiral-departure.md),
 [the design bundle](Docs/index.md), and
 [the working agreement](Docs/working-agreement.md).

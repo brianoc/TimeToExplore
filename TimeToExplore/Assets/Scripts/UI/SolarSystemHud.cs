@@ -73,7 +73,7 @@ namespace TimeToExplore.UI
         private const int MaxFlightRows = 30;
         private const int MaxLegendRows = 6;
         private const int MaxTradeRows = 6;
-        private const int MaxRouteRows = 5;
+        private const int MaxRouteRows = 3;
         private const int InitialLabelPool = 24;
         private const int InitialIconPool = 12;
 
@@ -271,15 +271,14 @@ namespace TimeToExplore.UI
         public bool RouteListVisible =>
             _routeListGroup != null && _routeListGroup.activeSelf;
 
-        /// <summary>Rows the route list is showing. Fastest, cheapest and next
-        /// window are always on the list; the powered and sprint rows join them
-        /// on a feasible crossing.</summary>
+        /// <summary>Rows the route list is showing. Ballistic, spiral and next
+        /// window are always on the list.</summary>
         public int RouteRowCount => _routeRowCount;
 
         public RouteKind RouteRowKind(int index) =>
             index >= 0 && index < _routeRowCount
                 ? _routeRowKinds[index]
-                : RouteKind.Fastest;
+                : RouteKind.Ballistic;
 
         public bool RouteRowSelected(int index) =>
             index >= 0 && index < _routeRowCount
@@ -887,12 +886,13 @@ namespace TimeToExplore.UI
                 : null;
 
         /// <summary>
-        /// Position and fill the compact route list: fastest, cheapest, powered,
-        /// sprint, and next window on a crossing. It sits between the body rows
-        /// and the trip-time control, and the panel grows by its height so
-        /// neither the rows nor the slider move into it. A row is a real button
-        /// so a click calls the session's <c>SelectRoute</c>; the next-window row
-        /// is disabled because a future departure is deferred.
+        /// Position and fill the compact route list: ballistic, spiral and next
+        /// window. It sits between the body rows and the trip-time control, and
+        /// the panel grows by its height so neither the rows nor the slider move
+        /// into it. A departure row is a real button so a click calls the
+        /// session's <c>SelectRoute</c>; the next-window row is disabled because
+        /// a future departure is deferred. The heading says whether the shipped
+        /// Auto rule is in force or the player has chosen a departure.
         /// </summary>
         private void PlaceRouteList(bool show, FlightSession flight, float top,
             int count, float contentWidth)
@@ -913,7 +913,9 @@ namespace TimeToExplore.UI
             // The click that opened the screen cannot also choose a route.
             bool interactive = !_detailsOpenedThisFrame;
 
-            _routeListHeading.text = "ROUTES  ·  choose one";
+            _routeListHeading.text = flight.DepartureModel == DepartureModel.Auto
+                ? "DEPARTURE  ·  auto"
+                : "DEPARTURE  ·  choose one";
             for (int i = 0; i < _routeRows.Count; i++)
             {
                 RouteRowView row = _routeRows[i];
@@ -949,14 +951,12 @@ namespace TimeToExplore.UI
                 : option.IsSelectable ? RowValueColour : DimColour;
             Color dateColour = selected ? WrapColour : DimColour;
 
-            // The powered row compares at the trip time the screen already
-            // shows, the sprint is the family's minimum, and the cheapest one
-            // waits on the window's other end.
-            string waitingOn = option.Kind == RouteKind.Powered
-                ? "the same trip as today"
-                : option.Kind == RouteKind.Sprint
-                    ? "the minimum-time crossing"
-                    : "the window's slow end";
+            // A departure row is a choice at the trip time on screen: the
+            // ballistic row flies the same trip with the break and the escape
+            // conic, the spiral row with the prograde spiral.
+            string waitingOn = option.Kind == RouteKind.Spiral
+                ? "spiral climb"
+                : "the same trip, ballistic climb";
 
             if (pending)
             {
@@ -977,13 +977,9 @@ namespace TimeToExplore.UI
                     ? option.Refusal
                     : plan.Refusal;
                 row.Value.text = "Refused  ·  " + RefusalLabel(refusal);
-                row.Dates.text = option.Kind == RouteKind.Powered
-                    ? "no route at this time"
-                    : option.Kind == RouteKind.Sprint
-                        ? "no minimum-time crossing"
-                        : double.IsFinite(option.NextWindowJulianDate)
-                            ? "next window  " + JulianDate.FormatShort(option.NextWindowJulianDate)
-                            : "no short-way window";
+                row.Dates.text = double.IsFinite(option.NextWindowJulianDate)
+                    ? "next window  " + JulianDate.FormatShort(option.NextWindowJulianDate)
+                    : "no short-way window";
             }
             else if (option.Kind == RouteKind.NextWindow)
             {
@@ -1000,7 +996,7 @@ namespace TimeToExplore.UI
             }
             else
             {
-                row.Value.text = "Not built";
+                row.Value.text = "Select";
                 row.Dates.text = waitingOn;
                 valueColour = DimColour;
             }
@@ -1799,7 +1795,7 @@ namespace TimeToExplore.UI
                 Vector2.zero, new Vector2(DetailsWidth - 36f, 0f));
             _routeListGroup = group.gameObject;
 
-            _routeListHeading = CreateText(group, "RouteListHeading", "ROUTES", 10,
+            _routeListHeading = CreateText(group, "RouteListHeading", "DEPARTURE  ·  auto", 10,
                 SectionColour, FontStyle.Bold);
             PlaceTopLeft(_routeListHeading, 0f, 0f, DetailsWidth - 36f, 16f);
 

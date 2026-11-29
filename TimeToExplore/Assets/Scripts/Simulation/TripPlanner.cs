@@ -386,6 +386,23 @@ namespace TimeToExplore.Simulation
         /// </summary>
         internal bool UseSpiralDeparture { get; set; } = true;
 
+        /// <summary>
+        /// Which departure the build flies out of the parking orbit.
+        /// <see cref="Simulation.DepartureModel.Auto"/> is the shipped rule and
+        /// the default: the ballistic break first, and the prograde spiral only
+        /// when the break cannot lift the ship because the drive is weaker than
+        /// the local gravity at the parking radius.
+        /// <see cref="Simulation.DepartureModel.Ballistic"/> never builds the
+        /// spiral, so the break's <see cref="CoastRefusal.Thrust"/> refusal
+        /// stands. <see cref="Simulation.DepartureModel.Spiral"/> tries the
+        /// spiral first at every body, bypassing the local-gravity test, and a
+        /// spiral that cannot be built refuses rather than falling back to the
+        /// break. The route list's two departure rows force the explicit
+        /// models; <c>Auto</c> is what a fresh plot and the click that clears a
+        /// forced row use.
+        /// </summary>
+        public DepartureModel DepartureModel { get; set; } = DepartureModel.Auto;
+
         /// <summary>How long the last <see cref="UseDepartureSplit"/> search took,
         /// in seconds. Diagnostics only: it is written when the search runs and
         /// never read by the planner. Step 3 uses it to budget the plot.</summary>
@@ -1486,122 +1503,97 @@ namespace TimeToExplore.Simulation
         /// candidate's own build uses, so a row and the plan it publishes can
         /// never come from different code:
         /// <list type="bullet">
-        /// <item><see cref="RouteKind.Fastest"/> is <see cref="PlanFastest"/>,
-        /// the nav computer's minimum. The plot's fastest row publishes the
-        /// **start trip**, eight slider steps above this minimum; the row
-        /// carries that published plan and this builder remains the floor
-        /// build.</item>
-        /// <item><see cref="RouteKind.Cheapest"/> is a certified
-        /// <see cref="PlanAtDuration"/> at the window's slow end, which is the
-        /// lowest delta-v trip in the measured window.</item>
-        /// <item><see cref="RouteKind.Powered"/> is <see cref="PlanPowered"/> at
-        /// the requested duration: the accelerate/coast/decelerate crossing.</item>
-        /// <item><see cref="RouteKind.Sprint"/> is <see cref="PlanSprint"/>: the
-        /// nav minimum, which is the full-blast zero-coast crossing. Its time is
-        /// an output, so <paramref name="durationSeconds"/> is ignored.</item>
+        /// <item><see cref="RouteKind.Ballistic"/> and
+        /// <see cref="RouteKind.Spiral"/> both build the planner's
+        /// <see cref="PlanFastest"/> under the current
+        /// <see cref="DepartureModel"/>: the row is a departure choice, not a
+        /// separate duration or family, and the model is what makes the plan
+        /// spiral or ballistic.</item>
         /// <item><see cref="RouteKind.NextWindow"/> is **not built**: the route
         /// departs in the future and that design is deferred, so the caller
         /// gets null and the row carries the date the scan reported.</item>
         /// </list>
         /// <paramref name="ship"/> is the departure state, at the candidate's
         /// <see cref="RouteCandidate.DepartureJulianDate"/>. The candidate's
-        /// geometry does not change a build today apart from the powered and
-        /// sprint families — the long-way branch was rejected and the
-        /// accelerating second burn is the planner's own refusal-gated fallback
-        /// — but it is what the session keys its caches on, so a long-way
-        /// candidate never reads a short-way plan and a coast plan is never read
-        /// as a powered one.
+        /// geometry is what the session keys its caches on, so a long-way
+        /// candidate never reads a short-way plan and an accelerating candidate
+        /// never reads a braking one.
         /// </summary>
         public TrajectoryPlan PlanCandidate(RouteCandidate candidate, ShipState ship,
             string targetId, double durationSeconds)
         {
             switch (candidate.Kind)
             {
-                case RouteKind.Fastest:
+                case RouteKind.Ballistic:
+                case RouteKind.Spiral:
                     return PlanFastest(ship, targetId);
-                case RouteKind.Cheapest:
-                    return PlanAtDuration(ship, targetId, durationSeconds);
-                case RouteKind.Powered:
-                    return PlanPowered(ship, targetId, durationSeconds);
-                case RouteKind.Sprint:
-                    return PlanSprint(ship, targetId);
                 default:
                     return null;
             }
         }
 
         /// <summary>
-        /// The route list for a plotted target: **fastest**, **cheapest**,
-        /// **powered**, **sprint**, and **next window**. Fastest and cheapest are
-        /// always present, and the next-window row is always present, so the
-        /// panel keeps one shape; the powered and sprint rows appear only when a
-        /// feasible plan has a heliocentric crossing to accelerate across. The
-        /// next-window row is disabled and carries a date only when the refused
-        /// fastest plan reports a short-way window. The cheapest, powered and
-        /// sprint rows are generated without a plan on purpose: building them on
-        /// the plot would make the common plot pay for a row most players never
-        /// choose and would move its cost away from the measured baseline.
+        /// The route list for a plotted target: **ballistic**, **spiral**, and
+        /// **next window**. The two departures are the choice; the next-window
+        /// row is display only and is always on the list, so the panel keeps one
+        /// shape. Both departures are offered on every plotted crossing, whether
+        /// or not the current plan has a heliocentric cruise leg.
         /// <para>
-        /// The fastest row carries the fast plan the plot publishes — the start
-        /// trip, eight slider steps above the window's minimum — because a row
-        /// must never show numbers or fly a plan the screen does not hold.
-        /// <paramref name="publishedFastest"/> is that plan; the window's
-        /// <see cref="PlanFastest"/> remains the slider's left end and the
-        /// source of the next-window date. A refused plan makes the fastest,
-        /// cheapest, powered and sprint rows unselectable (the powered and
-        /// sprint rows are not offered at all) and leaves the next-window row's
-        /// date and refusal class beside it.
+        /// The row whose departure the published plan flew carries it — the plan
+        /// on screen, so a row's numbers and the route never disagree. The
+        /// other departure is offered unbuilt and builds only when it is
+        /// selected. Both rows are selectable while the published plan is
+        /// feasible, even when the window's own minimum refused, so a forced
+        /// attempt is always clickable. A refused plan leaves both rows
+        /// unselectable and carries the plan and its refusal class on the row
+        /// that built it; the next-window row carries the date the refused plan
+        /// reports.
         /// </para>
         /// </summary>
         /// <param name="fastest">The window's <see cref="PlanFastest"/> result.
         /// It defines the trip-time window and the next-window date.</param>
-        /// <param name="publishedFastest">The plan the fastest row carries, or
-        /// null to use <paramref name="fastest"/> itself.</param>
+        /// <param name="publishedFastest">The plan the selected departure row
+        /// carries, or null to use <paramref name="fastest"/> itself.</param>
         public IReadOnlyList<RouteOption> RouteOptions(TrajectoryPlan fastest,
             TrajectoryPlan publishedFastest = null)
         {
             if (fastest == null) throw new ArgumentNullException(nameof(fastest));
 
-            TrajectoryPlan fastestRow = publishedFastest ?? fastest;
-            bool feasible = fastestRow.IsFeasible;
-            var options = new List<RouteOption>(5);
+            TrajectoryPlan published = publishedFastest ?? fastest;
+            bool feasible = published.IsFeasible;
+            bool spiral = published.UsesSpiralDeparture;
+
+            // The published plan sits on the row its own departure names, and
+            // only a model that can produce that departure is offered it. An
+            // Auto plan names its departure by the arc it flew; an explicit
+            // model names the row directly.
+            bool ballisticCarries = publishedFastest != null
+                && (DepartureModel == DepartureModel.Ballistic
+                    || (DepartureModel == DepartureModel.Auto && !spiral));
+            bool spiralCarries = publishedFastest != null
+                && (DepartureModel == DepartureModel.Spiral
+                    || (DepartureModel == DepartureModel.Auto && spiral));
+
+            var options = new List<RouteOption>(3);
             options.Add(new RouteOption(
-                new RouteCandidate(RouteKind.Fastest, RouteCandidate.LabelFor(RouteKind.Fastest),
-                    fastestRow.DepartureJulianDate, CoastBranch.ShortWay,
-                    fastestRow.SecondBurnSense),
-                fastestRow, feasible, fastestRow.Refusal, double.NaN));
+                new RouteCandidate(RouteKind.Ballistic,
+                    RouteCandidate.LabelFor(RouteKind.Ballistic),
+                    published.DepartureJulianDate, CoastBranch.ShortWay,
+                    published.SecondBurnSense),
+                ballisticCarries ? published : null, feasible,
+                ballisticCarries ? published.Refusal : CoastRefusal.None, double.NaN));
 
             options.Add(new RouteOption(
-                new RouteCandidate(RouteKind.Cheapest, RouteCandidate.LabelFor(RouteKind.Cheapest),
-                    fastest.DepartureJulianDate, CoastBranch.ShortWay,
-                    SecondBurnSense.Brake),
-                null, fastest.IsFeasible, CoastRefusal.None, double.NaN));
-
-            // The powered and sprint rows sit beside each other on the same
-            // crossing: the powered row compares at the time the player already
-            // sees, and the sprint is that family's minimum time. A station has
-            // no capture chain to brake onto and a trip that starts inside the
-            // target's sphere has no crossing, so neither row is offered there.
-            if (feasible && HasHeliocentricCrossing(fastestRow))
-            {
-                options.Add(new RouteOption(
-                    new RouteCandidate(RouteKind.Powered,
-                        RouteCandidate.LabelFor(RouteKind.Powered),
-                        fastestRow.DepartureJulianDate, CoastBranch.ShortWay,
-                        SecondBurnSense.Brake, RouteFamily.Powered),
-                    null, true, CoastRefusal.None, double.NaN));
-
-                options.Add(new RouteOption(
-                    new RouteCandidate(RouteKind.Sprint,
-                        RouteCandidate.LabelFor(RouteKind.Sprint),
-                        fastestRow.DepartureJulianDate, CoastBranch.ShortWay,
-                        SecondBurnSense.Brake, RouteFamily.Sprint),
-                    null, true, CoastRefusal.None, double.NaN));
-            }
+                new RouteCandidate(RouteKind.Spiral,
+                    RouteCandidate.LabelFor(RouteKind.Spiral),
+                    published.DepartureJulianDate, CoastBranch.ShortWay,
+                    published.SecondBurnSense),
+                spiralCarries ? published : null, feasible,
+                spiralCarries ? published.Refusal : CoastRefusal.None, double.NaN));
 
             // The row is always on the list: a future departure is deferred, so
-            // it is display only. A refused fastest plan fills its date; a
-            // successful one leaves it with no window to name.
+            // it is display only. A refused plan fills its date; a successful
+            // one leaves it with no window to name.
             bool hasWindow = fastest.NextWindowKind == NextWindowKind.ShortWayGeometry
                              && double.IsFinite(fastest.NextWindowJulianDate);
             options.Add(new RouteOption(
@@ -1614,23 +1606,6 @@ namespace TimeToExplore.Simulation
             return options;
         }
 
-        /// <summary>True when a plan crosses from one body's sphere to
-        /// another's: a planet target, not a station, and a full arc chain rather
-        /// than the single quintic capture of a trip that starts inside the
-        /// target's sphere. The powered and sprint rows use it to decide whether
-        /// there is a crossing to build at all.</summary>
-        private bool HasHeliocentricCrossing(TrajectoryPlan plan)
-        {
-            if (plan == null || string.IsNullOrEmpty(plan.TargetId)) return false;
-
-            BodyRuntime target = _model.Get(plan.TargetId);
-            if (target == null || target.Data.IsStation) return false;
-
-            foreach (PlanArc arc in plan.Arcs)
-                if (arc.Phase == FlightPhase.Cruise) return true;
-
-            return false;
-        }
 
         /// <summary>
         /// The full-blast search: one fixed-date crossing per grid excess, all
@@ -5319,6 +5294,26 @@ namespace TimeToExplore.Simulation
                 return false;
             }
 
+            // A forced spiral is a departure choice, not a fallback: it is tried
+            // before the break solve, whether or not the break could lift the
+            // ship, and its refusal is reported rather than the break's. The
+            // split search ranks candidates with its own ballistic-then-spiral
+            // rule, so it never takes this block.
+            if (DepartureModel == DepartureModel.Spiral && !rankOnly)
+            {
+                if (TryBuildSpiralDeparture(ship, body, radius, ceilingRadiusM,
+                        availableSeconds, cheap, forcedVInfinityMps,
+                        out climb, out string spiralReason,
+                        out double? spiralSeconds))
+                    return true;
+
+                reason = string.IsNullOrEmpty(spiralReason)
+                    ? $"the spiral departure cannot be built about {body.Name}"
+                    : spiralReason;
+                climbReportedSeconds = spiralSeconds;
+                return false;
+            }
+
             double escapeSpeed = Math.Sqrt(2.0 * body.Gm / radius);
             double speedChange = Math.Abs(escapeSpeed
                                           - Vector3d.Dot(ship.VelocityMps
@@ -5711,11 +5706,19 @@ namespace TimeToExplore.Simulation
 
         /// <summary>
         /// The spiral departure: a prograde thrust out of a well the ballistic
-        /// break cannot lift through. It applies only after the break solve has
-        /// failed for want of thrust, and only when the drive is weaker than the
-        /// local gravity at the ship's parking radius — the condition that makes
-        /// the break impossible in the first place. Every body the break can
-        /// lift keeps the break and the escape conic unchanged.
+        /// break cannot lift through. Under <see cref="DepartureModel.Auto"/> it
+        /// applies only after the break solve has failed for want of thrust, and
+        /// only when the drive is weaker than the local gravity at the ship's
+        /// parking radius — the condition that makes the break impossible in
+        /// the first place. Every body the break can lift keeps the break and
+        /// the escape conic unchanged.
+        ///
+        /// <see cref="DepartureModel.Spiral"/> is the forced exception: the
+        /// caller tries this builder first at every body and it skips the
+        /// local-gravity test, so a body the break can lift flies the spiral when
+        /// the player asks. A forced spiral that cannot be built returns its
+        /// reason and does not fall back to the break.
+        /// <see cref="DepartureModel.Ballistic"/> never reaches the solve.
         ///
         /// The burn thrusts prograde along the instantaneous velocity, is
         /// integrated through the summed field, and stops when the specific
@@ -5735,14 +5738,21 @@ namespace TimeToExplore.Simulation
 
             if (!UseSpiralDeparture) return false;
 
+            // A ballistic departure never builds the spiral: the break's own
+            // refusal is the answer on a body the drive cannot lift.
+            if (DepartureModel == DepartureModel.Ballistic) return false;
+
             double acceleration = FixedBurnAccelerationMps2;
             if (!(acceleration > 0.0) || !(radiusM > 0.0)) return false;
 
             // The measured criterion: the drive cannot hold the ship up at the
             // parking radius, so no quintic break can ever cross. A body whose
             // local gravity is below the drive is lifted by the shipped climb.
+            // A forced spiral skips the test: the player asked for it at a body
+            // the break could lift.
             double localGravity = body.Gm / (radiusM * radiusM);
-            if (!(localGravity > acceleration)) return false;
+            if (DepartureModel != DepartureModel.Spiral
+                && !(localGravity > acceleration)) return false;
 
             double vInfinity = DepartureVInfinityOverrideMps >= 0.0
                 ? DepartureVInfinityOverrideMps

@@ -224,6 +224,7 @@ namespace TimeToExplore.Simulation
         private double _prefetchBurnLevelG;
         private CaptureStyle _prefetchArrival;
         private RouteGeometry _prefetchGeometry = RouteGeometry.ShortWayBrake;
+        private DepartureModel _prefetchModel = DepartureModel.Auto;
         private double _prefetchMinimum = double.NaN;
         private double _prefetchMaximum = double.NaN;
 
@@ -234,32 +235,26 @@ namespace TimeToExplore.Simulation
         private double _lastPreviewRequestSeconds = double.NaN;
 
         /// <summary>The route list for the plotted target, or null before a
-        /// plot. The fastest row carries the window's
-        /// <see cref="TripPlanner.PlanFastest"/> plan and the cheapest row
-        /// arrives unbuilt, so the plot pays for the route it already solved
-        /// and nothing more.</summary>
+        /// plot. It is the departure choice: ballistic, spiral, next window.
+        /// The departure the published plan flew carries that plan and the
+        /// other departure arrives unbuilt, so the plot pays for the route it
+        /// already solved and nothing more.</summary>
         private IReadOnlyList<RouteOption> _routeOptions;
 
-        /// <summary>The selected route row. A plot resets it to
-        /// <see cref="RouteKind.Fastest"/>, so a player who ignores the list
+        /// <summary>The selected route row. A plot selects the effective
+        /// departure of the plan it publishes, so a player who ignores the list
         /// sees today's plan, cost and camera.</summary>
-        private RouteKind _selectedRoute = RouteKind.Fastest;
+        private RouteKind _selectedRoute = RouteKind.Ballistic;
 
-        /// <summary>The window's <see cref="TripPlanner.PlanFastest"/> result,
-        /// which is the slider's left end and the source of the next-window
-        /// date. It is deliberately not the fastest row's plan: the plot opens
-        /// on the start trip, eight steps above this minimum.</summary>
-        private TrajectoryPlan _routeWindowPlan;
+        /// <summary>The departure model the published preview was built with.
+        /// <see cref="CanFlyPreview"/> compares it with the planner's current
+        /// model, so a plan drawn under one departure is never flown under
+        /// another.</summary>
+        private DepartureModel _previewModel = DepartureModel.Auto;
 
-        /// <summary>The plan the fastest row carries: the fast plan the screen
-        /// currently holds, so the row's numbers and Begin always agree. It
-        /// starts as the plot's start trip and follows a retime or a rebuild of
-        /// that row.</summary>
-        private TrajectoryPlan _fastestRoutePlan;
-
-        /// <summary>Cheapest plans the worker built. A plot must leave this at
-        /// zero: the row is built when it is selected, not when it is
-        /// offered.</summary>
+        /// <summary>Departure plans the worker built for a selected row. A plot
+        /// must leave this at zero: the row is built when it is selected, not
+        /// when it is offered.</summary>
         private int _routeBuilds;
 
         /// <summary>Counters for the benchmark and the tests: retimes the
@@ -336,17 +331,24 @@ namespace TimeToExplore.Simulation
         public bool IsPreviewing => Preview != null && Plan == null;
 
         /// <summary>The route list for the plotted target, or empty before a
-        /// plot. Fastest, cheapest, powered, sprint and next window are present
-        /// on a crossing, so the panel keeps one shape; the cheapest, powered and
-        /// sprint rows arrive unbuilt and fill when they are selected, and the
-        /// next-window row is display only and carries a date only when the
-        /// refused fastest plan reports one.</summary>
+        /// plot. Ballistic, spiral and next window are present on every plotted
+        /// crossing, so the panel keeps one shape; the departure the published
+        /// plan flew arrives built, the other arrives unbuilt and fills when it
+        /// is selected, and the next-window row is display only and carries a
+        /// date only when the refused plan reports one.</summary>
         public IReadOnlyList<RouteOption> RouteOptions =>
             _routeOptions ?? Array.Empty<RouteOption>();
 
-        /// <summary>The selected route row. A plot publishes the fastest row,
-        /// so a player who ignores the list flies the plan they always did.</summary>
+        /// <summary>The selected route row. A plot selects the effective
+        /// departure of the plan it publishes, so a player who ignores the list
+        /// flies the plan they always did.</summary>
         public RouteKind SelectedRoute => _selectedRoute;
+
+        /// <summary>The departure model the planner will use for the next
+        /// build. <see cref="DepartureModel.Auto"/> is the shipped rule; an
+        /// explicit model is a forced row, and the HUD's heading says which is
+        /// in force.</summary>
+        public DepartureModel DepartureModel => _planner.DepartureModel;
 
         /// <summary>True while a selected route's plan is queued or building.
         /// The HUD shows the row as pending until the plan lands.</summary>
@@ -371,210 +373,63 @@ namespace TimeToExplore.Simulation
             && request.Generation == _previewGeneration;
 
         /// <summary>
-        /// Select a route row and publish the plan it defines. The fastest row
-        /// publishes the window's cached <see cref="TripPlanner.PlanFastest"/>
-        /// plan at once and supersedes any route build in flight; the cheapest
-        /// row queues a certified build at the window's slow end on the
-        /// background planner and publishes it through
-        /// <see cref="TryApplyCompletedPreview"/> when it lands; the powered row
-        /// queues the accelerate/coast/decelerate crossing at the current
-        /// default plan's trip time; the sprint row publishes the window's nav
-        /// minimum at once, with no duration of its own. The next-window row is
-        /// refused: its departure is in the future and that design is deferred.
-        /// A refused route is refused here too, so a click cannot publish a plan
-        /// the plot already knows cannot fly.
+        /// Select a departure row and publish the plan it defines, on the
+        /// background planner. A click on the row that is already selected with
+        /// <see cref="DepartureModel.Auto"/> in force changes nothing: Auto
+        /// already flies that departure. A click on the selected row with an
+        /// explicit model clears the force back to Auto and rebuilds at the trip
+        /// time on screen — the selected row clears even when a refused plan made
+        /// the list unselectable, so a force can always be undone; a click on the
+        /// other row forces that departure the same way. The build is a
+        /// <see cref="PreviewKind.Route"/> request, so
+        /// <see cref="TryApplyCompletedPreview"/> publishes it and reselects the
+        /// departure it actually flew.
+        ///
+        /// A model change clears the window and retime caches, because a window
+        /// solved under one departure must not feed a build under another. A
+        /// forced departure that cannot build at the current trip time refuses
+        /// and keeps the plan on screen, and the refusal reverts the model to the
+        /// one that built that plan; the time is never clamped to a window the
+        /// force created. A fresh plot also reverts to Auto, so the force is a
+        /// per-preview override that rebuilds and retimes keep. The next-window
+        /// row is refused: its departure is in the future and that design is
+        /// deferred.
         /// </summary>
         public bool SelectRoute(RouteKind kind)
         {
-            if (kind == RouteKind.NextWindow) return false;
+            if (kind != RouteKind.Ballistic && kind != RouteKind.Spiral) return false;
             if (Preview == null) return false;
 
             RouteOption option = OptionFor(kind);
-            if (option == null || !option.IsSelectable) return false;
+            if (option == null) return false;
 
-            if (kind == RouteKind.Fastest)
-                return SelectFastestRoute(option);
-
-            if (kind == RouteKind.Powered)
-                return SelectPoweredRoute(option);
-
-            if (kind == RouteKind.Sprint)
-                return SelectSprintRoute(option);
-
-            return SelectCheapestRoute(option);
-        }
-
-        /// <summary>Publish the fastest row's cached plan and invalidate any
-        /// cheaper build: the newest selection wins, and a plan that finishes
-        /// afterwards must not publish over it.</summary>
-        private bool SelectFastestRoute(RouteOption option)
-        {
-            TrajectoryPlan fastest = option.Plan;
-            if (fastest == null || !fastest.IsFeasible) return false;
-            if (_selectedRoute == RouteKind.Fastest && ReferenceEquals(Preview, fastest))
+            bool selected = _selectedRoute == kind;
+            if (selected && _planner.DepartureModel == DepartureModel.Auto)
                 return true;
 
-            BeginPreviewReplacement();
-            DisarmPrefetch();
-            _selectedRoute = RouteKind.Fastest;
-            Preview = fastest;
-            PreviewJulianDate = fastest.DepartureJulianDate;
-            PreviewMinimumSeconds = _routeWindowPlan != null
-                ? _routeWindowPlan.FlightTimeSeconds
-                : fastest.FlightTimeSeconds;
-            _lastPreviewRequestSeconds = fastest.FlightTimeSeconds;
+            // The selected row always clears the force, even when a refused
+            // plan made the list unselectable. Only forcing the other row needs
+            // a selectable row.
+            if (!selected && !option.IsSelectable) return false;
 
-            ArmPrefetch(new CompletedPreview(fastest, _routeWindowPlan ?? fastest,
-                PreviewMaximumSeconds, _previewDeparture, BurnLevelG, ArrivalStyle,
-                RouteKind.Fastest, option.Candidate.Geometry));
-            return true;
-        }
+            _planner.DepartureModel = selected
+                ? DepartureModel.Auto
+                : ModelFor(kind);
+            ClearWindows();
+            _selectedRoute = kind;
 
-        /// <summary>Build the cheapest row at the window's slow end. A plan the
-        /// session already holds for it — the window's own floor when the
-        /// window has no span, or a previous selection — is published at once;
-        /// otherwise the build is queued on the worker.</summary>
-        private bool SelectCheapestRoute(RouteOption option)
-        {
-            double duration = PreviewMaximumSeconds;
-            if (!(duration > 0.0) || !double.IsFinite(duration)) return false;
-
-            string targetId = Preview.TargetId;
-            double julianDate = _previewDeparture.JulianDate;
-            double burnLevelG = BurnLevelG;
-            CaptureStyle arrival = ArrivalStyle;
-            RouteGeometry geometry = option.Candidate.Geometry;
-
-            // The window's slow end can be its own floor on a window with no
-            // span; that plan is already solved and must not be rebuilt.
-            if (TryGetCachedWindow(targetId, julianDate, geometry, burnLevelG, arrival,
-                    out PreviewWindow window)
-                && window.Plan != null
-                && Math.Abs(duration - window.Plan.FlightTimeSeconds)
-                   <= 1e-9 * Math.Max(1.0, duration))
-            {
-                BeginPreviewReplacement();
-                DisarmPrefetch();
-                _selectedRoute = RouteKind.Cheapest;
-                option.SetPlan(window.Plan);
-                Preview = window.Plan;
-                PreviewJulianDate = window.Plan.DepartureJulianDate;
-                _lastPreviewRequestSeconds = window.Plan.FlightTimeSeconds;
-                return true;
-            }
-
-            if (TryGetCachedRetime(targetId, julianDate, geometry, burnLevelG, arrival,
-                    duration, RetimeCacheTolerance, out TrajectoryPlan cached))
-            {
-                BeginPreviewReplacement();
-                DisarmPrefetch();
-                _selectedRoute = RouteKind.Cheapest;
-                option.SetPlan(cached);
-                Preview = cached;
-                PreviewJulianDate = cached.DepartureJulianDate;
-                _lastPreviewRequestSeconds = cached.FlightTimeSeconds;
-                return true;
-            }
-
-            var request = new PreviewRequest(PreviewKind.Route, targetId,
-                _previewDeparture, duration, arrival, burnLevelG, _planner,
-                RouteKind.Cheapest, geometry, atMinimum: false, atMaximum: false,
-                maximumSeconds: duration);
+            // The build keeps the trip time on screen. A forced departure that
+            // cannot fly it refuses and is reported; it must not silently move
+            // the trip to the window its own model solved.
+            var request = new PreviewRequest(PreviewKind.Route, Preview.TargetId,
+                _previewDeparture, Preview.FlightTimeSeconds, ArrivalStyle,
+                BurnLevelG, _planner, kind, option.Candidate.Geometry);
             return EnqueuePreview(request);
         }
 
-        /// <summary>
-        /// Select the powered row: the accelerate/coast/decelerate crossing at
-        /// the trip time the current default plan shows. That time is the row's
-        /// definition — it is a comparison at the time the player already sees,
-        /// not a new duration — so the request carries the published preview's
-        /// own flight time. A plan the session already holds for the powered
-        /// geometry at that time is published at once; otherwise the build is
-        /// queued on the worker. The request captures the current window plan and
-        /// its slow end so the finished preview returns the same window
-        /// reference the route list was built from, without re-solving it.
-        /// </summary>
-        private bool SelectPoweredRoute(RouteOption option)
-        {
-            double duration = Preview.FlightTimeSeconds;
-            if (!(duration > 0.0) || !double.IsFinite(duration)) return false;
-
-            string targetId = Preview.TargetId;
-            double julianDate = _previewDeparture.JulianDate;
-            double burnLevelG = BurnLevelG;
-            CaptureStyle arrival = ArrivalStyle;
-            RouteGeometry geometry = option.Candidate.Geometry;
-
-            if (TryGetCachedRetime(targetId, julianDate, geometry, burnLevelG, arrival,
-                    duration, RetimeCacheTolerance, out TrajectoryPlan cached)
-                && cached.IsFeasible)
-            {
-                BeginPreviewReplacement();
-                DisarmPrefetch();
-                _selectedRoute = RouteKind.Powered;
-                option.SetPlan(cached);
-                Preview = cached;
-                PreviewJulianDate = cached.DepartureJulianDate;
-                _lastPreviewRequestSeconds = cached.FlightTimeSeconds;
-                return true;
-            }
-
-            // The published route list was built from a window; a build without
-            // it has no window plan to hand back and would publish a preview the
-            // slider cannot describe.
-            if (_routeWindowPlan == null) return false;
-
-            var request = new PreviewRequest(PreviewKind.Route, targetId,
-                _previewDeparture, duration, arrival, burnLevelG, _planner,
-                RouteKind.Powered, geometry, atMinimum: false, atMaximum: false,
-                maximumSeconds: duration, windowPlan: _routeWindowPlan,
-                windowMaximumSeconds: PreviewMaximumSeconds);
-            return EnqueuePreview(request);
-        }
-
-        /// <summary>
-        /// Select the sprint row: the powered family at the nav computer's
-        /// **minimum** time, which is the full-blast zero-coast crossing. The
-        /// window the plot solved already holds that plan — it is the fastest
-        /// row's floor, not the start trip the fastest row shows — so a feasible
-        /// one is published at once, with no build. The plan's time is an output,
-        /// so the request fallback carries **no duration** and the session does
-        /// not read or write the duration-keyed retime cache for it: the row is
-        /// keyed by its family alone. A refused retime or rebuild keeps the
-        /// previous preview, as the powered row's does.
-        /// </summary>
-        private bool SelectSprintRoute(RouteOption option)
-        {
-            // The published route list was built from a window; a build without
-            // it has no window plan to hand back and would publish a preview the
-            // slider cannot describe.
-            if (_routeWindowPlan == null) return false;
-
-            // The window's PlanFastest is the sprint. It is the same window the
-            // row was offered from, so publish it rather than rebuild the most
-            // expensive solve in the profile for a plan already in hand.
-            if (_routeWindowPlan.IsFeasible)
-            {
-                BeginPreviewReplacement();
-                DisarmPrefetch();
-                _selectedRoute = RouteKind.Sprint;
-                option.SetPlan(_routeWindowPlan);
-                Preview = _routeWindowPlan;
-                PreviewJulianDate = _routeWindowPlan.DepartureJulianDate;
-                _lastPreviewRequestSeconds = _routeWindowPlan.FlightTimeSeconds;
-                return true;
-            }
-
-            string targetId = Preview.TargetId;
-            RouteGeometry geometry = option.Candidate.Geometry;
-
-            var request = new PreviewRequest(PreviewKind.Route, targetId,
-                _previewDeparture, double.NaN, ArrivalStyle, BurnLevelG, _planner,
-                RouteKind.Sprint, geometry, atMinimum: false, atMaximum: false,
-                maximumSeconds: double.NaN, windowPlan: _routeWindowPlan,
-                windowMaximumSeconds: PreviewMaximumSeconds);
-            return EnqueuePreview(request);
-        }
+        /// <summary>The departure model a row forces.</summary>
+        private static DepartureModel ModelFor(RouteKind kind) =>
+            kind == RouteKind.Spiral ? DepartureModel.Spiral : DepartureModel.Ballistic;
 
         /// <summary>Why the flight stopped, when it did not arrive.</summary>
         public string Failure { get; private set; }
@@ -718,7 +573,9 @@ namespace TimeToExplore.Simulation
 
         /// <summary>
         /// Build a route preview from the ship's current state at a date,
-        /// without moving the ship or taking ownership of it. The preview is
+        /// without moving the ship or taking ownership of it. A fresh plot
+        /// resets the departure model to <see cref="DepartureModel.Auto"/>, so a
+        /// forced departure does not outlive the preview. The preview is
         /// published at <see cref="PreviewStartSeconds"/>, a few steps above
         /// the window's fastest trip. A second plot replaces the first: there
         /// is only ever one preview. This is the synchronous, deterministic
@@ -731,6 +588,10 @@ namespace TimeToExplore.Simulation
         {
             if (targetId == null) throw new ArgumentNullException(nameof(targetId));
 
+            // A forced departure is a per-preview override: a fresh plot
+            // returns to the shipped rule.
+            _planner.DepartureModel = DepartureModel.Auto;
+
             CancelRetime();
             BeginPreviewReplacement();
             DisarmPrefetch();
@@ -739,19 +600,23 @@ namespace TimeToExplore.Simulation
             CaptureStyle arrival = _planner.ArrivalStyle;
             RouteGeometry geometry = RouteGeometry.ShortWayBrake;
             PreviewWindow window = WindowFor(targetId, _previewDeparture, _planner,
-                burnLevelG, arrival, geometry);
+                _planner.DepartureModel, burnLevelG, arrival, geometry);
             Preview = PlotStartPlan(targetId, _previewDeparture, _planner, window,
                 burnLevelG, arrival, geometry);
             PreviewJulianDate = julianDate;
             PreviewMinimumSeconds = window.Plan.FlightTimeSeconds;
             PreviewMaximumSeconds = window.MaximumSeconds;
             _lastPreviewRequestSeconds = Preview.FlightTimeSeconds;
-            PublishRouteOptions(window.Plan, RouteKind.Fastest, Preview);
+            _previewModel = _planner.DepartureModel;
+            PublishRouteOptions(window.Plan, Preview);
             return Preview;
         }
 
         /// <summary>
-        /// Queue a route preview build on the background planner. The worker
+        /// Queue a route preview build on the background planner. A fresh plot
+        /// resets the departure model to <see cref="DepartureModel.Auto"/> when
+        /// it publishes, so the heading and the drawn plan agree while the build
+        /// runs and a forced departure does not outlive the preview. The worker
         /// solves the fastest feasible plan for the target and the departure
         /// window, then the start trip's plan, with its own planner and gravity
         /// field, so the caller's thread is free while the plan is being
@@ -778,9 +643,13 @@ namespace TimeToExplore.Simulation
 
             _previewDeparture = _state.WithJulianDate(julianDate);
             _lastPreviewRequestSeconds = double.NaN;
+
+            // A fresh plot is built under Auto, but the live planner keeps the
+            // forced model until the plan publishes: the heading and the drawn
+            // plan must not disagree while the build runs.
             var request = new PreviewRequest(PreviewKind.Plot, targetId, _previewDeparture,
-                double.NaN, ArrivalStyle, BurnLevelG, _planner, RouteKind.Fastest,
-                RouteGeometry.ShortWayBrake);
+                double.NaN, ArrivalStyle, BurnLevelG, _planner, RouteKind.Ballistic,
+                RouteGeometry.ShortWayBrake, departureModel: DepartureModel.Auto);
             return EnqueuePreview(request);
         }
 
@@ -818,9 +687,12 @@ namespace TimeToExplore.Simulation
                     return true;
             }
 
+            // A primed plan is warmed for a plot, which is built under Auto;
+            // warming the forced model's plan would always be thrown away.
             var request = new PreviewRequest(PreviewKind.Prime, targetId,
                 _state.WithJulianDate(julianDate), double.NaN, ArrivalStyle,
-                BurnLevelG, _planner, RouteKind.Fastest, RouteGeometry.ShortWayBrake);
+                BurnLevelG, _planner, RouteKind.Ballistic, RouteGeometry.ShortWayBrake,
+                departureModel: DepartureModel.Auto);
             return EnqueuePreview(request);
         }
 
@@ -866,9 +738,11 @@ namespace TimeToExplore.Simulation
         /// player read the screen, so the route and its window appear in the
         /// same frame. The primed plan is refused when it no longer describes
         /// what the controls ask for — another target, an infeasible plan, a
-        /// changed arrival style or drive, or a departure the clock has moved
-        /// past the preview's own freshness window — and the caller then asks
-        /// for a fresh plot as it always did.
+        /// changed arrival style or drive, a plan warmed under a model other
+        /// than `Auto` (a fresh plot uses `Auto`), or a departure the clock has
+        /// moved past the preview's own
+        /// freshness window — and the caller then asks for a fresh plot as it
+        /// always did. Adopting a plan clears any forced departure.
         /// </summary>
         public bool TryAdoptPrimedPreview(string targetId, out TrajectoryPlan plan)
         {
@@ -898,21 +772,30 @@ namespace TimeToExplore.Simulation
             if (Math.Abs(fastest.MaxAccelerationMps2 - drive) > 1e-9 * Math.Max(1.0, drive))
                 return false;
 
+            // A fresh plot always uses the shipped rule: a plan warmed under a
+            // forced model is not this ask's, because adopting it would carry
+            // the force into the new preview.
+            if (primed.DepartureModel != DepartureModel.Auto) return false;
+
             if (!IsWithinFreshnessWindow(primed)) return false;
 
+            // A plan warmed under Auto is valid even while a model is forced;
+            // adopting it is a fresh plot, so the force is cleared.
+            _planner.DepartureModel = DepartureModel.Auto;
             Preview = fastest;
             fastest.RebindGravity(_gravity);
             primed.WindowPlan.RebindGravity(_gravity);
             PreviewJulianDate = primed.DepartureJulianDate;
             PreviewMinimumSeconds = primed.WindowPlan.FlightTimeSeconds;
             PreviewMaximumSeconds = primed.MaximumSeconds;
+            _previewModel = primed.DepartureModel;
 
             // The retime path builds from the pinned departure, exactly as it
             // does after a plot: adopting a plan without it would re-time a
             // zeroed ship state.
             _previewDeparture = primed.Departure;
             _lastPreviewRequestSeconds = fastest.FlightTimeSeconds;
-            PublishRouteOptions(primed.WindowPlan, RouteKind.Fastest, fastest);
+            PublishRouteOptions(primed.WindowPlan, fastest);
             ArmPrefetch(primed);
             plan = fastest;
             return true;
@@ -985,16 +868,9 @@ namespace TimeToExplore.Simulation
         /// after a level change (or dragging the handle to the left end of a
         /// window it just solved) would otherwise pay for the floor twice.
         ///
-        /// A **powered** retime that refuses keeps the published preview: the
-        /// comparison failed, so the route on screen and the selected row's plan
-        /// stay where they were, and the refusal is recorded for the panel. A
-        /// feasible powered retime publishes and caches like any other.
-        ///
-        /// A **sprint** retime ignores the requested duration and rebuilds the
-        /// nav minimum, because that is what the row is; it is never cached
-        /// under a duration, so its slider does not fill the retime cache. A
-        /// refused sprint keeps the published preview and records the failure,
-        /// exactly as the powered row does.
+        /// The retime keeps the selected departure: the planner's
+        /// <see cref="TripPlanner.DepartureModel"/> is what builds it, and the
+        /// selected row follows the departure the retimed plan actually flew.
         /// </summary>
         public TrajectoryPlan SetPreviewDuration(double seconds)
         {
@@ -1010,11 +886,13 @@ namespace TimeToExplore.Simulation
             RouteGeometry geometry = SelectedGeometry;
 
             if (TryGetCachedWindow(Preview.TargetId, _previewDeparture.JulianDate,
-                    geometry, BurnLevelG, ArrivalStyle, out PreviewWindow window)
+                    _planner.DepartureModel, geometry, BurnLevelG, ArrivalStyle,
+                    out PreviewWindow window)
                 && Math.Abs(duration - window.Plan.FlightTimeSeconds)
                    <= 1e-9 * Math.Max(1.0, duration))
             {
                 Preview = window.Plan;
+                _previewModel = _planner.DepartureModel;
                 UpdatePublishedRowPlan(Preview);
                 return Preview;
             }
@@ -1026,41 +904,25 @@ namespace TimeToExplore.Simulation
 
             // A duration the player has already waited for is a dictionary
             // hit. This is the synchronous twin of the slider's cache path.
-            if (TryGetCachedRetime(targetId, julianDate, geometry, burnLevelG, arrival,
-                    duration, RetimeCacheTolerance, out TrajectoryPlan cached))
+            if (TryGetCachedRetime(targetId, julianDate, _planner.DepartureModel,
+                    geometry, burnLevelG, arrival, duration,
+                    RetimeCacheTolerance, out TrajectoryPlan cached))
             {
                 Preview = cached;
+                _previewModel = _planner.DepartureModel;
                 UpdatePublishedRowPlan(Preview);
                 return Preview;
             }
 
-            TrajectoryPlan plan = geometry.Family == RouteFamily.Powered
-                ? _planner.PlanPowered(_previewDeparture, targetId, duration)
-                : geometry.Family == RouteFamily.Sprint
-                    ? _planner.PlanSprint(_previewDeparture, targetId)
-                    : _planner.PlanAtDuration(_previewDeparture, targetId, duration,
-                        RetimeSeed(targetId, julianDate, geometry, burnLevelG, arrival,
-                            duration, minimum, PreviewMaximumSeconds));
-
-            // A refused powered or sprint retime is a failed comparison, not a
-            // route: the plan on screen stays, the refusal is recorded, and
-            // nothing goes into the cache. A feasible one is the new preview, as
-            // any retime.
-            if (geometry.Family != RouteFamily.Coast
-                && plan != null && !plan.IsFeasible)
-            {
-                lock (_retimeLock) _previewFailure = plan.InfeasibleReason;
-                return Preview;
-            }
+            TrajectoryPlan plan = _planner.PlanAtDuration(_previewDeparture, targetId,
+                duration, RetimeSeed(targetId, julianDate, _planner.DepartureModel,
+                    geometry, burnLevelG, arrival, duration, minimum,
+                    PreviewMaximumSeconds));
 
             Preview = plan;
-            // The sprint is one plan per geometry, so it has no duration slot to
-            // cache under; a retime that "returned" it would be a lie.
-            if (geometry.Family == RouteFamily.Coast)
-            {
-                CacheRetime(targetId, julianDate, geometry, burnLevelG, arrival,
-                    duration, Preview);
-            }
+            CacheRetime(targetId, julianDate, _planner.DepartureModel, geometry,
+                burnLevelG, arrival, duration, Preview);
+            _previewModel = _planner.DepartureModel;
             UpdatePublishedRowPlan(Preview);
             return Preview;
         }
@@ -1101,7 +963,8 @@ namespace TimeToExplore.Simulation
             // refuse the very duration the window advertises. The generation
             // bump discards any older request still in flight.
             if (TryGetCachedWindow(Preview.TargetId, _previewDeparture.JulianDate,
-                    geometry, BurnLevelG, ArrivalStyle, out PreviewWindow floorWindow)
+                    _planner.DepartureModel, geometry, BurnLevelG, ArrivalStyle,
+                    out PreviewWindow floorWindow)
                 && Math.Abs(duration - floorWindow.Plan.FlightTimeSeconds)
                    <= 1e-9 * Math.Max(1.0, duration))
             {
@@ -1130,8 +993,9 @@ namespace TimeToExplore.Simulation
             // A duration the player has already waited for is answered at once:
             // the plan is in the retime cache, so a handle returned to an old
             // value must not queue another multi-second build behind it.
-            if (TryGetCachedRetime(targetId, julianDate, geometry, burnLevelG, arrival,
-                    duration, RetimeCacheTolerance, out TrajectoryPlan cached))
+            if (TryGetCachedRetime(targetId, julianDate, _planner.DepartureModel,
+                    geometry, burnLevelG, arrival, duration,
+                    RetimeCacheTolerance, out TrajectoryPlan cached))
             {
                 lock (_retimeLock)
                 {
@@ -1154,8 +1018,10 @@ namespace TimeToExplore.Simulation
             var request = new RetimeRequest(_previewDeparture, targetId, duration,
                 arrival, burnLevelG, _planner,
                 PreviewMinimumSeconds, PreviewMaximumSeconds, geometry,
-                RetimeSeed(targetId, julianDate, geometry, burnLevelG, arrival,
-                    duration, PreviewMinimumSeconds, PreviewMaximumSeconds));
+                _planner.DepartureModel,
+                RetimeSeed(targetId, julianDate, _planner.DepartureModel, geometry,
+                    burnLevelG, arrival, duration, PreviewMinimumSeconds,
+                    PreviewMaximumSeconds));
 
             lock (_retimeLock)
             {
@@ -1180,11 +1046,8 @@ namespace TimeToExplore.Simulation
         /// Publish a finished background retime, on the main thread. Returns
         /// false when nothing is waiting, when a newer request has superseded
         /// the finished plan, or when the preview has gone away since the build
-        /// started; in every case the current preview is left untouched. A
-        /// refused **powered** retime is also refused here: the comparison
-        /// failed, so the previous plan stays and the refusal is recorded for
-        /// the panel. The caller applies the returned plan to the route and the
-        /// report.
+        /// started; in every case the current preview is left untouched. The
+        /// caller applies the returned plan to the route and the report.
         /// </summary>
         public bool TryApplyCompletedRetime(out TrajectoryPlan plan)
         {
@@ -1206,38 +1069,65 @@ namespace TimeToExplore.Simulation
 
             if (plan == null) return false;
 
-            // A retime belongs to the selected row, so the selected row's family
-            // says which builder produced it. The worker already refuses to
-            // publish a refused powered or sprint plan; this is the belt-and-
-            // braces guard for a plan that reached the slot another way. A
-            // refusal from either minimum-time family is not a route change:
-            // keep the plan on screen and record why.
-            if (!plan.IsFeasible && SelectedGeometry.Family != RouteFamily.Coast)
-            {
-                lock (_retimeLock) _retimeFailure = plan.InfeasibleReason;
-                plan = null;
-                return false;
-            }
-
             if (Preview == null || Preview.TargetId != plan.TargetId) return false;
 
             plan.RebindGravity(_gravity);
             Preview = plan;
             _requestedPreviewSeconds = plan.FlightTimeSeconds;
+            _previewModel = _planner.DepartureModel;
             UpdatePublishedRowPlan(plan);
             return true;
         }
 
-        /// <summary>Keep the selected row's plan equal to the plan on screen.
-        /// A slider retime changes the trip the fastest row stands for, so the
-        /// row's flight time, delta-v and dates move with it rather than
-        /// disagreeing with the route and Begin.</summary>
+        /// <summary>Keep the selected row's plan equal to the plan on screen,
+        /// and move the selection to the departure that plan actually flew.
+        /// The row and the drawn route never disagree, and a retime that falls
+        /// back to the other departure (or a forced model that lands on it)
+        /// moves the gold row with it.</summary>
         private void UpdatePublishedRowPlan(TrajectoryPlan plan)
         {
             if (plan == null) return;
-            if (_selectedRoute == RouteKind.Fastest) _fastestRoutePlan = plan;
-            OptionFor(_selectedRoute)?.SetPlan(plan);
+
+            // A refused plan has no departure to name, so it goes on the row
+            // the model asked about; a feasible one moves the row to the
+            // departure it actually flew.
+            RouteKind kind = plan.IsFeasible
+                ? EffectiveDeparture(plan)
+                : RowForModel(_planner.DepartureModel);
+            PublishPlanToRows(kind, plan);
         }
+
+        /// <summary>The departure row a model names. Auto has no forced row, so
+        /// a refusal under Auto stays on the row that was selected.</summary>
+        private RouteKind RowForModel(DepartureModel model)
+        {
+            if (model == DepartureModel.Spiral) return RouteKind.Spiral;
+            if (model == DepartureModel.Ballistic) return RouteKind.Ballistic;
+            return _selectedRoute;
+        }
+
+        /// <summary>Set one departure row's plan and leave the other unbuilt.
+        /// The next-window row never carries a plan.</summary>
+        private void PublishPlanToRows(RouteKind kind, TrajectoryPlan plan)
+        {
+            if (_routeOptions == null) return;
+            _selectedRoute = kind;
+            for (int i = 0; i < _routeOptions.Count; i++)
+            {
+                RouteOption option = _routeOptions[i];
+                option.SetPlan(option.Kind == kind ? plan : null);
+            }
+        }
+
+        /// <summary>Which departure a plan flew: the spiral when a
+        /// <see cref="FlightPhase.Climb"/> arc carries the departure, the
+        /// ballistic break otherwise. A refused plan carries no arcs and reads
+        /// as ballistic; the refusal path puts it on the row that was forced
+        /// and returns the highlight to the plan on screen.</summary>
+        private static RouteKind EffectiveDeparture(TrajectoryPlan plan) =>
+            plan != null && plan.UsesSpiralDeparture
+                ? RouteKind.Spiral
+                : RouteKind.Ballistic;
 
         /// <summary>True while a background retime is queued, building, or
         /// finished and waiting to be published. The slider uses it to keep the
@@ -1372,6 +1262,7 @@ namespace TimeToExplore.Simulation
             CaptureStyle arrival;
             RouteGeometry geometry;
             double tolerance;
+            DepartureModel model;
 
             if (_prefetchArmed)
             {
@@ -1381,6 +1272,7 @@ namespace TimeToExplore.Simulation
                 arrival = _prefetchArrival;
                 geometry = _prefetchGeometry;
                 tolerance = CacheTolerance(_prefetchMinimum, _prefetchMaximum);
+                model = _prefetchModel;
             }
             else if (Preview != null)
             {
@@ -1390,57 +1282,80 @@ namespace TimeToExplore.Simulation
                 arrival = ArrivalStyle;
                 geometry = SelectedGeometry;
                 tolerance = RetimeCacheTolerance;
+                model = _planner.DepartureModel;
             }
             else
             {
                 return false;
             }
 
-            return TryGetCachedRetime(targetId, julianDate, geometry, burnLevelG,
-                arrival, seconds, tolerance, out _);
+            return TryGetCachedRetime(targetId, julianDate, model, geometry,
+                burnLevelG, arrival, seconds, tolerance, out _);
         }
 
         /// <summary>True when the session holds a plan for a candidate's own
-        /// window at a duration. The context is the published preview's
-        /// departure, target, burn level and arrival style; only the geometry
-        /// comes from the candidate. A diagnostic for the cache-separation
-        /// tests; it decides nothing.</summary>
-        internal bool HasCachedPlanFor(RouteCandidate candidate, double seconds)
+        /// window at a duration under the preview's departure model. The context
+        /// is the published preview's departure, target, burn level and arrival
+        /// style; only the geometry comes from the candidate. A diagnostic for
+        /// the cache-separation tests; it decides nothing.</summary>
+        internal bool HasCachedPlanFor(RouteCandidate candidate, double seconds) =>
+            HasCachedPlanFor(candidate, seconds, _previewModel);
+
+        /// <summary><see cref="HasCachedPlanFor(RouteCandidate, double)"/> under
+        /// an explicit departure model. The model is part of the retime key, so
+        /// the cache-separation tests can ask about the one that did not build
+        /// the plan.</summary>
+        internal bool HasCachedPlanFor(RouteCandidate candidate, double seconds,
+            DepartureModel model)
         {
             if (Preview == null) return false;
 
             return TryGetCachedRetime(Preview.TargetId,
-                _previewDeparture.JulianDate, candidate.Geometry, BurnLevelG,
-                ArrivalStyle, seconds, RetimeCacheTolerance, out _);
+                _previewDeparture.JulianDate, model, candidate.Geometry,
+                BurnLevelG, ArrivalStyle, seconds, RetimeCacheTolerance, out _);
         }
 
         /// <summary>True when the session holds a window for a candidate's own
-        /// geometry. A diagnostic for the cache-separation tests.</summary>
-        internal bool HasCachedWindowFor(RouteCandidate candidate)
+        /// geometry under the preview's departure model. A diagnostic for the
+        /// cache-separation tests.</summary>
+        internal bool HasCachedWindowFor(RouteCandidate candidate) =>
+            HasCachedWindowFor(candidate, _previewModel);
+
+        /// <summary><see cref="HasCachedWindowFor(RouteCandidate)"/> under an
+        /// explicit departure model.</summary>
+        internal bool HasCachedWindowFor(RouteCandidate candidate,
+            DepartureModel model)
         {
             if (Preview == null) return false;
 
             return TryGetCachedWindow(Preview.TargetId, _previewDeparture.JulianDate,
-                candidate.Geometry, BurnLevelG, ArrivalStyle, out _);
+                model, candidate.Geometry, BurnLevelG, ArrivalStyle, out _);
         }
 
         /// <summary>The pin a build at <paramref name="seconds"/> would start
-        /// from under a candidate's geometry, or the cold start. A diagnostic
-        /// for the cache-separation tests; <see cref="PinSeed.IsValid"/> is the
-        /// answer they assert.</summary>
-        internal PinSeed CachedSeedFor(RouteCandidate candidate, double seconds)
+        /// from under a candidate's geometry and the preview's model, or the cold
+        /// start. A diagnostic for the cache-separation tests;
+        /// <see cref="PinSeed.IsValid"/> is the answer they assert.</summary>
+        internal PinSeed CachedSeedFor(RouteCandidate candidate, double seconds) =>
+            CachedSeedFor(candidate, seconds, _previewModel);
+
+        /// <summary><see cref="CachedSeedFor(RouteCandidate, double)"/> under an
+        /// explicit departure model.</summary>
+        internal PinSeed CachedSeedFor(RouteCandidate candidate, double seconds,
+            DepartureModel model)
         {
             if (Preview == null) return default;
 
             return TryGetNearestRetimeSeed(Preview.TargetId,
-                    _previewDeparture.JulianDate, candidate.Geometry, BurnLevelG,
-                    ArrivalStyle, seconds, out PinSeed seed)
+                    _previewDeparture.JulianDate, model, candidate.Geometry,
+                    BurnLevelG, ArrivalStyle, seconds, out PinSeed seed)
                 ? seed
                 : default;
         }
 
-        /// <summary>Cheapest plans the worker built. The plot itself builds
-        /// none, which is what keeps its cost and camera unchanged.</summary>
+        /// <summary>Departure plans the worker built for a selected row. The
+        /// plot itself builds none, which is what keeps its cost and camera
+        /// unchanged.</summary>
         internal int RouteBuilds
         {
             get
@@ -1483,7 +1398,9 @@ namespace TimeToExplore.Simulation
         /// applies the returned plan to the route and the arrival ghost. A
         /// failed build never publishes:
         /// <see cref="TakePreviewFailure"/> carries the reason and keeps the
-        /// published preview in place.
+        /// published preview in place. A refused departure build reverts the
+        /// model to the one that built the drawn plan, so the screen, the model
+        /// and `Begin` agree.
         /// </summary>
         public bool TryApplyCompletedPreview(out TrajectoryPlan plan)
         {
@@ -1494,8 +1411,13 @@ namespace TimeToExplore.Simulation
             {
                 if (_completedPreview == null) return false;
 
+                // A plot replaces the list and selects its own departure when
+                // it publishes, so its row cannot be checked here. Every other
+                // build belongs to the row it was asked for, and a build for a
+                // row the player has left is stale.
                 if (_completedPreviewGeneration != _previewGeneration
-                    || _completedPreview.Route != _selectedRoute)
+                    || (_completedPreview.Kind != PreviewKind.Plot
+                        && _completedPreview.Route != _selectedRoute))
                 {
                     _completedPreview = null;
                     return false;
@@ -1505,27 +1427,29 @@ namespace TimeToExplore.Simulation
                 _completedPreview = null;
             }
 
-            // A powered or sprint build that refused is not a route change: the
-            // plan on screen stays, and the refusal is recorded. A **rebuild**
-            // was asked for by the selected row, so that row keeps the previous
-            // plan; a **fresh selection** is a comparison that failed, so its
-            // row keeps the refusal for the reader and the highlight returns to
-            // the row whose plan is still drawn. Replacing a braking route with
-            // an infeasible plan would blank the route and the report.
-            if (completed.Geometry.Family != RouteFamily.Coast
+            // A departure build that refused is not a route change: the plan on
+            // screen stays and the refusal is recorded. A **rebuild** and a
+            // **fresh selection** are both the player asking for a departure
+            // that could not fly the time on screen, so the refused plan and
+            // its class go on the row that asked, the highlight returns to the
+            // plan still drawn, and the model returns to the one that built it.
+            // Replacing the drawn route with an infeasible plan would blank the
+            // route and the report, and leaving the forced model in force would
+            // leave Begin unable to fly anything.
+            if ((completed.Kind == PreviewKind.Route
+                 || completed.Kind == PreviewKind.Rebuild)
                 && completed.FinalPlan != null && !completed.FinalPlan.IsFeasible)
             {
                 lock (_retimeLock)
                     _previewFailure = completed.FinalPlan.InfeasibleReason;
 
-                if (completed.Kind != PreviewKind.Rebuild)
-                {
-                    OptionFor(completed.Route)?.SetPlan(completed.FinalPlan);
-                    _selectedRoute = RouteOf(Preview);
-                }
+                _planner.DepartureModel = _previewModel;
+                OptionFor(completed.Route)?.SetPlan(completed.FinalPlan);
+                _selectedRoute = RouteOf(Preview);
                 return false;
             }
 
+            _planner.DepartureModel = completed.DepartureModel;
             Preview = completed.FinalPlan;
             completed.FinalPlan.RebindGravity(_gravity);
             completed.WindowPlan?.RebindGravity(_gravity);
@@ -1535,52 +1459,28 @@ namespace TimeToExplore.Simulation
                 PreviewMinimumSeconds = completed.WindowPlan.FlightTimeSeconds;
                 PreviewMaximumSeconds = completed.MaximumSeconds;
             }
+            _previewModel = completed.DepartureModel;
             plan = completed.FinalPlan;
 
-            PublishRouteOptions(completed.WindowPlan, completed.Route,
-                completed.FinalPlan);
+            PublishRouteOptions(completed.WindowPlan, completed.FinalPlan);
             ArmPrefetch(completed);
             return true;
         }
 
         /// <summary>
-        /// Replace the route list with the one a window defines and select the
-        /// row that was just published. The fastest row carries the window's
-        /// <see cref="TripPlanner.PlanFastest"/> plan and is not the plotted
-        /// start trip; the selected row carries the plan that published for it.
+        /// Replace the route list with the one the window and the published
+        /// plan define, and select the departure that plan flew. A build that
+        /// reaches here solved the window it belongs to, so both departure rows
+        /// are new: the selected row carries the published plan and the other
+        /// is offered unbuilt.
         /// </summary>
-        private void PublishRouteOptions(TrajectoryPlan fastestPlan, RouteKind route,
+        private void PublishRouteOptions(TrajectoryPlan windowPlan,
             TrajectoryPlan published)
         {
-            if (fastestPlan == null) return;
+            if (windowPlan == null) return;
 
-            // A plot, a prime or a fastest rebuild publishes the fastest row's
-            // own plan and that becomes the row's new trip. A route build or a
-            // rebuild of another row leaves it alone unless the window itself
-            // changed, in which case the old start-trip plan is stale and the
-            // row falls back to the new window's minimum.
-            if (route == RouteKind.Fastest)
-                _fastestRoutePlan = published;
-            else if (!ReferenceEquals(fastestPlan, _routeWindowPlan))
-                _fastestRoutePlan = fastestPlan;
-
-            _routeWindowPlan = fastestPlan;
-
-            // Only a new window rebuilds the list: a route build publishes the
-            // same window the plot solved, so its row is filled in place and
-            // the reference the caller holds stays valid.
-            RouteOption fastest = OptionFor(RouteKind.Fastest);
-            if (_routeOptions == null || fastest == null
-                || !ReferenceEquals(fastest.Plan, _fastestRoutePlan))
-            {
-                _routeOptions = _planner.RouteOptions(fastestPlan, _fastestRoutePlan);
-            }
-
-            _selectedRoute = route;
-
-            RouteOption option = OptionFor(route);
-            if (option == null || published == null) return;
-            option.SetPlan(route == RouteKind.Fastest ? _fastestRoutePlan : published);
+            _routeOptions = _planner.RouteOptions(windowPlan, published);
+            PublishPlanToRows(EffectiveDeparture(published), published);
         }
 
         /// <summary>The row for a kind, or null when the session has no route
@@ -1594,9 +1494,9 @@ namespace TimeToExplore.Simulation
         }
 
         /// <summary>The row whose plan is on screen, by reference. A refused
-        /// powered selection returns the highlight to it, so the gold row and
-        /// the drawn plan never disagree; a plan no row holds falls back to
-        /// <see cref="RouteKind.Fastest"/>.</summary>
+        /// selection returns the highlight to it, so the gold row and the drawn
+        /// plan never disagree; a plan no row holds falls back to the departure
+        /// it flew.</summary>
         private RouteKind RouteOf(TrajectoryPlan plan)
         {
             if (plan != null && _routeOptions != null)
@@ -1605,12 +1505,12 @@ namespace TimeToExplore.Simulation
                     if (ReferenceEquals(_routeOptions[i].Plan, plan))
                         return _routeOptions[i].Kind;
             }
-            return RouteKind.Fastest;
+            return EffectiveDeparture(plan);
         }
 
         /// <summary>The cache geometry of the selected row. A row carries its
         /// own candidate, so a selection change moves the key with it; before
-        /// a plot the fastest candidate's geometry is the answer.</summary>
+        /// a plot the coast geometry is the answer.</summary>
         private RouteGeometry SelectedGeometry
         {
             get
@@ -1675,6 +1575,7 @@ namespace TimeToExplore.Simulation
             _prefetchBurnLevelG = 0.0;
             _prefetchArrival = default;
             _prefetchGeometry = RouteGeometry.ShortWayBrake;
+            _prefetchModel = DepartureModel.Auto;
             _prefetchMinimum = double.NaN;
             _prefetchMaximum = double.NaN;
             _lastPreviewRequestSeconds = double.NaN;
@@ -1713,21 +1614,21 @@ namespace TimeToExplore.Simulation
                 window.MaximumSeconds);
             if (!(duration > floor.FlightTimeSeconds)) return floor;
 
-            if (TryGetCachedRetime(targetId, departure.JulianDate, geometry,
-                    burnLevelG, arrival, duration,
+            if (TryGetCachedRetime(targetId, departure.JulianDate,
+                    planner.DepartureModel, geometry, burnLevelG, arrival, duration,
                     CacheTolerance(floor.FlightTimeSeconds, window.MaximumSeconds),
                     out TrajectoryPlan cached))
                 return cached;
 
-            PinSeed seed = RetimeSeed(targetId, departure.JulianDate, geometry,
-                burnLevelG, arrival, duration, floor.FlightTimeSeconds,
-                window.MaximumSeconds);
+            PinSeed seed = RetimeSeed(targetId, departure.JulianDate,
+                planner.DepartureModel, geometry, burnLevelG, arrival, duration,
+                floor.FlightTimeSeconds, window.MaximumSeconds);
             TrajectoryPlan plan = planner.PlanAtDuration(departure, targetId,
                 duration, seed);
             if (plan == null || !plan.IsFeasible) return floor;
 
-            CacheRetime(targetId, departure.JulianDate, geometry, burnLevelG,
-                arrival, duration, plan);
+            CacheRetime(targetId, departure.JulianDate, planner.DepartureModel,
+                geometry, burnLevelG, arrival, duration, plan);
             return plan;
         }
 
@@ -1735,19 +1636,12 @@ namespace TimeToExplore.Simulation
         /// steps each side of its duration. A fresh plot starts eight steps
         /// above the window minimum, so the two lowest steps clamp away by
         /// design. The queued work is speculative and is dropped by the next
-        /// real request. A sprint has no duration to step across — it is one
-        /// plan per geometry — so its selection disarms the prefetch instead of
-        /// queueing the same build a dozen times.</summary>
+        /// real request.</summary>
         private void ArmPrefetch(CompletedPreview completed)
         {
             if (!PrefetchEnabled) return;
 
             TrajectoryPlan plan = completed.FinalPlan;
-            if (completed.Geometry.Family == RouteFamily.Sprint)
-            {
-                DisarmPrefetch();
-                return;
-            }
 
             _prefetchArmed = plan != null && plan.IsFeasible;
             _prefetchTargetId = plan?.TargetId;
@@ -1755,6 +1649,7 @@ namespace TimeToExplore.Simulation
             _prefetchBurnLevelG = completed.BurnLevelG;
             _prefetchArrival = completed.Arrival;
             _prefetchGeometry = completed.Geometry;
+            _prefetchModel = completed.DepartureModel;
             _prefetchMinimum = completed.WindowPlan?.FlightTimeSeconds
                                ?? plan?.FlightTimeSeconds ?? double.NaN;
             _prefetchMaximum = completed.MaximumSeconds;
@@ -1826,8 +1721,8 @@ namespace TimeToExplore.Simulation
             for (int i = 0; i < durations.Count; i++)
             {
                 if (TryGetCachedRetime(_prefetchTargetId, _prefetchDeparture.JulianDate,
-                        _prefetchGeometry, _prefetchBurnLevelG, _prefetchArrival,
-                        durations[i], tolerance, out _))
+                        _prefetchModel, _prefetchGeometry, _prefetchBurnLevelG,
+                        _prefetchArrival, durations[i], tolerance, out _))
                     continue;
                 wanted.Add(durations[i]);
             }
@@ -1846,7 +1741,8 @@ namespace TimeToExplore.Simulation
                     _pendingPrefetch.Add(new PrefetchRequest(
                         new RetimeRequest(_prefetchDeparture, _prefetchTargetId,
                             wanted[i], _prefetchArrival, _prefetchBurnLevelG, _planner,
-                            _prefetchMinimum, _prefetchMaximum, _prefetchGeometry),
+                            _prefetchMinimum, _prefetchMaximum, _prefetchGeometry,
+                            _prefetchModel),
                         _prefetchMinimum, _prefetchMaximum));
                     added = true;
                 }
@@ -1907,12 +1803,12 @@ namespace TimeToExplore.Simulation
             {
                 if (_retimeStop) return false;
 
-                // A plot or a prime opens a fresh route list, so it selects the
-                // fastest row; a route build selects the row it is building, and
-                // a rebuild keeps the selection it was asked for.
-                if (request.Kind == PreviewKind.Plot || request.Kind == PreviewKind.Prime)
-                    _selectedRoute = RouteKind.Fastest;
-                else if (request.Kind == PreviewKind.Route)
+                // A route build selects the row it is building. A plot or a
+                // prime leaves the selection alone: its departure is only known
+                // when the plan publishes, and the old preview and its row stay
+                // on screen until then. A rebuild keeps the selection it was
+                // asked for.
+                if (request.Kind == PreviewKind.Route)
                     _selectedRoute = request.Route;
 
                 _retimeGeneration++;
@@ -2046,25 +1942,8 @@ namespace TimeToExplore.Simulation
 
                     if (retime != null && retime.Generation == _retimeGeneration)
                     {
-                        // A refused powered or sprint retime is a failed
-                        // comparison, not a route: record the reason and publish
-                        // nothing. The gate belongs here, where the request's
-                        // family is in hand — a selection made while the build
-                        // ran must not turn the same refusal into a publishable
-                        // coast plan.
-                        if (retime.Geometry.Family != RouteFamily.Coast
-                            && (retimePlan == null || !retimePlan.IsFeasible))
-                        {
-                            _retimeFailure = retimePlan?.InfeasibleReason
-                                ?? (retime.Geometry.Family == RouteFamily.Sprint
-                                    ? "sprint retime: no plan for this route"
-                                    : "powered retime: no plan for this trip time");
-                        }
-                        else
-                        {
-                            _completedRetime = retimePlan;
-                            _completedRetimeGeneration = retime.Generation;
-                        }
+                        _completedRetime = retimePlan;
+                        _completedRetimeGeneration = retime.Generation;
                     }
                     else if (preview != null && preview.Generation == _previewGeneration
                              && preview.Kind == PreviewKind.Prime)
@@ -2073,11 +1952,14 @@ namespace TimeToExplore.Simulation
                         _primedPreviewGeneration = preview.Generation;
                     }
                     else if (preview != null && preview.Generation == _previewGeneration
-                             && preview.Route == _selectedRoute)
+                             && (preview.Kind == PreviewKind.Plot
+                                 || preview.Route == _selectedRoute))
                     {
                         // The generation covers the request; the route covers
-                        // the candidate. A build for a row the player has left
-                        // is stale even when a newer ask has not replaced it.
+                        // the departure. A build for a row the player has left
+                        // is stale even when a newer ask has not replaced it. A
+                        // plot publishes the departure it solved and selects
+                        // that row itself.
                         _completedPreview = previewResult;
                         _completedPreviewGeneration = preview.Generation;
                     }
@@ -2095,8 +1977,8 @@ namespace TimeToExplore.Simulation
         private TrajectoryPlan BuildRetime(RetimeRequest request)
         {
             if (TryGetCachedRetime(request.TargetId, request.Departure.JulianDate,
-                    request.Geometry, request.BurnLevelG, request.Arrival,
-                    request.DurationSeconds,
+                    request.DepartureModel, request.Geometry, request.BurnLevelG,
+                    request.Arrival, request.DurationSeconds,
                     CacheTolerance(request.MinimumSeconds, request.MaximumSeconds),
                     out TrajectoryPlan cached))
             {
@@ -2106,30 +1988,17 @@ namespace TimeToExplore.Simulation
 
             request.ApplyTo(_workerPlanner);
             lock (_retimeLock) _retimeBuilds++;
-            TrajectoryPlan plan = request.Geometry.Family == RouteFamily.Powered
-                ? _workerPlanner.PlanPowered(request.Departure, request.TargetId,
-                    request.DurationSeconds)
-                : request.Geometry.Family == RouteFamily.Sprint
-                    ? _workerPlanner.PlanSprint(request.Departure, request.TargetId)
-                    : _workerPlanner.PlanAtDuration(request.Departure,
-                        request.TargetId, request.DurationSeconds, request.Seed);
+            TrajectoryPlan plan = _workerPlanner.PlanAtDuration(request.Departure,
+                request.TargetId, request.DurationSeconds, request.Seed);
 
             // Cache even a superseded build: the plan is still the right answer
             // for this window and duration, and it is exactly the work a
-            // returned slider handle is asking to skip. A refused powered plan
-            // is not cached: it is a failed comparison, so a later ask builds
-            // and reports the refusal again rather than republishing it. A
-            // sprint ignores the requested duration, so it has no duration slot
-            // to fill.
-            bool cacheable = plan != null
-                             && (request.Geometry.Family == RouteFamily.Coast
-                                 || (request.Geometry.Family == RouteFamily.Powered
-                                     && plan.IsFeasible));
-            if (cacheable)
+            // returned slider handle is asking to skip.
+            if (plan != null)
             {
                 CacheRetime(request.TargetId, request.Departure.JulianDate,
-                    request.Geometry, request.BurnLevelG, request.Arrival,
-                    request.DurationSeconds, plan);
+                    request.DepartureModel, request.Geometry, request.BurnLevelG,
+                    request.Arrival, request.DurationSeconds, plan);
             }
             return plan;
         }
@@ -2147,27 +2016,24 @@ namespace TimeToExplore.Simulation
                 request.MaximumSeconds);
 
             if (TryGetCachedRetime(parameters.TargetId, parameters.Departure.JulianDate,
-                    parameters.Geometry, parameters.BurnLevelG, parameters.Arrival,
+                    parameters.DepartureModel, parameters.Geometry,
+                    parameters.BurnLevelG, parameters.Arrival,
                     parameters.DurationSeconds, tolerance, out _))
                 return;
 
             parameters.ApplyTo(_workerPlanner);
             PinSeed seed = RetimeSeed(parameters.TargetId,
-                parameters.Departure.JulianDate, parameters.Geometry,
-                parameters.BurnLevelG, parameters.Arrival, parameters.DurationSeconds,
-                request.MinimumSeconds, request.MaximumSeconds);
-            // The powered family has no pin and no coast window: its own builder
-            // takes the duration directly, so a prefetched neighbour is the plan
-            // a powered retime would build.
-            TrajectoryPlan plan = parameters.Geometry.Family == RouteFamily.Powered
-                ? _workerPlanner.PlanPowered(parameters.Departure, parameters.TargetId,
-                    parameters.DurationSeconds)
-                : _workerPlanner.PlanAtDuration(parameters.Departure,
-                    parameters.TargetId, parameters.DurationSeconds, seed);
+                parameters.Departure.JulianDate, parameters.DepartureModel,
+                parameters.Geometry, parameters.BurnLevelG, parameters.Arrival,
+                parameters.DurationSeconds, request.MinimumSeconds,
+                request.MaximumSeconds);
+            TrajectoryPlan plan = _workerPlanner.PlanAtDuration(parameters.Departure,
+                parameters.TargetId, parameters.DurationSeconds, seed);
             if (plan == null || !plan.IsFeasible) return;
 
             CacheRetime(parameters.TargetId, parameters.Departure.JulianDate,
-                parameters.Geometry, parameters.BurnLevelG, parameters.Arrival,
+                parameters.DepartureModel, parameters.Geometry,
+                parameters.BurnLevelG, parameters.Arrival,
                 parameters.DurationSeconds, plan);
             lock (_retimeLock) _prefetchBuilds++;
         }
@@ -2181,60 +2047,30 @@ namespace TimeToExplore.Simulation
         {
             request.ApplyTo(_workerPlanner);
             PreviewWindow window = WindowFor(request.TargetId, request.Departure,
-                _workerPlanner, request.BurnLevelG, request.Arrival, request.Geometry);
+                _workerPlanner, request.DepartureModel, request.BurnLevelG,
+                request.Arrival, request.Geometry);
             TrajectoryPlan start = PlotStartPlan(request.TargetId, request.Departure,
                 _workerPlanner, window, request.BurnLevelG, request.Arrival,
                 request.Geometry);
             return new CompletedPreview(start, window.Plan,
                 window.MaximumSeconds, request.Departure, request.BurnLevelG,
-                request.Arrival, request.Route, request.Geometry, request.Kind);
+                request.Arrival, request.Route, request.Geometry, request.Kind,
+                request.DepartureModel);
         }
 
-        /// <summary>One background route build: the cheapest row's plan at the
-        /// window's slow end, the powered row's crossing at the trip time the
-        /// request names, or the sprint's minimum-time crossing, on the worker's
-        /// own planner. A cheapest build reuses the window the plot already
-        /// solved for this candidate's geometry, so the selection pays for the
-        /// trip and not for the route; a powered or sprint build needs no window
-        /// at all and returns the window plan the request captured. The plan is
-        /// cached like a retime, so selecting the row again is a hit — except the
-        /// sprint, which has no duration to key a slot on.</summary>
+        /// <summary>One background route build: the selected departure's plan at
+        /// the trip time the request names, on the worker's own planner. The
+        /// window is solved under the request's departure model, because a
+        /// forced spiral or ballistic window is not the other model's window.
+        /// The plan is cached like a retime, so selecting the row again is a
+        /// hit.</summary>
         private CompletedPreview BuildRoute(PreviewRequest request)
         {
             request.ApplyTo(_workerPlanner);
 
-            if (request.Geometry.Family == RouteFamily.Sprint)
-            {
-                TrajectoryPlan sprint = _workerPlanner.PlanSprint(request.Departure,
-                    request.TargetId);
-                lock (_retimeLock) _routeBuilds++;
-                return new CompletedPreview(sprint, request.WindowPlan,
-                    request.WindowMaximumSeconds, request.Departure,
-                    request.BurnLevelG, request.Arrival, request.Route,
-                    request.Geometry, request.Kind);
-            }
-
-            if (request.Route == RouteKind.Powered
-                || request.Geometry.Family == RouteFamily.Powered)
-            {
-                double poweredSeconds = request.DurationSeconds;
-                TrajectoryPlan powered = _workerPlanner.PlanPowered(request.Departure,
-                    request.TargetId, poweredSeconds);
-                if (powered != null && powered.IsFeasible)
-                {
-                    CacheRetime(request.TargetId, request.Departure.JulianDate,
-                        request.Geometry, request.BurnLevelG, request.Arrival,
-                        poweredSeconds, powered);
-                }
-                lock (_retimeLock) _routeBuilds++;
-                return new CompletedPreview(powered, request.WindowPlan,
-                    request.WindowMaximumSeconds, request.Departure,
-                    request.BurnLevelG, request.Arrival, request.Route,
-                    request.Geometry, request.Kind);
-            }
-
             PreviewWindow window = WindowFor(request.TargetId, request.Departure,
-                _workerPlanner, request.BurnLevelG, request.Arrival, request.Geometry);
+                _workerPlanner, request.DepartureModel, request.BurnLevelG,
+                request.Arrival, request.Geometry);
 
             double duration = request.DurationSeconds;
             TrajectoryPlan plan;
@@ -2247,20 +2083,21 @@ namespace TimeToExplore.Simulation
             else
             {
                 PinSeed seed = RetimeSeed(request.TargetId,
-                    request.Departure.JulianDate, request.Geometry, request.BurnLevelG,
-                    request.Arrival, duration, window.Plan.FlightTimeSeconds,
-                    window.MaximumSeconds);
+                    request.Departure.JulianDate, request.DepartureModel,
+                    request.Geometry, request.BurnLevelG, request.Arrival, duration,
+                    window.Plan.FlightTimeSeconds, window.MaximumSeconds);
                 plan = _workerPlanner.PlanAtDuration(request.Departure,
                     request.TargetId, duration, seed);
                 CacheRetime(request.TargetId, request.Departure.JulianDate,
-                    request.Geometry, request.BurnLevelG, request.Arrival, duration,
-                    plan);
+                    request.DepartureModel, request.Geometry, request.BurnLevelG,
+                    request.Arrival, duration, plan);
                 lock (_retimeLock) _routeBuilds++;
             }
 
             return new CompletedPreview(plan, window.Plan, window.MaximumSeconds,
                 request.Departure, request.BurnLevelG, request.Arrival,
-                request.Route, request.Geometry, request.Kind);
+                request.Route, request.Geometry, request.Kind,
+                request.DepartureModel);
         }
 
         /// <summary>One background Rebuild build: the window, then the
@@ -2275,70 +2112,29 @@ namespace TimeToExplore.Simulation
         {
             request.ApplyTo(_workerPlanner);
 
-            // The powered and sprint rows rebuild their crossings against the new
-            // arrival style or level. Neither has a window to re-time above, so
-            // none of the coast row's minimum/maximum rules apply; the sprint's
-            // time is the family's own minimum and the requested duration is
-            // ignored.
-            if (request.Geometry.Family == RouteFamily.Powered
-                || request.Geometry.Family == RouteFamily.Sprint)
-            {
-                TrajectoryPlan powered = request.Geometry.Family == RouteFamily.Sprint
-                    ? _workerPlanner.PlanSprint(request.Departure, request.TargetId)
-                    : _workerPlanner.PlanPowered(request.Departure, request.TargetId,
-                        request.DurationSeconds);
-                if (powered != null && powered.IsFeasible
-                    && request.Geometry.Family == RouteFamily.Powered)
-                {
-                    CacheRetime(request.TargetId, request.Departure.JulianDate,
-                        request.Geometry, request.BurnLevelG, request.Arrival,
-                        request.DurationSeconds, powered);
-                }
-                return new CompletedPreview(powered, request.WindowPlan,
-                    request.WindowMaximumSeconds, request.Departure,
-                    request.BurnLevelG, request.Arrival, request.Route,
-                    request.Geometry, request.Kind);
-            }
-
             PreviewWindow window = WindowFor(request.TargetId, request.Departure,
-                _workerPlanner, request.BurnLevelG, request.Arrival, request.Geometry);
+                _workerPlanner, request.DepartureModel, request.BurnLevelG,
+                request.Arrival, request.Geometry);
             TrajectoryPlan plan = window.Plan;
 
-            // The cheapest row is the window's slow end by definition, so a
-            // rebuild after a style or level change re-solves it at the new
-            // window's slow end rather than at the old number.
-            if (request.AtMaximum && plan.IsFeasible)
-            {
-                double maximum = window.MaximumSeconds;
-                if (maximum > plan.FlightTimeSeconds)
-                {
-                    plan = _workerPlanner.PlanAtDuration(request.Departure,
-                        request.TargetId, maximum,
-                        RetimeSeed(request.TargetId, request.Departure.JulianDate,
-                            request.Geometry, request.BurnLevelG, request.Arrival,
-                            maximum, window.Plan.FlightTimeSeconds,
-                            window.MaximumSeconds));
-                    CacheRetime(request.TargetId, request.Departure.JulianDate,
-                        request.Geometry, request.BurnLevelG, request.Arrival,
-                        maximum, plan);
-                }
-            }
-            else if (!request.AtMinimum && plan.IsFeasible
-                     && request.DurationSeconds > plan.FlightTimeSeconds)
+            if (!request.AtMinimum && plan.IsFeasible
+                && request.DurationSeconds > plan.FlightTimeSeconds)
             {
                 double duration = Math.Min(request.DurationSeconds, window.MaximumSeconds);
                 plan = _workerPlanner.PlanAtDuration(request.Departure,
                     request.TargetId, duration,
                     RetimeSeed(request.TargetId, request.Departure.JulianDate,
-                        request.Geometry, request.BurnLevelG, request.Arrival, duration,
-                        window.Plan.FlightTimeSeconds, window.MaximumSeconds));
+                        request.DepartureModel, request.Geometry, request.BurnLevelG,
+                        request.Arrival, duration, window.Plan.FlightTimeSeconds,
+                        window.MaximumSeconds));
                 CacheRetime(request.TargetId, request.Departure.JulianDate,
-                    request.Geometry, request.BurnLevelG, request.Arrival, duration,
-                    plan);
+                    request.DepartureModel, request.Geometry, request.BurnLevelG,
+                    request.Arrival, duration, plan);
             }
             return new CompletedPreview(plan, window.Plan,
                 window.MaximumSeconds, request.Departure, request.BurnLevelG,
-                request.Arrival, request.Route, request.Geometry, request.Kind);
+                request.Arrival, request.Route, request.Geometry, request.Kind,
+                request.DepartureModel);
         }
 
         /// <summary>Stop and join the retime worker. Safe to call more than once
@@ -2432,12 +2228,9 @@ namespace TimeToExplore.Simulation
             double requested = Preview.FlightTimeSeconds;
             bool atMinimum = Math.Abs(requested - PreviewMinimumSeconds)
                              <= 1e-9 * Math.Max(1.0, PreviewMinimumSeconds);
-            bool atMaximum = _selectedRoute == RouteKind.Cheapest;
             var request = new PreviewRequest(PreviewKind.Rebuild, targetId, _previewDeparture,
                 requested, ArrivalStyle, BurnLevelG, _planner, _selectedRoute,
-                SelectedGeometry, atMinimum, atMaximum,
-                windowPlan: _routeWindowPlan,
-                windowMaximumSeconds: PreviewMaximumSeconds);
+                SelectedGeometry, atMinimum);
             EnqueuePreview(request);
         }
 
@@ -2464,11 +2257,12 @@ namespace TimeToExplore.Simulation
         /// refused probe pay a burn-only moving-target solve.
         /// </summary>
         private PreviewWindow WindowFor(string targetId, ShipState departure,
-            TripPlanner planner, double burnLevelG, CaptureStyle arrival,
-            RouteGeometry geometry)
+            TripPlanner planner, DepartureModel model, double burnLevelG,
+            CaptureStyle arrival, RouteGeometry geometry)
         {
             double julianDate = departure.JulianDate;
-            var key = new WindowKey(julianDate, targetId, burnLevelG, arrival, geometry);
+            var key = new WindowKey(julianDate, targetId, model, burnLevelG,
+                arrival, geometry);
 
             lock (_retimeLock)
             {
@@ -2510,13 +2304,14 @@ namespace TimeToExplore.Simulation
         /// must build.
         /// </summary>
         private bool TryGetCachedWindow(string targetId, double julianDate,
-            RouteGeometry geometry, double burnLevelG, CaptureStyle arrival,
-            out PreviewWindow window)
+            DepartureModel model, RouteGeometry geometry, double burnLevelG,
+            CaptureStyle arrival, out PreviewWindow window)
         {
             window = default;
             if (double.IsNaN(_windowEpoch) || _windowEpoch != julianDate) return false;
 
-            var key = new WindowKey(julianDate, targetId, burnLevelG, arrival, geometry);
+            var key = new WindowKey(julianDate, targetId, model, burnLevelG,
+                arrival, geometry);
             lock (_retimeLock) return _windows.TryGetValue(key, out window);
         }
 
@@ -2549,11 +2344,13 @@ namespace TimeToExplore.Simulation
         /// build; a hit is the whole point of the retime cache.
         /// </summary>
         private bool TryGetCachedRetime(string targetId, double julianDate,
-            RouteGeometry geometry, double burnLevelG, CaptureStyle arrival,
-            double seconds, double tolerance, out TrajectoryPlan plan)
+            DepartureModel model, RouteGeometry geometry, double burnLevelG,
+            CaptureStyle arrival, double seconds, double tolerance,
+            out TrajectoryPlan plan)
         {
             plan = null;
-            var key = new WindowKey(julianDate, targetId, burnLevelG, arrival, geometry);
+            var key = new WindowKey(julianDate, targetId, model, burnLevelG,
+                arrival, geometry);
 
             lock (_retimeLock)
             {
@@ -2597,8 +2394,8 @@ namespace TimeToExplore.Simulation
         /// because that is where the build's geometry changes family.
         /// </summary>
         private PinSeed RetimeSeed(string targetId, double julianDate,
-            RouteGeometry geometry, double burnLevelG, CaptureStyle arrival,
-            double seconds, double minimum, double maximum)
+            DepartureModel model, RouteGeometry geometry, double burnLevelG,
+            CaptureStyle arrival, double seconds, double minimum, double maximum)
         {
             if (!(minimum > 0.0) || !double.IsFinite(minimum)) return default;
             double span = maximum - minimum;
@@ -2608,13 +2405,13 @@ namespace TimeToExplore.Simulation
                 return default;
             }
 
-            if (TryGetNearestRetimeSeed(targetId, julianDate, geometry, burnLevelG,
-                    arrival, seconds, out PinSeed nearest))
+            if (TryGetNearestRetimeSeed(targetId, julianDate, model, geometry,
+                    burnLevelG, arrival, seconds, out PinSeed nearest))
             {
                 return nearest.Nearby(seconds);
             }
 
-            if (TryGetCachedWindow(targetId, julianDate, geometry, burnLevelG,
+            if (TryGetCachedWindow(targetId, julianDate, model, geometry, burnLevelG,
                     arrival, out PreviewWindow window))
                 return window.FloorSeed.Nearby(seconds);
 
@@ -2626,11 +2423,12 @@ namespace TimeToExplore.Simulation
         /// so picking the nearest is its job; a miss means the caller starts
         /// cold.</summary>
         private bool TryGetNearestRetimeSeed(string targetId, double julianDate,
-            RouteGeometry geometry, double burnLevelG, CaptureStyle arrival,
-            double seconds, out PinSeed seed)
+            DepartureModel model, RouteGeometry geometry, double burnLevelG,
+            CaptureStyle arrival, double seconds, out PinSeed seed)
         {
             seed = default;
-            var key = new WindowKey(julianDate, targetId, burnLevelG, arrival, geometry);
+            var key = new WindowKey(julianDate, targetId, model, burnLevelG,
+                arrival, geometry);
 
             lock (_retimeLock)
             {
@@ -2663,8 +2461,8 @@ namespace TimeToExplore.Simulation
         /// refused, so a superseded worker cannot repopulate a dropped date.
         /// </summary>
         private void CacheRetime(string targetId, double julianDate,
-            RouteGeometry geometry, double burnLevelG, CaptureStyle arrival,
-            double requestedSeconds, TrajectoryPlan plan)
+            DepartureModel model, RouteGeometry geometry, double burnLevelG,
+            CaptureStyle arrival, double requestedSeconds, TrajectoryPlan plan)
         {
             if (plan == null) return;
             PinSeed seed = plan.PinSeed;
@@ -2673,7 +2471,7 @@ namespace TimeToExplore.Simulation
             // that fell back to the accelerating second burn is therefore not
             // readable by a braking candidate for the same trip: its pin is
             // the other basin's.
-            var key = new WindowKey(julianDate, targetId, burnLevelG, arrival,
+            var key = new WindowKey(julianDate, targetId, model, burnLevelG, arrival,
                 geometry.WithSense(plan.SecondBurnSense));
             lock (_retimeLock)
             {
@@ -2717,7 +2515,8 @@ namespace TimeToExplore.Simulation
 
         /// <summary>Forget the preview, if there is one, and drop any background
         /// planning that belonged to it: a discarded preview is never
-        /// published over a new one.</summary>
+        /// published over a new one. The next plot resets the departure model to
+        /// Auto, so the discarded preview's force does not carry over.</summary>
         public void DiscardPreview()
         {
             CancelRetime();
@@ -2728,9 +2527,9 @@ namespace TimeToExplore.Simulation
             PreviewMinimumSeconds = double.NaN;
             PreviewMaximumSeconds = double.NaN;
             _routeOptions = null;
-            _routeWindowPlan = null;
-            _fastestRoutePlan = null;
-            _selectedRoute = RouteKind.Fastest;
+            _selectedRoute = _planner.DepartureModel == DepartureModel.Spiral
+                ? RouteKind.Spiral
+                : RouteKind.Ballistic;
         }
 
         /// <summary>How many bisection probes find the profile's slowest
@@ -2904,6 +2703,11 @@ namespace TimeToExplore.Simulation
             double drive = _planner.MaxAccelerationMps2;
             if (Math.Abs(Preview.MaxAccelerationMps2 - drive)
                 > 1e-9 * Math.Max(1.0, drive)) return false;
+
+            // A departure changed without a publish would fly a plan built by
+            // another model: a forced row that refused leaves the previous plan
+            // on screen, and it is not the plan the planner would build now.
+            if (_previewModel != _planner.DepartureModel) return false;
 
             double age = julianDate - PreviewJulianDate;
             double window = PreviewStaleAfterDays;
@@ -3218,7 +3022,7 @@ namespace TimeToExplore.Simulation
             public RetimeRequest(ShipState departure, string targetId, double durationSeconds,
                 CaptureStyle arrival, double burnLevelG, TripPlanner settings,
                 double minimumSeconds, double maximumSeconds, RouteGeometry geometry,
-                PinSeed seed = default)
+                DepartureModel departureModel, PinSeed seed = default)
             {
                 Departure = departure;
                 TargetId = targetId;
@@ -3229,6 +3033,7 @@ namespace TimeToExplore.Simulation
                 MinimumSeconds = minimumSeconds;
                 MaximumSeconds = maximumSeconds;
                 Geometry = geometry;
+                DepartureModel = departureModel;
                 MaxAccelerationMps2 = settings.MaxAccelerationMps2;
                 ThrustMargin = settings.ThrustMargin;
                 EntrySpeedMps = settings.EntrySpeedMps;
@@ -3268,6 +3073,10 @@ namespace TimeToExplore.Simulation
             public double ConvergenceTolerance { get; }
             public double ParkingPhaseOffsetRad { get; }
 
+            /// <summary>The departure model the retime was asked under. The
+            /// worker's planner builds the same departure the session shows.</summary>
+            public DepartureModel DepartureModel { get; }
+
             /// <summary>Set by <see cref="RequestPreviewDuration"/> before the
             /// request is queued; the worker only reads it.</summary>
             public long Generation { get; set; }
@@ -3278,6 +3087,7 @@ namespace TimeToExplore.Simulation
             {
                 planner.ArrivalStyle = Arrival;
                 planner.BurnLevelG = BurnLevelG;
+                planner.DepartureModel = DepartureModel;
                 planner.MaxAccelerationMps2 = MaxAccelerationMps2;
                 planner.ThrustMargin = ThrustMargin;
                 planner.EntrySpeedMps = EntrySpeedMps;
@@ -3328,10 +3138,9 @@ namespace TimeToExplore.Simulation
             /// it and no panel reads it until a Plot click adopts it.</summary>
             Prime,
 
-            /// <summary>A selected route row is being built: the cheapest
-            /// route's plan at the window's slow end, on the worker, published
-            /// when it lands. The window is the one the plot already solved for
-            /// the candidate's geometry.</summary>
+            /// <summary>A selected departure row is being built at the trip
+            /// time on screen, on the worker, published when it lands. The
+            /// window is solved under the request's departure model.</summary>
             Route
         }
 
@@ -3347,9 +3156,7 @@ namespace TimeToExplore.Simulation
                 double durationSeconds, CaptureStyle arrival,
                 double burnLevelG, TripPlanner settings, RouteKind route,
                 RouteGeometry geometry, bool atMinimum = false,
-                bool atMaximum = false, double maximumSeconds = double.NaN,
-                TrajectoryPlan windowPlan = null,
-                double windowMaximumSeconds = double.NaN)
+                DepartureModel? departureModel = null)
             {
                 Kind = kind;
                 TargetId = targetId;
@@ -3358,12 +3165,9 @@ namespace TimeToExplore.Simulation
                 Arrival = arrival;
                 BurnLevelG = burnLevelG;
                 AtMinimum = atMinimum;
-                AtMaximum = atMaximum;
                 Route = route;
                 Geometry = geometry;
-                MaximumSeconds = maximumSeconds;
-                WindowPlan = windowPlan;
-                WindowMaximumSeconds = windowMaximumSeconds;
+                DepartureModel = departureModel ?? settings.DepartureModel;
                 MaxAccelerationMps2 = settings.MaxAccelerationMps2;
                 ThrustMargin = settings.ThrustMargin;
                 EntrySpeedMps = settings.EntrySpeedMps;
@@ -3377,31 +3181,17 @@ namespace TimeToExplore.Simulation
             public string TargetId { get; }
             public ShipState Departure { get; }
 
-            /// <summary>The route row this build belongs to. A plot and a
-            /// rebuild of the fastest row carry <see cref="RouteKind.Fastest"/>,
-            /// a selected row carries its own kind. The worker publishes only
-            /// when the generation is current **and** the row is still
-            /// selected.</summary>
+            /// <summary>The route row this build belongs to. A plot carries
+            /// <see cref="RouteKind.Ballistic"/> as a placeholder and selects
+            /// the row it solved when it publishes; a selected or rebuilt row
+            /// carries its own kind. The worker publishes only when the
+            /// generation is current **and** the row is still selected (except
+            /// a plot, which reselects itself).</summary>
             public RouteKind Route { get; }
 
             /// <summary>The candidate geometry the build's window and cache
             /// slot are keyed on.</summary>
             public RouteGeometry Geometry { get; }
-
-            /// <summary>The selected route's slow end for a route build, or
-            /// NaN when the build solves its own window.</summary>
-            public double MaximumSeconds { get; }
-
-            /// <summary>The window plan a route build hands back, or null when
-            /// the build solves its own window. A powered build returns the same
-            /// reference the plot solved, so the route list is not rebuilt and
-            /// the slider keeps its window.</summary>
-            public TrajectoryPlan WindowPlan { get; }
-
-            /// <summary>The window's slow end that belongs to
-            /// <see cref="WindowPlan"/>, or NaN when the build solves its own
-            /// window.</summary>
-            public double WindowMaximumSeconds { get; }
 
             /// <summary>The requested flight time for a rebuild; NaN to solve
             /// the fastest feasible plan (a plot).</summary>
@@ -3415,11 +3205,10 @@ namespace TimeToExplore.Simulation
             /// the new style may open.</summary>
             public bool AtMinimum { get; }
 
-            /// <summary>True when the rebuild is keeping the cheapest row at
-            /// the new window's slow end rather than at its old duration: the
-            /// row is defined as the slowest trip the window accepts, so a
-            /// style or level change re-solves it there.</summary>
-            public bool AtMaximum { get; }
+            /// <summary>The departure model the build was asked for, captured
+            /// on the requesting thread. A plan built under another model is
+            /// never published or flown as the current one.</summary>
+            public DepartureModel DepartureModel { get; }
 
             public CaptureStyle Arrival { get; }
             public double BurnLevelG { get; }
@@ -3441,6 +3230,7 @@ namespace TimeToExplore.Simulation
             {
                 planner.ArrivalStyle = Arrival;
                 planner.BurnLevelG = BurnLevelG;
+                planner.DepartureModel = DepartureModel;
                 planner.MaxAccelerationMps2 = MaxAccelerationMps2;
                 planner.ThrustMargin = ThrustMargin;
                 planner.EntrySpeedMps = EntrySpeedMps;
@@ -3463,9 +3253,10 @@ namespace TimeToExplore.Simulation
             public CompletedPreview(TrajectoryPlan finalPlan,
                 TrajectoryPlan windowPlan, double maximumSeconds,
                 ShipState departure, double burnLevelG, CaptureStyle arrival,
-                RouteKind route = RouteKind.Fastest,
+                RouteKind route = RouteKind.Ballistic,
                 RouteGeometry geometry = default,
-                PreviewKind kind = PreviewKind.Plot)
+                PreviewKind kind = PreviewKind.Plot,
+                DepartureModel departureModel = DepartureModel.Auto)
             {
                 FinalPlan = finalPlan;
                 WindowPlan = windowPlan;
@@ -3476,20 +3267,21 @@ namespace TimeToExplore.Simulation
                 Route = route;
                 Geometry = geometry;
                 Kind = kind;
+                DepartureModel = departureModel;
             }
 
             public TrajectoryPlan FinalPlan { get; }
             public TrajectoryPlan WindowPlan { get; }
             public double MaximumSeconds { get; }
 
-            /// <summary>The row the build belongs to. A plot publishes the
-            /// fastest row; a route build publishes its own.</summary>
+            /// <summary>The row the build belongs to. A plot selects the row it
+            /// solved when it publishes; a route build publishes its own.</summary>
             public RouteKind Route { get; }
 
-            /// <summary>Which build this was. A refused selection and a refused
-            /// rebuild of the same row differ: the selection returns to the row
-            /// on screen, while a rebuild keeps the row and its previous
-            /// plan.</summary>
+            /// <summary>Which build this was. A refused route selection and a
+            /// refused rebuild of the same row are handled alike: the drawn plan
+            /// stays, the refusal goes on the row that asked, and the highlight
+            /// and the model return to the plan on screen.</summary>
             public PreviewKind Kind { get; }
 
             /// <summary>The candidate geometry the build's window, plan and
@@ -3506,6 +3298,11 @@ namespace TimeToExplore.Simulation
 
             /// <summary>The arrival style the build used.</summary>
             public CaptureStyle Arrival { get; }
+
+            /// <summary>The departure model the build used. The preview keeps
+            /// the model it was built with, so <see cref="CanFlyPreview"/>
+            /// refuses a plan the planner's model no longer matches.</summary>
+            public DepartureModel DepartureModel { get; }
 
             public double DepartureJulianDate => Departure.JulianDate;
         }
@@ -3553,16 +3350,21 @@ namespace TimeToExplore.Simulation
 
         /// <summary>The inputs that make a preview window unique. The departure
         /// date is part of the key and the cache is also dropped when it changes,
-        /// so a stale date can never be read back. The candidate geometry — the
-        /// coast branch and the second-burn sense — completes it, so a plan or
-        /// pin seed built for one candidate is never read by another.</summary>
+        /// so a stale date can never be read back. The departure model is part of
+        /// it because a forced spiral's window is not the ballistic one, and the
+        /// cache is shared with the worker: a build that was already running when
+        /// the model changed must not publish its window into the new model's
+        /// slot. The candidate geometry — the coast branch and the second-burn
+        /// sense — completes it, so a plan or pin seed built for one candidate is
+        /// never read by another.</summary>
         private readonly struct WindowKey : IEquatable<WindowKey>
         {
-            public WindowKey(double julianDate, string targetId, double burnLevelG,
-                CaptureStyle arrival, RouteGeometry geometry)
+            public WindowKey(double julianDate, string targetId, DepartureModel model,
+                double burnLevelG, CaptureStyle arrival, RouteGeometry geometry)
             {
                 JulianDate = julianDate;
                 TargetId = targetId;
+                Model = model;
                 BurnLevelG = burnLevelG;
                 Arrival = arrival;
                 Geometry = geometry;
@@ -3570,6 +3372,7 @@ namespace TimeToExplore.Simulation
 
             public double JulianDate { get; }
             public string TargetId { get; }
+            public DepartureModel Model { get; }
             public double BurnLevelG { get; }
             public CaptureStyle Arrival { get; }
             public RouteGeometry Geometry { get; }
@@ -3577,6 +3380,7 @@ namespace TimeToExplore.Simulation
             public bool Equals(WindowKey other) =>
                 JulianDate.Equals(other.JulianDate)
                 && string.Equals(TargetId, other.TargetId, StringComparison.Ordinal)
+                && Model == other.Model
                 && BurnLevelG.Equals(other.BurnLevelG)
                 && Arrival == other.Arrival
                 && Geometry.Equals(other.Geometry);
@@ -3589,6 +3393,7 @@ namespace TimeToExplore.Simulation
                 {
                     int hash = JulianDate.GetHashCode();
                     hash = hash * 397 ^ (TargetId != null ? TargetId.GetHashCode() : 0);
+                    hash = hash * 397 ^ (int)Model;
                     hash = hash * 397 ^ BurnLevelG.GetHashCode();
                     hash = hash * 397 ^ (int)Arrival;
                     hash = hash * 397 ^ Geometry.GetHashCode();

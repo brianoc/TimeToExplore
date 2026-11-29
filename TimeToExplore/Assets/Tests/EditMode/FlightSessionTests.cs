@@ -1951,550 +1951,382 @@ namespace TimeToExplore.Tests.EditMode
                 "the window's first step is the slow short coast");
         }
 
-        // --- Route choice: the candidate model and the session's selection ----
+        // --- Route choice: the departure rows and the session's selection ----
 
         private RouteOption Route(RouteKind kind) =>
             _session.RouteOptions.FirstOrDefault(option => option.Kind == kind);
 
         private RouteCandidate Candidate(CoastBranch branch, SecondBurnSense sense) =>
-            new RouteCandidate(RouteKind.Cheapest,
-                RouteCandidate.LabelFor(RouteKind.Cheapest), _epoch, branch, sense);
+            new RouteCandidate(RouteKind.Ballistic,
+                RouteCandidate.LabelFor(RouteKind.Ballistic), _epoch, branch, sense);
 
         /// <summary>
-        /// The default route is the fastest row, and that row's plan is the plan
-        /// the plot publishes — the start trip, not a separate minimum. The
-        /// window's <see cref="TripPlanner.PlanFastest"/> remains the slider's
-        /// left end, so a player who ignores the list keeps the behaviour and
-        /// the camera they had, and no row shows a plan the screen does not
-        /// hold.
+        /// A fresh plot selects the departure it flew. Gateway to Mars at the
+        /// default level is a ballistic break, so the ballistic row carries the
+        /// start trip and the spiral row is offered unbuilt. The list is the
+        /// departure choice: ballistic, spiral and the display-only next window.
         /// </summary>
         [Test]
-        public void TheDefaultRouteIsThePlottedFastest()
+        public void AFreshPlotSelectsTheBallisticDeparture()
         {
             Assert.That(_session.RouteOptions, Is.Empty,
                 "no route list exists before a plot");
-            Assert.That(_session.SelectRoute(RouteKind.Fastest), Is.False);
+            Assert.That(_session.SelectRoute(RouteKind.Ballistic), Is.False);
 
             TrajectoryPlan start = _session.Plot("mars", _epoch);
-            RouteOption fastest = Route(RouteKind.Fastest);
-            TrajectoryPlan reference = _planner.PlanFastest(
-                _session.State.WithJulianDate(_epoch), "mars");
 
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Fastest));
-            Assert.That(fastest, Is.Not.Null);
-            Assert.That(fastest.IsBuilt, Is.True);
-            Assert.That(fastest.IsSelectable, Is.True);
-            Assert.That(fastest.Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Auto),
+                "Auto is the shipped default");
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Ballistic));
+            Assert.That(start.UsesSpiralDeparture, Is.False,
+                "the default Gateway departure is the ballistic break");
 
-            TestContext.WriteLine($"route fastest {fastest.Plan.FlightTimeDays:F5} d, " +
-                $"{fastest.Plan.DeltaVMps / 1000.0:F1} km/s; " +
-                $"plot publishes {start.FlightTimeDays:F5} d; " +
-                $"window minimum {reference.FlightTimeDays:F5} d");
+            Assert.That(_session.RouteOptions.Count, Is.EqualTo(3));
+            Assert.That(_session.RouteOptions[0].Kind, Is.EqualTo(RouteKind.Ballistic));
+            Assert.That(_session.RouteOptions[1].Kind, Is.EqualTo(RouteKind.Spiral));
+            Assert.That(_session.RouteOptions[2].Kind, Is.EqualTo(RouteKind.NextWindow));
+            Assert.That(_session.RouteOptions[0].Label, Is.EqualTo("Ballistic"));
+            Assert.That(_session.RouteOptions[1].Label, Is.EqualTo("Spiral"));
+            Assert.That(_session.RouteOptions[2].Label, Is.EqualTo("Next window"));
 
-            Assert.That(fastest.Plan, Is.SameAs(start),
-                "the fastest row is the plan the plot published");
-            Assert.That(fastest.Plan.FlightTimeSeconds,
-                Is.EqualTo(start.FlightTimeSeconds), "matching flight time");
-            Assert.That(fastest.Plan.DeltaVMps, Is.EqualTo(start.DeltaVMps),
-                "matching delta-v");
-            Assert.That(fastest.Plan.ArrivalJulianDate,
-                Is.EqualTo(start.ArrivalJulianDate), "matching arrival");
+            RouteOption ballistic = Route(RouteKind.Ballistic);
+            RouteOption spiral = Route(RouteKind.Spiral);
+            RouteOption next = Route(RouteKind.NextWindow);
 
-            Assert.That(_session.PreviewMinimumSeconds,
-                Is.EqualTo(reference.FlightTimeSeconds),
-                "the slider's left end stays the window's PlanFastest");
-            Assert.That(start, Is.Not.SameAs(reference),
-                "the plot publishes the start trip, not the window minimum");
-
-            // The plot offers the comparison rows but builds none of them, and
-            // the powered and sprint rows sit between the cheapest row and the
-            // window, in that order.
-            Assert.That(_session.RouteOptions.Count, Is.EqualTo(5),
-                "fastest, cheapest, powered, sprint, next window");
-            Assert.That(_session.RouteOptions[0].Kind, Is.EqualTo(RouteKind.Fastest));
-            Assert.That(_session.RouteOptions[1].Kind, Is.EqualTo(RouteKind.Cheapest));
-            Assert.That(_session.RouteOptions[2].Kind, Is.EqualTo(RouteKind.Powered));
-            Assert.That(_session.RouteOptions[3].Kind, Is.EqualTo(RouteKind.Sprint));
-            Assert.That(_session.RouteOptions[4].Kind, Is.EqualTo(RouteKind.NextWindow));
-
-            RouteOption powered = Route(RouteKind.Powered);
-            Assert.That(powered.IsBuilt, Is.False, "the plot builds no powered plan");
-            Assert.That(powered.IsSelectable, Is.True);
-            Assert.That(powered.Refusal, Is.EqualTo(CoastRefusal.None));
-            Assert.That(double.IsNaN(powered.NextWindowJulianDate), Is.True);
-            Assert.That(powered.Candidate.Family, Is.EqualTo(RouteFamily.Powered));
-
-            RouteOption sprint = Route(RouteKind.Sprint);
-            Assert.That(sprint.Label, Is.EqualTo("Sprint"));
-            Assert.That(sprint.IsBuilt, Is.False, "the plot builds no sprint plan");
-            Assert.That(sprint.IsSelectable, Is.True);
-            Assert.That(sprint.Refusal, Is.EqualTo(CoastRefusal.None));
-            Assert.That(double.IsNaN(sprint.NextWindowJulianDate), Is.True);
-            Assert.That(sprint.Candidate.Family, Is.EqualTo(RouteFamily.Sprint));
-            Assert.That(Route(RouteKind.Cheapest).IsBuilt, Is.False);
+            Assert.That(ballistic.Plan, Is.SameAs(start),
+                "the row that flew the plan carries it");
+            Assert.That(ballistic.IsSelectable, Is.True);
+            Assert.That(ballistic.Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(spiral.IsBuilt, Is.False, "the other departure is unbuilt");
+            Assert.That(spiral.IsSelectable, Is.True, "and is offered for selection");
+            Assert.That(spiral.Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(next.IsSelectable, Is.False);
+            Assert.That(next.IsBuilt, Is.False);
+            Assert.That(double.IsNaN(next.NextWindowJulianDate), Is.True,
+                "a successful plan has no window to name");
             Assert.That(_session.RouteBuilds, Is.Zero,
-                "the plot leaves every comparison row for a selection");
+                "the plot leaves the other departure for a selection");
         }
 
         /// <summary>
-        /// Selecting the cheapest row builds the window's slow end on the
-        /// worker and publishes it. The slow end is the lowest delta-v trip in
-        /// the measured window, and the selection drives the slider's window and
-        /// Begin without moving the ship.
+        /// On a body the break cannot lift, Auto takes the spiral and the plot
+        /// selects the spiral row. Jupiter at 0.3 g is the measured case: the
+        /// same plan the ballistic model refuses with <c>Thrust</c>.
         /// </summary>
         [Test]
-        public void SelectingTheCheapestRouteBuildsTheSlowEndAndPublishesIt()
+        public void AFreshPlotSelectsTheSpiralDepartureAtJupiter()
         {
-            _session.Plot("mars", _epoch);
-            RouteOption fastest = Route(RouteKind.Fastest);
-            RouteOption cheapest = Route(RouteKind.Cheapest);
-            double minimum = _session.PreviewMinimumSeconds;
-            double maximum = _session.PreviewMaximumSeconds;
+            _session.Place(ConicParkingOrbit("jupiter"));
+            TrajectoryPlan start = _session.Plot("earth", _epoch);
 
-            Assert.That(cheapest, Is.Not.Null, "the cheapest row is offered by the plot");
-            Assert.That(cheapest.IsBuilt, Is.False, "and built only when it is selected");
-            Assert.That(cheapest.IsSelectable, Is.True);
+            Assert.That(start.IsFeasible, Is.True, start.InfeasibleReason);
+            Assert.That(start.UsesSpiralDeparture, Is.True,
+                "Auto takes the spiral where the break cannot lift");
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Spiral));
+            Assert.That(Route(RouteKind.Spiral).Plan, Is.SameAs(start));
+            Assert.That(Route(RouteKind.Ballistic).Plan, Is.Null,
+                "the ballistic row is unbuilt");
+            Assert.That(Route(RouteKind.Ballistic).IsSelectable, Is.True);
+        }
 
-            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Cheapest));
-            Assert.That(_session.IsRoutePending, Is.True,
-                "the row reads as pending until its plan lands");
+        /// <summary>
+        /// Selecting the other departure forces its model and rebuilds at the
+        /// trip time on screen, not at a new minimum. Gateway to Mars at 0.3 g
+        /// is a body whose break lifts, so the forced spiral is a real choice:
+        /// the rebuilt plan carries a <c>Climb</c> arc and keeps the duration.
+        /// </summary>
+        [Test]
+        public void SelectingTheOtherDepartureRebuildsAtTheSameTripTime()
+        {
+            TrajectoryPlan start = _session.Plot("mars", _epoch);
+            double duration = start.FlightTimeSeconds;
+            int builds = _session.RouteBuilds;
+
+            Assert.That(_session.SelectRoute(RouteKind.Spiral), Is.True);
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Spiral),
+                "the click forces the departure model");
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Spiral),
+                "the clicked row is highlighted while it builds");
+            Assert.That(_session.IsRoutePending, Is.True);
 
             TrajectoryPlan plan = WaitForPublishedPreview();
 
-            TestContext.WriteLine($"cheapest {plan.FlightTimeDays:F5} d, " +
-                $"{plan.DeltaVMps / 1000.0:F1} km/s, window " +
-                $"{minimum / JulianDate.SecondsPerDay:F5}-" +
-                $"{maximum / JulianDate.SecondsPerDay:F5} d");
-
-            Assert.That(plan.IsFeasible, Is.True);
-            Assert.That(plan.FlightTimeSeconds, Is.EqualTo(maximum).Within(1e-3),
-                "the cheapest trip is the window's slow end");
-            Assert.That(plan.DeltaVMps,
-                Is.LessThanOrEqualTo(fastest.Plan.DeltaVMps),
-                "the slow end is the lowest delta-v trip in the window");
+            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
+            Assert.That(plan.UsesSpiralDeparture, Is.True,
+                "the forced spiral replaces the break with the prograde burn");
+            Assert.That(plan.FlightTimeSeconds, Is.EqualTo(duration).Within(1.0),
+                "the rebuild keeps the trip time on screen");
             Assert.That(_session.Preview, Is.SameAs(plan));
-            Assert.That(cheapest.Plan, Is.SameAs(plan),
-                "the row carries the plan it published");
+            Assert.That(Route(RouteKind.Spiral).Plan, Is.SameAs(plan));
+            Assert.That(Route(RouteKind.Ballistic).Plan, Is.Null,
+                "the ballistic row is cleared when the spiral publishes");
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Spiral),
+                "the published plan reselects the row it flew");
+            Assert.That(_session.RouteBuilds, Is.EqualTo(builds + 1));
             Assert.That(_session.IsRoutePending, Is.False);
+        }
 
-            Assert.That(_session.PreviewMinimumSeconds, Is.EqualTo(minimum),
-                "the slider's window belongs to the target, not to the row");
-            Assert.That(_session.PreviewMaximumSeconds, Is.EqualTo(maximum));
+        /// <summary>
+        /// A second click on the selected row clears the force back to Auto and
+        /// rebuilds at the same trip time. At Mars Auto flies the ballistic
+        /// break again, so the highlight returns to the row the published plan
+        /// actually flew.
+        /// </summary>
+        [Test]
+        public void ASecondClickOnTheSelectedDepartureReturnsToAuto()
+        {
+            _session.Plot("mars", _epoch);
+            Assert.That(_session.SelectRoute(RouteKind.Spiral), Is.True);
+            TrajectoryPlan spiral = WaitForPublishedPreview();
+            Assert.That(spiral.UsesSpiralDeparture, Is.True);
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Spiral));
 
-            TrajectoryPlan flown = _session.Begin("mars", _epoch);
+            Assert.That(_session.SelectRoute(RouteKind.Spiral), Is.True,
+                "the selected row's second click clears the force");
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Auto));
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Spiral),
+                "the clicked row stays highlighted while Auto rebuilds");
 
-            Assert.That(flown, Is.SameAs(plan), "Begin flies the selected route");
-            Assert.That(flown.FlightTimeSeconds, Is.EqualTo(maximum).Within(1e-3));
-            Assert.That(_session.HasPreview, Is.False, "Begin consumes the preview");
+            TrajectoryPlan auto = WaitForPublishedPreview();
+
+            Assert.That(auto.IsFeasible, Is.True, auto.InfeasibleReason);
+            Assert.That(auto.UsesSpiralDeparture, Is.False,
+                "Auto flies the break again at Mars");
+            Assert.That(auto.FlightTimeSeconds,
+                Is.EqualTo(spiral.FlightTimeSeconds).Within(1.0),
+                "the clear keeps the trip time too");
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Ballistic),
+                "the published plan reselects its own departure");
+            Assert.That(Route(RouteKind.Ballistic).Plan, Is.SameAs(auto));
+        }
+
+        /// <summary>
+        /// A forced departure that cannot fly the trip time refuses rather than
+        /// moving the trip or drawing an infeasible plan. Jupiter at 0.3 g has
+        /// no ballistic break, so forcing Ballistic keeps the spiral plan on
+        /// screen, records the <c>Thrust</c> refusal, puts it on the ballistic
+        /// row, and reverts the model to the one that built the drawn plan. The
+        /// gold row then clears and <c>Begin</c> can fly the plan on screen.
+        /// </summary>
+        [Test]
+        public void ARefusedForcedDepartureKeepsThePreviewAndRevertsTheModel()
+        {
+            _session.Place(ConicParkingOrbit("jupiter"));
+            _session.Plot("earth", _epoch);
+            TrajectoryPlan published = _session.Preview;
+            Assert.That(published, Is.Not.Null);
+            Assert.That(published.UsesSpiralDeparture, Is.True);
+
+            Assert.That(_session.SelectRoute(RouteKind.Ballistic), Is.True);
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Ballistic));
+
+            WaitUntil(() => !_session.IsRoutePending,
+                "the forced ballistic build never finished");
+
+            Assert.That(_session.TryApplyCompletedPreview(out TrajectoryPlan refused),
+                Is.False, "an infeasible departure build is not published");
+            Assert.That(refused, Is.Null);
+            Assert.That(_session.Preview, Is.SameAs(published),
+                "the route on screen is unchanged");
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Spiral),
+                "the highlight returns to the departure still drawn");
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Auto),
+                "the refusal reverts to the model that built the drawn plan");
+            Assert.That(Route(RouteKind.Ballistic).Plan, Is.Not.Null);
+            Assert.That(Route(RouteKind.Ballistic).Plan.IsFeasible, Is.False,
+                "the row carries the refusal it built");
+            Assert.That(Route(RouteKind.Ballistic).Refusal,
+                Is.EqualTo(CoastRefusal.None),
+                "the list's own class is the window's, not the forced build's");
+            Assert.That(_session.TakePreviewFailure(), Is.Not.Empty,
+                "the failure text names the reason");
+
+            // The gold row clears back to Auto because the refusal already did,
+            // and the drawn spiral is flyable again.
+            int builds = _session.RouteBuilds;
+            Assert.That(_session.SelectRoute(RouteKind.Spiral), Is.True);
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Auto));
+            Assert.That(_session.RouteBuilds, Is.EqualTo(builds),
+                "Auto already flies the selected row, so no build is started");
+
+            TrajectoryPlan flown = _session.Begin("earth", _epoch);
+            Assert.That(flown, Is.SameAs(published),
+                "Begin flies the plan the refusal kept on screen");
             Assert.That(_session.Status, Is.EqualTo(FlightStatus.Flying));
         }
 
         /// <summary>
-        /// Selecting the powered row builds the accelerate/coast/decelerate
-        /// crossing at the trip time the default plan already shows, on the
-        /// worker, and publishes it. The row is a comparison at the time on
-        /// screen, not a new duration, so the published plan's flight time is the
-        /// plotted plan's and the slider's window does not move.
+        /// A preview built under one departure is not flown under another. A
+        /// model change that the session did not publish leaves the drawn plan
+        /// stale, so <c>Begin</c> replans and reports the refusal instead of
+        /// flying it.
         /// </summary>
         [Test]
-        public void SelectingThePoweredRouteBuildsTheDefaultTimeAndPublishesIt()
+        public void APreviewBuiltUnderAnotherModelIsNotFlown()
         {
-            TrajectoryPlan start = _session.Plot("mars", _epoch);
-            RouteOption powered = Route(RouteKind.Powered);
-            double duration = start.FlightTimeSeconds;
-            double minimum = _session.PreviewMinimumSeconds;
-            double maximum = _session.PreviewMaximumSeconds;
-            int builds = _session.RouteBuilds;
+            _session.Place(ConicParkingOrbit("jupiter"));
+            TrajectoryPlan spiral = _session.Plot("earth", _epoch);
+            Assert.That(spiral.UsesSpiralDeparture, Is.True);
 
-            Assert.That(powered, Is.Not.Null, "the powered row is offered by the plot");
-            Assert.That(powered.IsBuilt, Is.False, "and built only when it is selected");
-            Assert.That(powered.IsSelectable, Is.True);
-            Assert.That(powered.Candidate.Family, Is.EqualTo(RouteFamily.Powered));
+            // Set the model behind the session's back: no build re-publishes,
+            // so the drawn plan and the planner's model disagree.
+            _planner.DepartureModel = DepartureModel.Ballistic;
 
-            Assert.That(_session.SelectRoute(RouteKind.Powered), Is.True);
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Powered));
-            Assert.That(_session.IsRoutePending, Is.True,
-                "the row reads as pending until its plan lands");
+            TrajectoryPlan begun = _session.Begin("earth", _epoch);
 
-            TrajectoryPlan plan = WaitForPublishedPreview();
-
-            TestContext.WriteLine($"powered {plan.FlightTimeDays:F5} d, " +
-                $"{plan.DeltaVMps / 1000.0:F1} km/s, plot {duration / JulianDate.SecondsPerDay:F5} d");
-
-            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
-            Assert.That(plan.FlightTimeSeconds, Is.EqualTo(duration).Within(1.0),
-                "the powered trip is the default plan's trip time");
-            Assert.That(plan.Arcs.Any(arc =>
-                    arc.Phase == FlightPhase.Cruise && arc.IsFiniteBurn),
-                Is.True, "the crossing accelerates");
-            Assert.That(_session.Preview, Is.SameAs(plan));
-            Assert.That(powered.Plan, Is.SameAs(plan), "the row carries its plan");
-            Assert.That(_session.RouteBuilds, Is.EqualTo(builds + 1));
-            Assert.That(_session.IsRoutePending, Is.False);
-            Assert.That(_session.PreviewMinimumSeconds, Is.EqualTo(minimum),
-                "the slider's window belongs to the target, not to the row");
-            Assert.That(_session.PreviewMaximumSeconds, Is.EqualTo(maximum));
+            Assert.That(begun, Is.Not.SameAs(spiral),
+                "the plan drawn under Auto is not flown under Ballistic");
+            Assert.That(begun.IsFeasible, Is.False);
+            Assert.That(_session.Status, Is.EqualTo(FlightStatus.Rejected));
+            Assert.That(_session.Failure, Is.Not.Empty,
+                "the replan reports why the forced departure cannot fly");
         }
 
         /// <summary>
-        /// Selecting the sprint row publishes the nav computer's **minimum**, the
-        /// full-blast zero-coast crossing the window already solved — not the
-        /// start trip the fastest row shows. There is no build and no duration:
-        /// the plan's time is the crossing's output, so the row is keyed by its
-        /// family alone and fills no retime slot.
-        /// Measured at the epoch, Gateway → Mars at 0.3 g is **6.66965 d /
-        /// 1,538,095 m/s** in seven arcs, against the 8.55319 d start trip the
-        /// plot publishes.
+        /// A fresh plot resets a forced departure to Auto: the override belongs
+        /// to the preview that was on screen, not to the next one. Rebuilds and
+        /// retimes keep it, but a new plot does not.
         /// </summary>
         [Test]
-        public void SelectingTheSprintRoutePublishesTheWindowMinimumWithoutABuild()
-        {
-            TrajectoryPlan plot = _session.Plot("mars", _epoch);
-            RouteOption sprint = Route(RouteKind.Sprint);
-            double minimum = _session.PreviewMinimumSeconds;
-            double maximum = _session.PreviewMaximumSeconds;
-            int builds = _session.RouteBuilds;
-
-            Assert.That(sprint, Is.Not.Null, "the sprint row is offered by the plot");
-            Assert.That(sprint.Label, Is.EqualTo("Sprint"));
-            Assert.That(sprint.IsBuilt, Is.False, "the plot builds no sprint plan");
-            Assert.That(sprint.IsSelectable, Is.True);
-            Assert.That(sprint.Candidate.Family, Is.EqualTo(RouteFamily.Sprint));
-
-            Assert.That(_session.SelectRoute(RouteKind.Sprint), Is.True);
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Sprint));
-            Assert.That(_session.IsRoutePending, Is.False,
-                "the window's minimum is already solved, so nothing is building");
-
-            TrajectoryPlan plan = _session.Preview;
-
-            TestContext.WriteLine($"sprint {plan.FlightTimeDays:F5} d, " +
-                $"{plan.DeltaVMps / 1000.0:F1} km/s, plot " +
-                $"{plot.FlightTimeDays:F5} d, minimum " +
-                $"{minimum / JulianDate.SecondsPerDay:F5} d");
-
-            Assert.That(plan.IsFeasible, Is.True, plan.InfeasibleReason);
-            Assert.That(plan.FlightTimeDays, Is.EqualTo(6.66965).Within(0.01),
-                "the nav minimum's own time");
-            Assert.That(plan.DeltaVMps, Is.EqualTo(1_538_095.0).Within(5_000.0),
-                "the measured 0.3 g full-blast crossing");
-            Assert.That(plan.FlightTimeSeconds, Is.EqualTo(minimum).Within(1e-6),
-                "the sprint is the slider's left end, the nav minimum");
-            Assert.That(plan.FlightTimeSeconds, Is.LessThan(plot.FlightTimeSeconds),
-                "faster than the start trip the fastest row publishes");
-            Assert.That(plan.Arcs.Any(arc =>
-                    arc.Phase == FlightPhase.Cruise && arc.IsFiniteBurn),
-                Is.True, "the full-blast crossing accelerates");
-            Assert.That(_session.Preview, Is.SameAs(plan));
-            Assert.That(sprint.Plan, Is.SameAs(plan), "the row carries its plan");
-            Assert.That(_session.RouteBuilds, Is.EqualTo(builds),
-                "the sprint selection builds nothing");
-            Assert.That(_session.PreviewMinimumSeconds, Is.EqualTo(minimum),
-                "the slider's window belongs to the target, not to the row");
-            Assert.That(_session.PreviewMaximumSeconds, Is.EqualTo(maximum));
-            Assert.That(_session.HasCachedPlanFor(sprint.Candidate,
-                    plan.FlightTimeSeconds), Is.False,
-                "a sprint is keyed by its family, not by a duration");
-        }
-
-        /// <summary>
-        /// A slider retime on a sprint selection ignores the requested duration
-        /// and rebuilds the nav minimum: the row is defined by the minimum, so
-        /// the handle moves but the trip does not. Nothing is cached under the
-        /// asked duration, because no such plan exists.
-        /// </summary>
-        [Test]
-        public void ASprintRetimeIgnoresTheDurationAndKeepsTheMinimum()
+        public void AFreshPlotResetsAForcedDepartureToAuto()
         {
             _session.Plot("mars", _epoch);
-            Assert.That(_session.SelectRoute(RouteKind.Sprint), Is.True);
-            TrajectoryPlan sprint = _session.Preview;
-            RouteOption row = Route(RouteKind.Sprint);
-            double asked = _session.PreviewMinimumSeconds
-                           + (_session.PreviewMaximumSeconds
-                              - _session.PreviewMinimumSeconds) / 10.0;
+            Assert.That(_session.SelectRoute(RouteKind.Spiral), Is.True);
+            TrajectoryPlan spiral = WaitForPublishedPreview();
+            Assert.That(spiral.UsesSpiralDeparture, Is.True);
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Spiral));
 
-            TrajectoryPlan retimed = _session.SetPreviewDuration(asked);
+            TrajectoryPlan replot = _session.Plot("mars", _epoch + 0.25);
 
-            Assert.That(retimed, Is.Not.SameAs(sprint),
-                "the retime rebuilds rather than returning the cache entry");
-            Assert.That(retimed.FlightTimeSeconds,
-                Is.EqualTo(sprint.FlightTimeSeconds).Within(1.0),
-                "the minimum is the answer, not the asked duration");
-            Assert.That(retimed.DeltaVMps, Is.EqualTo(sprint.DeltaVMps).Within(1.0));
-            Assert.That(_session.Preview, Is.SameAs(retimed));
-            Assert.That(_session.HasCachedPlanFor(row.Candidate, asked), Is.False,
-                "the sprint fills no duration slot");
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Auto),
+                "a fresh plot returns to the shipped rule");
+            Assert.That(replot.UsesSpiralDeparture, Is.False,
+                "Auto flies the ballistic break again at Gateway");
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Ballistic));
+
+            // The async plot path resets it too.
+            Assert.That(_session.SelectRoute(RouteKind.Spiral), Is.True);
+            TrajectoryPlan forcedAgain = WaitForPublishedPreview();
+            Assert.That(forcedAgain.UsesSpiralDeparture, Is.True);
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Spiral));
+
+            _session.PlotAsync("mars", _epoch + 0.25);
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Spiral),
+                "the heading keeps the drawn plan's model until the plot publishes");
+            TrajectoryPlan asyncReplot = WaitForPublishedPreview();
+
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Auto),
+                "an async plot returns to the shipped rule when it publishes");
+            Assert.That(asyncReplot.UsesSpiralDeparture, Is.False);
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Ballistic));
         }
 
         /// <summary>
-        /// The slider's async path on a sprint selection: `RequestPreviewDuration`
-        /// queues the family's minimum on the worker, and the finished plan
-        /// publishes through `TryApplyCompletedRetime` even though its flight time
-        /// is not the asked duration. Nothing lands in the duration-keyed retime
-        /// cache, because a sprint has no such slot.
+        /// A plan warmed while a departure is forced is built under `Auto`, the
+        /// model a fresh plot uses, so the Plot click still adopts it and the
+        /// slow solve is not thrown away. Adopting it clears the force.
         /// </summary>
         [Test]
-        public void ASprintRetimeThroughTheWorkerPublishesTheNavMinimum()
+        public void APrimedPlanIsWarmedUnderAutoForAFreshPlot()
         {
             _session.Plot("mars", _epoch);
-            Assert.That(_session.SelectRoute(RouteKind.Sprint), Is.True);
-            TrajectoryPlan sprint = _session.Preview;
-            RouteOption row = Route(RouteKind.Sprint);
-            double asked = _session.PreviewMinimumSeconds
-                           + (_session.PreviewMaximumSeconds
-                              - _session.PreviewMinimumSeconds) / 10.0;
+            Assert.That(_session.SelectRoute(RouteKind.Spiral), Is.True);
+            WaitForPublishedPreview();
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Spiral));
 
-            Assert.That(asked, Is.GreaterThan(_session.PreviewMinimumSeconds));
+            Assert.That(_session.PrimeAsync("mars", _epoch), Is.True);
+            WaitUntil(() => _session.HasPrimedPreview("mars"),
+                "the warm-up never landed");
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Spiral),
+                "warming a plot does not clear the force before it publishes");
 
-            Assert.That(_session.RequestPreviewDuration(asked), Is.True);
-            WaitUntil(() => _session.IsRetimeBuilding, "the sprint retime never started");
-            WaitUntil(() => !_session.IsRetimeBuilding, "the sprint retime never finished");
-
-            Assert.That(_session.TryApplyCompletedRetime(out TrajectoryPlan published),
-                Is.True, "the worker's sprint plan publishes");
-            Assert.That(published.IsFeasible, Is.True, published.InfeasibleReason);
-            Assert.That(published.FlightTimeSeconds,
-                Is.EqualTo(sprint.FlightTimeSeconds).Within(1.0),
-                "the nav minimum is the answer, not the asked duration");
-            Assert.That(published.FlightTimeSeconds,
-                Is.EqualTo(_session.PreviewMinimumSeconds).Within(1e-6),
-                "the published plan is the slider's left end");
-            Assert.That(published.FlightTimeSeconds,
-                Is.Not.EqualTo(asked).Within(60.0),
-                "the asked duration is not the trip");
-            Assert.That(_session.Preview, Is.SameAs(published));
-            Assert.That(row.Plan, Is.SameAs(published), "the row carries the plan");
-            Assert.That(_session.HasCachedPlanFor(row.Candidate, asked), Is.False,
-                "the sprint fills no duration slot");
-            Assert.That(_session.TakeRetimeFailure(), Is.Null);
+            Assert.That(_session.TryAdoptPrimedPreview("mars",
+                out TrajectoryPlan primed), Is.True,
+                "the warm-up is the fresh plot's plan");
+            Assert.That(primed.UsesSpiralDeparture, Is.False,
+                "it was warmed under Auto, not the forced spiral");
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Auto),
+                "adopting the fresh plot clears the force");
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Ballistic));
         }
 
         /// <summary>
-        /// The two families keep their own cache slots at the same duration. A
-        /// coast plan and a powered plan are different builds — the powered row
-        /// reads the retime cache under its own geometry — so selecting the
-        /// cheapest row again returns the cheapest plan, not the powered one.
+        /// A rebuild that refuses is gated like a route selection: it keeps the
+        /// drawn plan, puts the refusal on the row that asked, and reverts the
+        /// model to the one that built the drawn plan. The model is set directly
+        /// because the UI's forced route already reverts on refusal, so a rebuild
+        /// under a refusing model is not otherwise reachable; Jupiter at 0.3 g
+        /// has no ballistic break, so a rebuild under Ballistic refuses.
         /// </summary>
         [Test]
-        public void ACoastAndAPoweredPlanAtTheSameDurationKeepTheirOwnSlots()
+        public void ARefusedRebuildKeepsThePreviewAndRevertsTheModel()
         {
-            _session.Plot("mars", _epoch);
+            _session.Place(ConicParkingOrbit("jupiter"));
+            TrajectoryPlan spiral = _session.Plot("earth", _epoch);
+            Assert.That(spiral.UsesSpiralDeparture, Is.True);
 
-            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
-            TrajectoryPlan coast = WaitForPublishedPreview();
-            double duration = coast.FlightTimeSeconds;
+            _planner.DepartureModel = DepartureModel.Ballistic;
+            _session.SetBurnLevel(1.0);
+            WaitUntil(() => !_session.IsPreviewPending("earth"),
+                "the rebuild never finished");
 
-            Assert.That(_session.SelectRoute(RouteKind.Powered), Is.True);
-            TrajectoryPlan powered = WaitForPublishedPreview();
-
-            TestContext.WriteLine($"coast {coast.FlightTimeDays:F5} d / " +
-                $"{coast.DeltaVMps / 1000.0:F1} km/s, powered " +
-                $"{powered.FlightTimeDays:F5} d / {powered.DeltaVMps / 1000.0:F1} km/s");
-
-            Assert.That(powered.FlightTimeSeconds, Is.EqualTo(duration).Within(1.0),
-                "the powered row builds at the same duration");
-            Assert.That(powered, Is.Not.SameAs(coast),
-                "the two families build their own plans");
-
-            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
-            Assert.That(_session.Preview, Is.SameAs(coast),
-                "the cheapest plan is read from its own family's slot");
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Cheapest));
-            Assert.That(Route(RouteKind.Powered).Plan, Is.SameAs(powered),
-                "and the powered row keeps the plan it built");
-        }
-
-        /// <summary>
-        /// A powered build that refuses does not replace the route on screen. The
-        /// row keeps the refusal so its click can explain it, the selection
-        /// returns to the fastest row, and the published preview and the route
-        /// line are the ones the player already had. Measured at the epoch,
-        /// Gateway → Mars at 0.3 g is refused just above the window minimum: at
-        /// 6.7 d the short-coast seam does not close, while the minimum itself
-        /// returns the burn-only crossing.
-        /// </summary>
-        [Test]
-        public void ARefusedPoweredBuildLeavesThePreviewAndReturnsToFastest()
-        {
-            _session.Plot("mars", _epoch);
-            _session.SetPreviewDuration(6.7 * JulianDate.SecondsPerDay);
-            TrajectoryPlan published = _session.Preview;
-            Assert.That(published, Is.Not.Null);
-            Assert.That(published.IsFeasible, Is.True, published.InfeasibleReason);
-
-            Assert.That(_session.SelectRoute(RouteKind.Powered), Is.True);
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Powered));
-
-            WaitUntil(() => !_session.IsRoutePending,
-                "the powered build never finished");
-
-            Assert.That(_session.TryApplyCompletedPreview(out TrajectoryPlan refused),
-                Is.False, "an infeasible powered build is not published");
-            Assert.That(refused, Is.Null);
-            Assert.That(_session.Preview, Is.SameAs(published),
-                "the route on screen is unchanged");
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Fastest),
-                "the selection returns to the fastest row");
-            Assert.That(Route(RouteKind.Powered).Plan, Is.Not.Null);
-            Assert.That(Route(RouteKind.Powered).Plan.IsFeasible, Is.False,
-                "the row carries the refusal it built");
+            Assert.That(_session.TryApplyCompletedPreview(out _), Is.False,
+                "a refused rebuild is not published");
+            Assert.That(_session.Preview, Is.SameAs(spiral),
+                "the plan on screen is unchanged");
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Spiral),
+                "the drawn plan keeps the gold row");
+            Assert.That(_session.DepartureModel, Is.EqualTo(DepartureModel.Auto),
+                "the model returns to the one that built the drawn plan");
+            Assert.That(Route(RouteKind.Spiral).Plan, Is.Not.Null,
+                "the refused plan is on the row that asked");
+            Assert.That(Route(RouteKind.Spiral).Plan.IsFeasible, Is.False);
             Assert.That(_session.TakePreviewFailure(), Is.Not.Empty,
                 "the failure text names the reason");
         }
 
         /// <summary>
-        /// A refused powered build returns to the row the player came from, not
-        /// to Fastest by default. Measured at the epoch from Jupiter at 0.3 g to
-        /// Earth: the cheapest row publishes the window's slow end, 245.85551 d,
-        /// and the powered crossing refuses there, so the plan on screen is still
-        /// the cheapest row's and the selection must say so.
+        /// The window and retime caches are keyed by the departure model: a
+        /// forced spiral's window and plan are not read by a ballistic build,
+        /// even at the same date, target, level, style and geometry.
         /// </summary>
         [Test]
-        public void ARefusedPoweredBuildReturnsToTheRowThePlayerCameFrom()
-        {
-            _session.Place(ConicParkingOrbit("jupiter"));
-            _session.Plot("earth", _epoch);
-            double maximum = _session.PreviewMaximumSeconds;
-
-            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
-            TrajectoryPlan cheapest = WaitForPublishedPreview();
-            Assert.That(cheapest.FlightTimeSeconds, Is.EqualTo(maximum).Within(1e-3),
-                "the cheapest row builds the window's slow end");
-
-            Assert.That(_session.SelectRoute(RouteKind.Powered), Is.True);
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Powered));
-
-            WaitUntil(() => !_session.IsRoutePending,
-                "the powered build never finished");
-
-            Assert.That(_session.TryApplyCompletedPreview(out _), Is.False,
-                "the powered crossing refuses at the window's slow end");
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Cheapest),
-                "the gold row returns to the plan still on screen");
-            Assert.That(_session.Preview, Is.SameAs(cheapest),
-                "the cheapest plan is unchanged");
-            Assert.That(Route(RouteKind.Cheapest).Plan, Is.SameAs(cheapest));
-            Assert.That(Route(RouteKind.Powered).Plan, Is.Not.Null);
-            Assert.That(Route(RouteKind.Powered).Plan.IsFeasible, Is.False,
-                "the powered row keeps its refusal");
-        }
-
-        /// <summary>
-        /// A powered retime that refuses is a failed comparison, not a route: the
-        /// published plan stays, the refusal is recorded, and nothing is cached.
-        /// Measured at the epoch, Gateway → Mars at 0.3 g refuses just above the
-        /// window minimum — at 6.7 d the short-coast seam does not close. The
-        /// synchronous twin behaves the same way.
-        /// </summary>
-        [Test]
-        public void APoweredRetimeThatRefusesKeepsThePublishedPlanAndCachesNothing()
+        public void TheCachesAreKeyedByTheDepartureModel()
         {
             _session.Plot("mars", _epoch);
-            Assert.That(_session.SelectRoute(RouteKind.Powered), Is.True);
-            TrajectoryPlan powered = WaitForPublishedPreview();
-            double refusedSeconds = 6.7 * JulianDate.SecondsPerDay;
+            Assert.That(_session.SelectRoute(RouteKind.Spiral), Is.True);
+            TrajectoryPlan spiral = WaitForPublishedPreview();
+            RouteOption row = Route(RouteKind.Spiral);
 
-            Assert.That(_session.RequestPreviewDuration(refusedSeconds), Is.True);
-            WaitUntil(() => _session.IsRetimeBuilding, "the retime never started");
-            WaitUntil(() => !_session.IsRetimeBuilding, "the retime never finished");
-
-            Assert.That(_session.TryApplyCompletedRetime(out TrajectoryPlan refused),
-                Is.False, "a refused powered retime is not published");
-            Assert.That(refused, Is.Null);
-            Assert.That(_session.Preview, Is.SameAs(powered),
-                "the plan on screen is unchanged");
-            Assert.That(_session.TakeRetimeFailure(), Does.StartWith("powered route: "),
-                "the failure names the powered family");
-
-            Assert.That(_session.SetPreviewDuration(refusedSeconds),
-                Is.SameAs(powered), "the synchronous twin keeps it too");
-            Assert.That(_session.Preview, Is.SameAs(powered));
-            Assert.That(_session.HasCachedPlanFor(
-                    Route(RouteKind.Powered).Candidate, refusedSeconds),
-                Is.False, "a refusal is not cached");
+            Assert.That(row.Plan, Is.SameAs(spiral));
+            Assert.That(_session.HasCachedWindowFor(row.Candidate,
+                DepartureModel.Spiral), Is.True);
+            Assert.That(_session.HasCachedWindowFor(row.Candidate,
+                DepartureModel.Ballistic), Is.False,
+                "the ballistic model does not read the spiral window");
+            Assert.That(_session.HasCachedPlanFor(row.Candidate,
+                spiral.FlightTimeSeconds, DepartureModel.Spiral), Is.True);
+            Assert.That(_session.HasCachedPlanFor(row.Candidate,
+                spiral.FlightTimeSeconds, DepartureModel.Ballistic), Is.False,
+                "the ballistic model does not read the spiral plan");
+            Assert.That(_session.CachedSeedFor(row.Candidate,
+                spiral.FlightTimeSeconds, DepartureModel.Ballistic).IsValid, Is.False,
+                "the ballistic model does not read the spiral seed");
         }
 
         /// <summary>
-        /// A powered rebuild is asked for by the selected row, so a refusal keeps
-        /// that row and its previous plan instead of returning to another row or
-        /// putting the refusal where a plan was. Measured at the epoch from
-        /// Jupiter at 0.3 g to Earth: the powered crossing publishes at 52.76016
-        /// d, and a burn-level change to 1 g re-solves it as a refusal.
+        /// The plot builds no departure plan beyond the one it publishes: the
+        /// other row is filled by a selection, and the background work a plot
+        /// leaves behind is the published plan's prefetched neighbours.
         /// </summary>
         [Test]
-        public void ARefusedPoweredRebuildKeepsTheRowAndItsPreviousPlan()
-        {
-            _session.Place(ConicParkingOrbit("jupiter"));
-            _session.Plot("earth", _epoch);
-            Assert.That(_session.SelectRoute(RouteKind.Powered), Is.True);
-            TrajectoryPlan powered = WaitForPublishedPreview();
-            RouteOption row = Route(RouteKind.Powered);
-            Assert.That(row.Plan, Is.SameAs(powered));
-
-            _session.SetBurnLevel(1.0);
-            WaitUntil(() => !_session.IsPreviewPending("earth"),
-                "the powered rebuild never finished");
-
-            Assert.That(_session.TryApplyCompletedPreview(out _), Is.False,
-                "the 1 g rebuild refuses");
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Powered),
-                "a rebuild keeps the row that asked for it");
-            Assert.That(row.Plan, Is.SameAs(powered),
-                "the row keeps its previous plan, not the refusal");
-            Assert.That(_session.Preview, Is.SameAs(powered),
-                "the route on screen is unchanged");
-            Assert.That(_session.TakePreviewFailure(), Does.StartWith("powered route: "),
-                "the failure is recorded for the panel");
-        }
-
-        /// <summary>
-        /// A refused powered retime must not publish over a row selected while it
-        /// was building. The gate is in the worker's completion, where the
-        /// request's family is known: selecting another row does not bump the
-        /// retime generation, so an apply-time check alone would see the new
-        /// selection's coast family and publish the refusal.
-        /// </summary>
-        [Test]
-        public void APoweredRetimeRefusalDoesNotPublishOverANewSelection()
-        {
-            _session.Plot("mars", _epoch);
-            Assert.That(_session.SelectRoute(RouteKind.Powered), Is.True);
-            WaitForPublishedPreview();
-            TrajectoryPlan fastest = Route(RouteKind.Fastest).Plan;
-
-            Assert.That(_session.RequestPreviewDuration(
-                6.7 * JulianDate.SecondsPerDay), Is.True);
-            WaitUntil(() => _session.IsRetimeBuilding, "the retime never started");
-
-            Assert.That(_session.SelectRoute(RouteKind.Fastest), Is.True);
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Fastest));
-            Assert.That(_session.Preview, Is.SameAs(fastest));
-
-            WaitUntil(() => !_session.IsRetimeBuilding, "the retime never finished");
-
-            Assert.That(_session.TryApplyCompletedRetime(out _), Is.False,
-                "a refused powered retime never publishes over the new selection");
-            Assert.That(_session.Preview, Is.SameAs(fastest),
-                "the fastest plan is still on screen");
-            Assert.That(_session.TakeRetimeFailure(), Does.StartWith("powered route: "));
-        }
-
-        /// <summary>
-        /// The plot builds the speed row it already solved and no cheapest
-        /// plan: the background work a plot leaves behind is the fastest row's
-        /// prefetched neighbours, which cost the plot nothing on the main
-        /// thread.
-        /// </summary>
-        [Test]
-        public void ThePlotBuildsNoCheapestPlan()
+        public void ThePlotBuildsNoDeparturePlan()
         {
             _session.Plot("mars", _epoch);
 
             Assert.That(_session.RouteBuilds, Is.Zero,
-                "a plot builds the fastest row only");
-            Assert.That(Route(RouteKind.Cheapest).IsBuilt, Is.False);
+                "a plot builds only the departure it publishes");
+            Assert.That(Route(RouteKind.Spiral).IsBuilt, Is.False);
 
             _session.PlotAsync("mars", _epoch + 0.25);
             WaitForPublishedPreview();
@@ -2504,9 +2336,8 @@ namespace TimeToExplore.Tests.EditMode
                 $"prefetch builds {_session.PrefetchBuilds}");
 
             Assert.That(_session.RouteBuilds, Is.Zero,
-                "the plot's prefetch fills the fastest row's neighbours, " +
-                "not the cheapest trip");
-            Assert.That(Route(RouteKind.Cheapest).IsBuilt, Is.False);
+                "the plot's prefetch fills the published departure's neighbours");
+            Assert.That(Route(RouteKind.Spiral).IsBuilt, Is.False);
         }
 
         /// <summary>
@@ -2550,106 +2381,12 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         /// <summary>
-        /// The prefetch is armed from the selected row: it queues the
-        /// neighbours around that row's own trip, with that row's candidate
-        /// geometry, and it never publishes or moves the handle.
-        /// </summary>
-        [Test]
-        public void ThePrefetchFollowsTheSelectedRouteAndNeverPublishes()
-        {
-            _session.PlotAsync("mars", _epoch);
-            WaitForPublishedPreview();
-            WaitForPrefetchIdle();
-
-            int builds = _session.PrefetchBuilds;
-            int routeBuilds = _session.RouteBuilds;
-
-            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
-            TrajectoryPlan cheapest = WaitForPublishedPreview();
-            WaitForPrefetchIdle();
-
-            double step = (_session.PreviewMaximumSeconds - _session.PreviewMinimumSeconds)
-                          / (SolarSystemHud.TimeSliderSteps - 1);
-            double neighbour = _session.PreviewMaximumSeconds - step;
-
-            TestContext.WriteLine($"prefetch after the cheapest route: " +
-                $"{_session.PrefetchBuilds - builds} neighbours, " +
-                $"{_session.RouteBuilds - routeBuilds} route build");
-
-            Assert.That(_session.RouteBuilds, Is.EqualTo(routeBuilds + 1));
-            Assert.That(_session.PrefetchBuilds, Is.GreaterThan(builds),
-                "the prefetch re-arms around the selected route's trip");
-            Assert.That(_session.HasCachedPlanAt(neighbour), Is.True,
-                "the neighbour below the slow end is filled");
-            Assert.That(_session.Preview, Is.SameAs(cheapest),
-                "a prefetch never publishes");
-            Assert.That(_session.TryApplyCompletedRetime(out _), Is.False);
-            Assert.That(_session.PreviewDurationSeconds,
-                Is.EqualTo(cheapest.FlightTimeSeconds));
-        }
-
-        /// <summary>
-        /// A cheapest selection that arrives while the fastest row's prefetch is
-        /// building is the newest ask: it publishes the cheapest plan, and the
-        /// prefetch — which has no publisher — cannot overtake it.
-        /// </summary>
-        [Test]
-        public void ACheapestSelectionDuringAFastestPrefetchPublishesTheCheapest()
-        {
-            _session.PlotAsync("mars", _epoch);
-            WaitForPublishedPreview();
-            WaitUntil(() => _session.IsPrefetchBuilding,
-                "the plot's prefetch never started");
-
-            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
-            Assert.That(_session.IsRoutePending, Is.True);
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Cheapest));
-
-            TrajectoryPlan published = WaitForPublishedPreview();
-
-            Assert.That(published.FlightTimeSeconds,
-                Is.EqualTo(_session.PreviewMaximumSeconds).Within(1e-3),
-                "the selection publishes over the prefetch, which publishes nothing");
-            Assert.That(_session.Preview, Is.SameAs(published));
-        }
-
-        /// <summary>
-        /// A fastest selection that arrives while the cheapest plan is building
-        /// publishes the fastest row at once and supersedes the cheaper build:
-        /// the generation and the candidate both have to match before a build
-        /// may publish.
-        /// </summary>
-        [Test]
-        public void AFastestSelectionDuringACheapestBuildPublishesTheFastest()
-        {
-            _session.Plot("mars", _epoch);
-            TrajectoryPlan fastest = Route(RouteKind.Fastest).Plan;
-
-            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.True);
-            WaitUntil(() => _session.IsRetimeBuilding,
-                "the cheapest build never started building");
-
-            Assert.That(_session.SelectRoute(RouteKind.Fastest), Is.True);
-
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Fastest));
-            Assert.That(_session.Preview, Is.SameAs(fastest),
-                "the fastest row publishes the plan it carries");
-            Assert.That(_session.IsRoutePending, Is.False,
-                "the cheaper build was superseded, not left dangling");
-
-            WaitUntil(() => !_session.IsRetimeBuilding,
-                "the superseded build never finished");
-
-            Assert.That(_session.TryApplyCompletedPreview(out _), Is.False,
-                "a superseded cheapest build must not publish over the selection");
-            Assert.That(_session.Preview, Is.SameAs(fastest));
-        }
-
-        /// <summary>
-        /// A refused fastest plan's next short-way window is a route row: it
-        /// carries the refusal class and the date, and it is never selectable
-        /// because its departure is in the future and that design is deferred.
-        /// Nothing on a refused route is built.
+        /// A refused plan's next short-way window is a route row: it carries the
+        /// refusal class and the date, and it is never selectable because its
+        /// departure is in the future and that design is deferred. Both departure
+        /// rows are unselectable on a refused route, and nothing is built. The
+        /// refused gold row is a no-op under Auto, so its click returns true
+        /// without starting a build.
         /// </summary>
         [Test]
         public void TheNextWindowRouteIsShownAndNeverSelected()
@@ -2669,30 +2406,27 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(next.IsSelectable, Is.False);
             Assert.That(next.IsBuilt, Is.False);
 
-            Assert.That(Route(RouteKind.Fastest).IsSelectable, Is.False,
-                "a refused fastest row cannot be selected");
-            Assert.That(Route(RouteKind.Cheapest).IsSelectable, Is.False,
-                "a route with no window has no cheap trip to offer");
-            Assert.That(Route(RouteKind.Powered), Is.Null,
-                "a refused route has no crossing to power across");
-            Assert.That(Route(RouteKind.Sprint), Is.Null,
-                "a refused route has no crossing to sprint across");
+            Assert.That(Route(RouteKind.Ballistic).IsSelectable, Is.False,
+                "a refused departure row cannot be selected");
+            Assert.That(Route(RouteKind.Spiral).IsSelectable, Is.False,
+                "the other departure is refused with it");
+            Assert.That(Route(RouteKind.Ballistic).Plan, Is.SameAs(refused),
+                "the row carries the refused plan and its class");
             Assert.That(_session.RouteOptions.Count, Is.EqualTo(3),
-                "fastest, cheapest and the next window");
+                "ballistic, spiral and the next window");
             Assert.That(_session.RouteOptions[2].Kind,
                 Is.EqualTo(RouteKind.NextWindow));
 
             int builds = _session.RouteBuilds;
 
             Assert.That(_session.SelectRoute(RouteKind.NextWindow), Is.False);
-            Assert.That(_session.SelectRoute(RouteKind.Sprint), Is.False);
-            Assert.That(_session.SelectRoute(RouteKind.Powered), Is.False);
-            Assert.That(_session.SelectRoute(RouteKind.Cheapest), Is.False);
-            Assert.That(_session.SelectRoute(RouteKind.Fastest), Is.False);
+            Assert.That(_session.SelectRoute(RouteKind.Spiral), Is.False);
+            Assert.That(_session.SelectRoute(RouteKind.Ballistic), Is.True,
+                "the refused gold row is a no-op under Auto, not a build");
             Assert.That(_session.RouteBuilds, Is.EqualTo(builds),
                 "nothing on a refused route is built");
             Assert.That(_session.IsRoutePending, Is.False);
-            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Fastest));
+            Assert.That(_session.SelectedRoute, Is.EqualTo(RouteKind.Ballistic));
         }
 
         /// <summary>The benchmark's Venus departure: the conic parking orbit's

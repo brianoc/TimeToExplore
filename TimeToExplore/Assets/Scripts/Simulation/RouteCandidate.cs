@@ -2,30 +2,24 @@ using System;
 
 namespace TimeToExplore.Simulation
 {
-    /// <summary>Which of the route list's rows a plan belongs to. The list is
-    /// fastest, cheapest, powered, sprint, next window; the accelerating second
-    /// burn is a variant of a build, not a row.</summary>
+    /// <summary>Which departure the route list offers at the plotted trip time.
+    /// The list is **ballistic**, **spiral** and **next window**: the first two
+    /// are the departure choice, and the arrival style, burn level and trip
+    /// time stay on the controls. Selecting a departure row forces that model
+    /// at the trip time on screen; a later click on the selected row clears the
+    /// force and returns to <see cref="DepartureModel.Auto"/>.</summary>
     public enum RouteKind
     {
-        /// <summary>The planner's <see cref="TripPlanner.PlanFastest"/>
-        /// result: the nav computer's minimum trip time.</summary>
-        Fastest,
+        /// <summary>The break and the escape conic: the planner's
+        /// <see cref="DepartureModel.Ballistic"/> departure. On a body the
+        /// drive cannot lift, it refuses with <see cref="CoastRefusal.Thrust"/>
+        /// and is not replaced by the spiral.</summary>
+        Ballistic,
 
-        /// <summary>The lowest delta-v trip in the measured window: a certified
-        /// plan at the window's slow end. Built on selection, never by the
-        /// plot.</summary>
-        Cheapest,
-
-        /// <summary>The brachistochrone with a coast at the current default
-        /// plan's trip time: accelerate along the line of sight, coast, brake,
-        /// then the existing capture. Built on selection, never by the
-        /// plot.</summary>
-        Powered,
-
-        /// <summary>The nav minimum: the full-blast zero-coast crossing where one
-        /// wins, or the coast floor where none beats it. Built on selection, never
-        /// by the plot.</summary>
-        Sprint,
+        /// <summary>The prograde spiral out of the well: the planner's
+        /// <see cref="DepartureModel.Spiral"/> departure. It is offered at every
+        /// plotted crossing, whether or not the break could lift the ship.</summary>
+        Spiral,
 
         /// <summary>The date the short-way geometry returns. Display only: a
         /// future departure is deferred, so this row is never selected or
@@ -33,11 +27,12 @@ namespace TimeToExplore.Simulation
         NextWindow
     }
 
-    /// <summary>Which physical family a route row belongs to. The family is part
-    /// of the candidate's cache geometry, so a coast plan and a powered plan at
-    /// the same duration are never read as each other. <see cref="Sprint"/> is
-    /// the minimum-time member of the powered family: one plan per geometry, not
-    /// one per duration.</summary>
+    /// <summary>Which physical family a candidate's cache geometry belongs to.
+    /// The family is part of the candidate's cache geometry, so a coast plan and
+    /// a powered plan at the same duration are never read as each other. Both
+    /// departure rows are <see cref="Coast"/>; the powered and sprint values
+    /// remain the measurement builders' family slots and no row selects them
+    /// ([the powered route](/simulation/powered-route.md)).</summary>
     public enum RouteFamily
     {
         /// <summary>The burn–coast–burn profile the planner has always
@@ -69,7 +64,7 @@ namespace TimeToExplore.Simulation
     }
 
     /// <summary>
-    /// One route a plot can offer: which row it is, the departure it is dated
+    /// One row a plot can offer: which departure it is, the trip it is dated
     /// at, the coast branch, the second-burn sense and the family that built it.
     /// The candidate is the cache's geometry: a window, a plan or a pin seed
     /// built for one candidate is never read by another, even when the
@@ -107,25 +102,24 @@ namespace TimeToExplore.Simulation
         /// not another row.</summary>
         public SecondBurnSense SecondBurn { get; }
 
-        /// <summary>Which physical family built the candidate. The powered and
-        /// sprint rows are <see cref="RouteFamily.Powered"/> and
-        /// <see cref="RouteFamily.Sprint"/>; every other row is the coast.</summary>
+        /// <summary>Which physical family built the candidate. Both departure
+        /// rows are <see cref="RouteFamily.Coast"/>; the powered and sprint
+        /// values remain the measurement builders' slots, and no row selects
+        /// them.</summary>
         public RouteFamily Family { get; }
 
         /// <summary>The candidate's cache geometry: the branch, the second-burn
         /// sense and the family, without the row's kind or date.</summary>
         internal RouteGeometry Geometry => new RouteGeometry(Branch, SecondBurn, Family);
 
-        /// <summary>The row's label. The five are fixed words, so a caller that
+        /// <summary>The row's label. The three are fixed words, so a caller that
         /// only holds a <see cref="RouteKind"/> can name it.</summary>
         public static string LabelFor(RouteKind kind)
         {
             switch (kind)
             {
-                case RouteKind.Fastest: return "Fastest";
-                case RouteKind.Cheapest: return "Cheapest";
-                case RouteKind.Powered: return "Powered";
-                case RouteKind.Sprint: return "Sprint";
+                case RouteKind.Ballistic: return "Ballistic";
+                case RouteKind.Spiral: return "Spiral";
                 case RouteKind.NextWindow: return "Next window";
                 default: return kind.ToString();
             }
@@ -160,13 +154,13 @@ namespace TimeToExplore.Simulation
     }
 
     /// <summary>
-    /// One row of the route list, as the HUD reads it. The row exists whether
-    /// or not its plan does: the cheapest, powered and sprint rows are on the
-    /// list from the plot but carry no plan until the player selects one, and
-    /// the next-window row carries the date and the refusal that produced it
-    /// and is never selectable. <see cref="Plan"/> is the route's own plan at
-    /// the duration that defines it — the fastest row's is the window's
-    /// <see cref="TripPlanner.PlanFastest"/> plan, not the plotted start trip.
+    /// One row of the route list, as the HUD reads it. The row is a departure
+    /// choice at the plotted trip time, not a plan: the ballistic and spiral
+    /// rows exist from the plot, the row the published plan flew carries that
+    /// plan, and the other departure is unbuilt until it is selected. The
+    /// next-window row carries the date and the refusal that produced it and is
+    /// never selectable. <see cref="Plan"/> is the route's own plan, so the
+    /// selected row's numbers and the drawn route always agree.
     /// </summary>
     public sealed class RouteOption
     {
@@ -187,8 +181,8 @@ namespace TimeToExplore.Simulation
         public string Label => Candidate.Label;
 
         /// <summary>The route's plan, or null while it has not been built. The
-        /// cheapest, powered and sprint rows are unbuilt until the player
-        /// selects one.</summary>
+        /// departure the published plan flew carries it; the other departure is
+        /// unbuilt until the player selects it.</summary>
         public TrajectoryPlan Plan { get; internal set; }
 
         /// <summary>Fill the row's plan once a build delivers it. The session
@@ -197,17 +191,18 @@ namespace TimeToExplore.Simulation
 
         public bool IsBuilt => Plan != null;
 
-        /// <summary>True when selecting the row can publish a plan. The fastest,
-        /// cheapest, powered and sprint rows are selectable on a route that
-        /// plotted; the next-window row never is, because its departure is in
-        /// the future and that design is deferred.</summary>
+        /// <summary>True when selecting the row can publish a plan. Both
+        /// departures are selectable on a route that plotted; the next-window
+        /// row never is, because its departure is in the future and that design
+        /// is deferred.</summary>
         public bool IsSelectable { get; }
 
-        /// <summary>The refusal class the row reports. The fastest row carries
-        /// its own build's class, the next-window row the class of the refused
-        /// fastest plan it waits on (or <see cref="CoastRefusal.None"/> when
-        /// there is no window), and an unbuilt cheapest, powered or sprint row
-        /// <see cref="CoastRefusal.None"/>.</summary>
+        /// <summary>The refusal class the list gave the row when it was built.
+        /// A forced build that refused replaces the row's plan and carries its
+        /// own class **on that plan**, which is what the row reports; the
+        /// next-window row carries the class of the refused plan it waits on, or
+        /// <see cref="CoastRefusal.None"/> when there is no window. An unbuilt
+        /// departure row is <see cref="CoastRefusal.None"/>.</summary>
         public CoastRefusal Refusal { get; }
 
         /// <summary>The date the next short-way window arrives, or <c>NaN</c>

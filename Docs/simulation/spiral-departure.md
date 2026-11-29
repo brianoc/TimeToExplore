@@ -100,27 +100,51 @@ time left after the chain.
 
 # Selection
 
-The spiral is tried **only after the ballistic climb refuses for want of
-thrust**, and only when all of these hold:
+The departure is a **choice**, not only a fallback. `TripPlanner.DepartureModel`
+has three states, and the route list's two departure rows force the explicit
+ones ([ADR-032](/decisions/adr-032-departure-choice.md)):
 
-* the refusal is the over-thrust case, not a time budget: the break solve did
-  not cross the drive at any duration, and a longer break would not cross
-  either;
-* the drive is weaker than the local gravity at the ship's parking radius,
-  `GM / r² > a` — the measured condition that makes the break impossible.
+* **Auto** is the shipped rule and the default. The spiral is tried **only after
+  the ballistic climb refuses for want of thrust**, and only when
+  `GM / r² > a` — the measured condition that makes the break impossible. Every
+  body the break can lift keeps the shipped departure unchanged; a station
+  departure keeps the break because its hold orbit sits in a weak field.
+* **Ballistic** never builds the spiral. The break's `Thrust` refusal stands, so
+  a body the drive cannot lift reports that refusal instead of changing the
+  departure.
+* **Spiral** tries the spiral **first at every body**, whether or not the break
+  could lift the ship. It bypasses the `GM / r² > a` test and does **not** fall
+  back to the break: a spiral that cannot be built returns its own reason. The
+  forced block is skipped when the departure-split search ranks candidates, so
+  the split keeps its ballistic-then-spiral rule.
 
 There is **no level gate**. The spiral runs at the plan's level, 0.3 g included.
-Every body the break can lift keeps the shipped departure unchanged; a station
-departure keeps the break because its hold orbit sits in a weak field. At
-**0.3 g** the criterion reaches more than Jupiter: the Venus, Saturn, Uranus and
-Neptune wells whose breaks cannot hold 2.94 m/s² now take the spiral, so their
-0.3 g matrix cells are re-baselined while their 1 g plans keep the ballistic
-break. The 0.3 g and 1 g levels are different questions; the no-gate decision
-answers both at the level the plan is built at.
+At Auto's 0.3 g the criterion reaches more than Jupiter: the Venus, Saturn,
+Uranus and Neptune wells whose breaks cannot hold 2.94 m/s² take the spiral, so
+their 0.3 g matrix cells are re-baselined while their 1 g plans keep the
+ballistic break. The 0.3 g and 1 g levels are different questions; the no-gate
+decision answers both at the level the plan is built at.
 
-The ballistic path stays in place beside it. The refusal it returns is unchanged,
-and `UseSpiralDeparture` is the test seam that switches the second model off to
-measure it.
+A forced spiral is a real departure where the break also works — Mars at 0.3 g
+from the conic parking radius, or Gateway, builds a plan with a `Climb` arc and
+replaces the break. Measured at the epoch, the break's own minimum for
+`Mars → Earth` at 0.3 g is **6.58733 d** and the forced spiral's is
+**6.21264 d**; `Gateway → Mars` at 0.3 g is **6.66965 d** on the break and
+**6.19739 d** on the spiral. At the break's trip time the forced spiral keeps
+that time and flies the climb instead.
+
+A forced spiral that cannot fit the time left after the chain refuses with the
+spiral's own text, such as `the spiral departure needs 0.67208 d at the
+2.942 m/s² level`, with `CoastRefusal.TimeBudget`. The route list keeps the
+previous plan on screen, puts the refused plan and its class on the spiral row,
+returns the highlight to the departure that is still drawn, and reverts the
+model to the one that built that plan. A forced departure is a per-preview
+override: a fresh plot resets the model to `Auto`, while a rebuild or a retime
+keeps it.
+
+The ballistic path stays in place beside it. `UseSpiralDeparture` is the test
+seam that switches the spiral off to measure the ballistic refusal, and the
+route list's ballistic row forces the same thing through `DepartureModel`.
 
 # Where the split fits
 
@@ -144,8 +168,9 @@ spiral for one `v∞` is never read for another.
   deterministic and cheap to solve, which is the trade.
 * **One level, one burn.** A level change or a coast inside the well is not
   represented.
-* **Refusal-gated.** It never runs on a successful ballistic build, so a plan
-  the break already lifts cannot move.
+* **Refusal-gated under Auto.** Auto never runs the spiral on a successful
+  ballistic build, so a plan the break already lifts cannot move; the forced
+  `Spiral` model is the deliberate exception.
 
 The old burn-to-ceiling climb is the historical record in [the powered
 climb](/simulation/powered-climb.md). The measurement and the matrix are in

@@ -275,6 +275,13 @@ namespace TimeToExplore.Simulation
             return null;
         }
 
+        /// <summary>True when a <see cref="FlightPhase.Climb"/> arc carries the
+        /// departure: the prograde spiral replaced the break and the escape
+        /// conic. The route list reads it to tell which departure a plan flew,
+        /// so the selected row is the departure on screen.</summary>
+        public bool UsesSpiralDeparture =>
+            ArcForPhase(FlightPhase.Climb) != null;
+
         public FlightPhase PhaseAt(double julianDate) => ArcAt(julianDate).Phase;
 
         public bool IsComplete(double julianDate) => julianDate >= ArrivalJulianDate;

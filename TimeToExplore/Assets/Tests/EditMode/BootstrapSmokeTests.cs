@@ -543,31 +543,35 @@ namespace TimeToExplore.Tests.EditMode
 
             Assert.That(hud.RouteListVisible, Is.True,
                 "the plotted details panel carries the route list");
-            Assert.That(hud.RouteRowCount, Is.GreaterThanOrEqualTo(2));
+            Assert.That(hud.RouteRowCount, Is.EqualTo(3),
+                "ballistic, spiral and the next window");
 
-            Button cheapest = ButtonNamed(hud, "RouteRow1");
-            Assert.That(cheapest.interactable, Is.True);
-            cheapest.onClick.Invoke();
+            double plotted = _bootstrap.Flight.Preview.FlightTimeSeconds;
+            Button spiral = ButtonNamed(hud, "RouteRow1");
+            Assert.That(spiral.interactable, Is.True);
+            spiral.onClick.Invoke();
             InvokeHud("Update");
 
-            Assert.That(_bootstrap.Flight.SelectedRoute, Is.EqualTo(RouteKind.Cheapest));
+            Assert.That(_bootstrap.Flight.SelectedRoute, Is.EqualTo(RouteKind.Spiral));
 
             var watch = System.Diagnostics.Stopwatch.StartNew();
             while (_bootstrap.Flight.IsRoutePending)
             {
                 _bootstrap.ApplyPreviewIfReady();
                 if (watch.Elapsed.TotalSeconds > 20.0)
-                    Assert.Fail("the cheapest route was never published");
+                    Assert.Fail("the spiral departure was never published");
                 System.Threading.Thread.Sleep(1);
             }
 
             InvokeHud("Update");
             TrajectoryPlan selected = _bootstrap.Flight.Preview;
             Assert.That(selected, Is.Not.Null);
+            Assert.That(selected.UsesSpiralDeparture, Is.True);
             Assert.That(selected.FlightTimeSeconds,
-                Is.EqualTo(_bootstrap.Flight.PreviewMaximumSeconds).Within(1e-3));
+                Is.EqualTo(plotted).Within(1.0),
+                "the forced departure keeps the trip time the plot opened at");
             Assert.That(_bootstrap.Trajectory.Plan, Is.SameAs(selected),
-                "the frame pump drew the selected route");
+                "the frame pump drew the selected departure");
 
             for (int frame = 0; frame < 4; frame++)
             {

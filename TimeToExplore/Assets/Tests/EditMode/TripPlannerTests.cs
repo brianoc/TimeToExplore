@@ -390,91 +390,172 @@ namespace TimeToExplore.Tests.EditMode
         }
 
         /// <summary>
-        /// The powered row is a comparison at the trip time already on screen, so
-        /// it sits between the cheapest row and the next window on any feasible
-        /// planet crossing. It arrives unbuilt and selectable: the plot pays
-        /// nothing, and the build is a selection's job. Measured at the epoch
-        /// from Jupiter at 0.3 g to Earth.
+        /// Auto keeps the shipped rule where the break can lift the ship:
+        /// Mars at 0.3 g from the conic parking radius is ballistic. The forced
+        /// ballistic model is the same plan, and the forced spiral replaces the
+        /// break with the prograde climb.
         /// </summary>
         [Test]
-        public void TheRouteListOffersThePoweredRowOnAFeasibleCrossing()
+        public void AutoKeepsTheBallisticBreakWhereItLifts()
         {
             _planner.BurnLevelG = 0.3;
-            TrajectoryPlan fastest = _planner.PlanFastest(
-                PlanetDeparture("jupiter"), "earth");
-            Assert.That(fastest.IsFeasible, Is.True, fastest.InfeasibleReason);
+            ShipState mars = PlanetDeparture("mars");
 
-            IReadOnlyList<RouteOption> options = _planner.RouteOptions(fastest, fastest);
+            _planner.DepartureModel = DepartureModel.Auto;
+            TrajectoryPlan auto = _planner.PlanFastest(mars, "earth");
+            Assert.That(auto.IsFeasible, Is.True, auto.InfeasibleReason);
+            Assert.That(auto.UsesSpiralDeparture, Is.False,
+                "Mars at 0.3 g is lifted by the break");
 
-            Assert.That(options.Count, Is.EqualTo(5),
-                "fastest, cheapest, powered, sprint, next window");
-            Assert.That(options[0].Kind, Is.EqualTo(RouteKind.Fastest));
-            Assert.That(options[1].Kind, Is.EqualTo(RouteKind.Cheapest));
-            Assert.That(options[2].Kind, Is.EqualTo(RouteKind.Powered));
-            Assert.That(options[3].Kind, Is.EqualTo(RouteKind.Sprint));
-            Assert.That(options[4].Kind, Is.EqualTo(RouteKind.NextWindow));
+            _planner.DepartureModel = DepartureModel.Ballistic;
+            TrajectoryPlan ballistic = _planner.PlanFastest(mars, "earth");
+            Assert.That(ballistic.IsFeasible, Is.True, ballistic.InfeasibleReason);
+            Assert.That(ballistic.UsesSpiralDeparture, Is.False);
+            Assert.That(ballistic.FlightTimeSeconds,
+                Is.EqualTo(auto.FlightTimeSeconds).Within(1e-6),
+                "the explicit ballistic model is the Auto plan");
 
-            RouteOption powered = options[2];
-            Assert.That(powered.Label, Is.EqualTo("Powered"));
-            Assert.That(powered.IsBuilt, Is.False, "the plot builds no powered plan");
-            Assert.That(powered.IsSelectable, Is.True);
-            Assert.That(powered.Refusal, Is.EqualTo(CoastRefusal.None));
-            Assert.That(double.IsNaN(powered.NextWindowJulianDate), Is.True);
-            Assert.That(powered.Candidate.Family, Is.EqualTo(RouteFamily.Powered));
-            Assert.That(powered.Candidate.Geometry.Family,
-                Is.EqualTo(RouteFamily.Powered));
-            Assert.That(powered.Candidate.Geometry,
-                Is.Not.EqualTo(options[1].Candidate.Geometry),
-                "the powered family is not the coast family's cache slot");
+            _planner.DepartureModel = DepartureModel.Spiral;
+            TrajectoryPlan spiral = _planner.PlanAtDuration(mars, "earth",
+                auto.FlightTimeSeconds);
+            Assert.That(spiral.IsFeasible, Is.True, spiral.InfeasibleReason);
+            Assert.That(spiral.UsesSpiralDeparture, Is.True,
+                "a forced spiral flies even where the break could lift");
+            Assert.That(spiral.ArcForPhase(FlightPhase.Climb).IsFiniteBurn, Is.True);
+            Assert.That(spiral.ArcForPhase(FlightPhase.Departure), Is.Null,
+                "the spiral replaces the break");
+            Assert.That(spiral.FlightTimeSeconds,
+                Is.EqualTo(auto.FlightTimeSeconds).Within(1.0),
+                "the forced departure keeps the requested trip time");
 
-            // The sprint sits beside the powered row on the same crossing and
-            // is likewise unbuilt and selectable: its time is an output, so the
-            // plot cannot know it without building the row.
-            RouteOption sprint = options[3];
-            Assert.That(sprint.Label, Is.EqualTo("Sprint"));
-            Assert.That(sprint.IsBuilt, Is.False, "the plot builds no sprint plan");
-            Assert.That(sprint.IsSelectable, Is.True);
-            Assert.That(sprint.Refusal, Is.EqualTo(CoastRefusal.None));
-            Assert.That(double.IsNaN(sprint.NextWindowJulianDate), Is.True);
-            Assert.That(sprint.Candidate.Family, Is.EqualTo(RouteFamily.Sprint));
-            Assert.That(sprint.Candidate.Geometry,
-                Is.Not.EqualTo(powered.Candidate.Geometry),
-                "the sprint family is not the powered family's cache slot");
+            TestContext.WriteLine($"mars auto {auto.FlightTimeDays:F5} d, " +
+                $"spiral {spiral.FlightTimeDays:F5} d, " +
+                $"{spiral.DeltaVMps / 1000.0:F1} km/s");
         }
 
         /// <summary>
-        /// No crossing, no powered or sprint row: a station is a point target
-        /// with no capture chain, and a refused route has no time to power
-        /// across. Both lists keep three rows and put the next window last.
+        /// Auto takes the spiral where the drive cannot hold the ship up, and the
+        /// forced spiral matches it. The ballistic model never builds the
+        /// spiral, so its refusal is the drive's own <c>Thrust</c> class.
+        /// Measured at the epoch from Jupiter at 0.3 g to Earth.
         /// </summary>
         [Test]
-        public void AStationOrARefusedRouteHasNoPoweredRow()
+        public void AutoTakesTheSpiralWhereTheBreakCannotLift()
+        {
+            _planner.BurnLevelG = 0.3;
+            ShipState jupiter = PlanetDeparture("jupiter");
+
+            _planner.DepartureModel = DepartureModel.Auto;
+            TrajectoryPlan auto = _planner.PlanFastest(jupiter, "earth");
+            Assert.That(auto.IsFeasible, Is.True, auto.InfeasibleReason);
+            Assert.That(auto.UsesSpiralDeparture, Is.True);
+
+            _planner.DepartureModel = DepartureModel.Spiral;
+            TrajectoryPlan spiral = _planner.PlanFastest(jupiter, "earth");
+            Assert.That(spiral.IsFeasible, Is.True, spiral.InfeasibleReason);
+            Assert.That(spiral.UsesSpiralDeparture, Is.True);
+            Assert.That(spiral.FlightTimeSeconds,
+                Is.EqualTo(auto.FlightTimeSeconds).Within(1e-6),
+                "the forced spiral is the Auto plan at Jupiter");
+            Assert.That(spiral.DeltaVMps, Is.EqualTo(auto.DeltaVMps).Within(1.0));
+
+            _planner.DepartureModel = DepartureModel.Ballistic;
+            TrajectoryPlan refused = _planner.PlanFastest(jupiter, "earth");
+            Assert.That(refused.IsFeasible, Is.False,
+                "the ballistic model cannot lift out of Jupiter at 0.3 g");
+            Assert.That(refused.Refusal, Is.EqualTo(CoastRefusal.Thrust));
+            Assert.That(refused.InfeasibleReason, Does.Contain("break"));
+            Assert.That(refused.UsesSpiralDeparture, Is.False);
+        }
+
+        /// <summary>
+        /// A forced spiral that cannot fit the trip time reports the spiral's
+        /// own refusal. It does not fall back to the break, even where the
+        /// break could lift the ship.
+        /// </summary>
+        [Test]
+        public void ASpiralDepartureThatRefusesReportsItsReason()
+        {
+            _planner.BurnLevelG = 0.3;
+            _planner.DepartureModel = DepartureModel.Spiral;
+            ShipState ship = FlightFixture.ShipAt(_model, "gateway");
+
+            TrajectoryPlan refused = _planner.PlanAtDuration(ship, "mars",
+                1.0 * JulianDate.SecondsPerDay);
+
+            Assert.That(refused.IsFeasible, Is.False);
+            Assert.That(refused.Refusal, Is.EqualTo(CoastRefusal.TimeBudget));
+            Assert.That(refused.InfeasibleReason,
+                Does.Contain("spiral departure"),
+                "the refusal names the forced departure, not the break");
+        }
+
+        /// <summary>
+        /// The route list is the departure choice: ballistic, spiral and the
+        /// display-only next window. The row the published plan flew carries it;
+        /// the other departure is offered unbuilt and selectable. Measured at
+        /// the epoch from Mars at 0.3 g to Earth.
+        /// </summary>
+        [Test]
+        public void TheRouteListOffersTheTwoDeparturesAndTheNextWindow()
+        {
+            _planner.BurnLevelG = 0.3;
+            TrajectoryPlan fastest = _planner.PlanFastest(
+                PlanetDeparture("mars"), "earth");
+            Assert.That(fastest.UsesSpiralDeparture, Is.False);
+
+            IReadOnlyList<RouteOption> options = _planner.RouteOptions(fastest, fastest);
+
+            Assert.That(options.Count, Is.EqualTo(3));
+            Assert.That(options[0].Kind, Is.EqualTo(RouteKind.Ballistic));
+            Assert.That(options[1].Kind, Is.EqualTo(RouteKind.Spiral));
+            Assert.That(options[2].Kind, Is.EqualTo(RouteKind.NextWindow));
+            Assert.That(options[0].Label, Is.EqualTo("Ballistic"));
+            Assert.That(options[1].Label, Is.EqualTo("Spiral"));
+            Assert.That(options[2].Label, Is.EqualTo("Next window"));
+
+            Assert.That(options[0].Plan, Is.SameAs(fastest),
+                "the ballistic plan sits on the ballistic row");
+            Assert.That(options[0].IsSelectable, Is.True);
+            Assert.That(options[1].IsBuilt, Is.False,
+                "the spiral is offered unbuilt");
+            Assert.That(options[1].IsSelectable, Is.True);
+            Assert.That(options[1].Refusal, Is.EqualTo(CoastRefusal.None));
+            Assert.That(options[2].IsSelectable, Is.False);
+            Assert.That(double.IsNaN(options[2].NextWindowJulianDate), Is.True);
+            Assert.That(options[0].Candidate.Family, Is.EqualTo(RouteFamily.Coast));
+            Assert.That(options[1].Candidate.Family, Is.EqualTo(RouteFamily.Coast));
+        }
+
+        /// <summary>
+        /// A refused plan keeps the three rows. The row that flew the refused
+        /// plan carries it and its class, both departure rows are unselectable,
+        /// and the next-window row carries the date the geometry returns.
+        /// </summary>
+        [Test]
+        public void ARefusedPlanKeepsThreeRowsAndNamesTheWindow()
         {
             ShipState gateway = FlightFixture.ShipAt(_model, "gateway");
-
-            TrajectoryPlan station = _planner.PlanFastest(gateway, "ares_junction");
-            Assert.That(station.IsFeasible, Is.True, station.InfeasibleReason);
-            IReadOnlyList<RouteOption> stationRows =
-                _planner.RouteOptions(station, station);
-            Assert.That(stationRows.Count, Is.EqualTo(3));
-            Assert.That(stationRows[2].Kind, Is.EqualTo(RouteKind.NextWindow));
-
-            TrajectoryPlan poweredStation = _planner.PlanPowered(gateway,
-                "ares_junction", 120.0 * JulianDate.SecondsPerDay);
-            Assert.That(poweredStation.IsFeasible, Is.False,
-                "a station has no capture chain to brake onto");
-            Assert.That(poweredStation.InfeasibleReason,
-                Does.Contain("capture chain"));
-
             TrajectoryPlan refused = _planner.PlanFastest(gateway, "saturn");
             Assert.That(refused.IsFeasible, Is.False);
-            IReadOnlyList<RouteOption> refusedRows =
-                _planner.RouteOptions(refused, refused);
-            Assert.That(refusedRows.Count, Is.EqualTo(3));
-            Assert.That(refusedRows[2].Kind, Is.EqualTo(RouteKind.NextWindow));
-            foreach (RouteOption option in refusedRows)
-                Assert.That(option.Kind, Is.Not.EqualTo(RouteKind.Sprint),
-                    "a refused route has no sprint row either");
+            Assert.That(refused.NextWindowKind,
+                Is.EqualTo(NextWindowKind.ShortWayGeometry));
+
+            IReadOnlyList<RouteOption> options = _planner.RouteOptions(refused, refused);
+
+            Assert.That(options.Count, Is.EqualTo(3));
+            Assert.That(options[0].Kind, Is.EqualTo(RouteKind.Ballistic));
+            Assert.That(options[0].Plan, Is.SameAs(refused),
+                "the refused plan sits on the row that built it");
+            Assert.That(options[0].Refusal, Is.EqualTo(refused.Refusal));
+            Assert.That(options[0].IsSelectable, Is.False);
+            Assert.That(options[1].IsBuilt, Is.False);
+            Assert.That(options[1].IsSelectable, Is.False);
+            Assert.That(options[2].Kind, Is.EqualTo(RouteKind.NextWindow));
+            Assert.That(options[2].NextWindowJulianDate,
+                Is.EqualTo(refused.NextWindowJulianDate));
+            Assert.That(options[2].Refusal, Is.EqualTo(CoastRefusal.ShortWayGeometry));
+            Assert.That(options[2].IsSelectable, Is.False);
         }
 
         [Test]

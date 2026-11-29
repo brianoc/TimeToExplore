@@ -796,9 +796,12 @@ climb is [The powered climb](/simulation/powered-climb.md).
 
 # The powered route (2026-11-29)
 
-The **powered route** is the brachistochrone with a coast, added as a fourth
-route row at the trip time the nav computer already shows. It is not a new
-default: `Plot` still publishes the fastest row's start trip. The profile
+> **The Powered and Sprint rows are gone.** [ADR-032](/decisions/adr-032-departure-choice.md)
+> replaced them with the departure choice, Ballistic / Spiral / Next window. The
+> builders below remain the measurement family; no route row selects them.
+
+The **powered route** is the brachistochrone with a coast, built at a fixed trip
+time. It is not a default. The profile
 accelerates at the plan's level along the **line of sight to the target's
 arrival position**, coasts at the peak, flips once, and brakes onto the capture
 chain. The build is the **short-coast seam** with its direction seed replaced by
@@ -808,12 +811,12 @@ capture where the brake starts clear of it. The seam solve still refines the
 attitude, because the coast has to meet the capture chain; that refinement is
 the first slice, not an optimal steering law.
 
-`RouteKind.Powered` and `RouteFamily.Powered` carry the row. The family is part
-of the candidate's cache geometry beside the coast branch and the second-burn
-sense, so a coast plan and a powered plan at the same duration never read each
-other. `TripPlanner.PlanPowered(ship, target, durationSeconds)` is the builder;
-a station is refused with a reason (it has no capture chain), and a seam that
-does not close returns its refusal rather than a fake plan.
+`RouteFamily.Powered` remains a family slot in a candidate's cache geometry
+beside the coast branch and the second-burn sense, so a coast plan and a powered
+plan at the same duration never read each other. No row carries it today.
+`TripPlanner.PlanPowered(ship, target, durationSeconds)` is the builder; a
+station is refused with a reason (it has no capture chain), and a seam that does
+not close returns its refusal rather than a fake plan.
 
 Measured at the epoch from Jupiter's conic parking orbit to **Earth at 0.3 g and
 52.76016 d**, the trip time a plot opens at (the default preview time):
@@ -841,28 +844,25 @@ Jupiter's published level is 0.3 g. Where the coast profile builds the same
 total, the refined seam lands on the same trajectory: Gateway → Mars at a fixed
 **8.55 d** is **723,079.7 m/s** on both rows, and at the plot's default
 **8.55319 d** both read **722,616.4 m/s**. The row is a comparison at the time on
-screen, and the sprint is where the family is meant to change the answer. A
-feasible rebuild of the powered row — an arrival-style or burn-level change —
-keeps the coast window the plot measured at the old level and style, so the
-slider's advertised range stays frozen at that window. The full model, its
-selection rules and its limits are in [the powered route](/simulation/powered-route.md);
-the decision is [ADR-031](/decisions/adr-031-spiral-and-powered-route.md).
+screen. The full model, its measured limits and the family's cache slots are in
+[the powered route](/simulation/powered-route.md); the decision is
+[ADR-031](/decisions/adr-031-spiral-and-powered-route.md), superseded in part by
+[ADR-032](/decisions/adr-032-departure-choice.md).
 
 ## The sprint (2026-11-29)
 
 The **sprint** is the powered route at its **minimum time**, which is the nav
 computer's minimum: the **full-blast zero-coast crossing** that `PlanFastest`
 searches, not the parabolic zero-coast crossing. `TripPlanner.PlanSprint` is
-that builder, so its time is an **output** and the row has no duration: the
-slider's duration is ignored and nothing is cached under one. On a route where
-no full-blast candidate beats the coast floor — Gateway → Uranus at 0.3 g —
-`PlanFastest` returns that floor, and the floor is the row's definition; the
-sprint then keeps its cruise coast.
+that builder, so its time is an **output** and it has no duration: the slider's
+duration is ignored and nothing is cached under one. On a route where no
+full-blast candidate beats the coast floor — Gateway → Uranus at 0.3 g —
+`PlanFastest` returns that floor, and the floor is the sprint's plan; it then
+keeps its cruise coast.
 
-It is the fifth route row, directly below Powered. The plot already solved its
-plan as the fastest row's floor, so selecting it publishes that plan and costs
-no build; the Fastest row keeps the start trip, eight slider steps above the
-floor, which is why the two rows differ.
+The **Sprint row is gone**; the builder remains the measurement family and the
+plan-level tests. The route list now offers the departures, not the minimum-time
+plan.
 
 Measured at the epoch from Jupiter's conic parking orbit to Earth at 0.3 g, the
 sprint is **24.67357 d / 2,872,478.5 m/s** in seven arcs: spiral 0.1534 d /

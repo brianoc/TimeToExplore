@@ -17,8 +17,8 @@ namespace TimeToExplore.Tests.PlayMode
     /// Evidence for the route list, not a gate. It opens Mars's details panel
     /// through the real HUD, plots the route, and writes
     /// <c>Screenshots/route-list.png</c> (or the directory in
-    /// <c>ROUTE_LIST_CAPTURE_DIR</c>) showing the fastest, cheapest, powered,
-    /// sprint, and next-window rows with the fastest one selected.
+    /// <c>ROUTE_LIST_CAPTURE_DIR</c>) showing the ballistic, spiral and
+    /// next-window rows with the ballistic departure selected.
     ///
     /// It carries only the <c>capture</c> category so the headless
     /// <c>tools/check.sh</c> run never starts it. Run it by hand without
@@ -77,10 +77,10 @@ namespace TimeToExplore.Tests.PlayMode
             yield return null;
 
             Assert.That(hud.RouteListVisible, Is.True, "the panel shows the route list");
-            Assert.That(hud.RouteRowCount, Is.EqualTo(5),
-                "fastest, cheapest, powered, sprint, and next window");
+            Assert.That(hud.RouteRowCount, Is.EqualTo(3),
+                "ballistic, spiral and next window");
             Assert.That(hud.RouteRowSelected(0), Is.True,
-                "the fastest row is selected after a plot");
+                "the ballistic departure is selected after a plot");
             Assert.That(SliderNamed(hud, "TimeSlider").gameObject.activeInHierarchy,
                 Is.True, "the trip-time control sits below the list");
 

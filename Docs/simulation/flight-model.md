@@ -244,6 +244,15 @@ so its delta-v is fixed at a level — 13.709 km/s here — while its duration
 scales inversely with the level. The break is a short 1,309-second burn at the
 commanded 2.9467 m/s², not a multi-day hover, and a faster trip pays a larger
 hyperbolic excess speed rather than a longer break.
+
+The departure is a **choice**, not only a fallback. The route list offers
+**Ballistic** and **Spiral** at the plotted trip time, and
+`TripPlanner.DepartureModel` defaults to `Auto`: the break first, and the
+prograde spiral only where the drive cannot hold the ship up. A forced ballistic
+departure at a body the drive cannot lift refuses with the drive's own class; a
+forced spiral replaces the break with the prograde climb even where the break
+works ([ADR-032](/decisions/adr-032-departure-choice.md),
+[the spiral departure](/simulation/spiral-departure.md)).
 The brake spends the handover the coast plan leaves as an impulse and ends at
 the arrival handover floor (6,033 km at Mars 0.3 g), so the capture
 chain is handed its entry state with no impulse and falls in for 13.6 minutes.

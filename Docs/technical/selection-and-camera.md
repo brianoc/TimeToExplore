@@ -124,17 +124,21 @@ route appears in the click's own frame. Selecting another body, `Esc`, or
 body's. The flight panel switches to the PREVIEW rows while a preview exists,
 and **Begin flight** replans from the current state before flying.
 
-A plotted route also grows a **route list** above the trip-time control:
-**Fastest**, **Cheapest**, **Powered**, **Sprint**, and **Next window** on a
-planet crossing (a refused route has neither Powered nor Sprint). Each row shows
-its flight time, delta-v, and departure/arrival dates; the selected row is gold
-and the next-window row is dim and disabled because its future departure is
-deferred. Clicking a row calls `SolarSystemBootstrap.SelectRoute`, which selects
-the session's row and redraws its plan; the fastest row publishes the plan it
-carries, the cheapest row builds the window's slow end on the worker, the
-powered row builds the accelerate/coast/decelerate crossing at the time already
-on screen, and the sprint publishes the window's nav minimum at once. A queued
-row shows **Building…** until it lands. Selecting a row never moves the camera.
+A plotted route also grows a **departure list** above the trip-time control:
+**Ballistic**, **Spiral**, and **Next window**. The heading is
+`DEPARTURE  ·  auto` while the shipped rule is in force and
+`DEPARTURE  ·  choose one` after a departure has been forced. The selected row
+is the departure the published plan flew and shows its flight time, delta-v and
+departure/arrival dates; the unselected departure reads **Select** with
+`the same trip, ballistic climb` or `spiral climb`; the next-window row is dim
+and disabled because its future departure is deferred. Clicking a departure
+calls `SolarSystemBootstrap.SelectRoute`, which forces that model at the trip
+time on screen and redraws the plan when the worker publishes it; a second click
+on the selected row clears the force back to `Auto`, and a fresh plot does the
+same, so the force does not outlive the preview. A queued row shows
+**Building…** until it lands, and a refused forced departure shows
+`Refused · <class>` while the previous plan stays drawn and the model reverts to
+the one that built it. Selecting a row never moves the camera.
 
 # The camera
 
@@ -310,7 +314,7 @@ second mapping.
 | Left click a body | Select it, warm its route plan in the background, and open the details screen (release inside the 4 px slop); nothing is drawn until Plot route |
 | Left click the same spot again | Cycle to the next body in the stack, in importance order, wrapping at the end |
 | **Plot route …** button | Adopt the warmed plan and draw it in the same frame, then ease the camera to the whole route; a warm-up still building is continued. A retimed or stale preview is replanned at the plot's start trip |
-| **Route list rows** | Select Fastest, Cheapest or Powered and publish that row's plan; the fastest row carries the plan the plot published, the cheapest builds the window's slow end, and the powered row builds the accelerate/coast/decelerate crossing at the time already on screen. Never moves the camera. The next-window row is display only |
+| **Departure rows** | Force Ballistic or Spiral at the trip time on screen and publish its plan when it lands; a second click on the selected row clears back to `Auto`. Never moves the camera. The next-window row is display only |
 | **Begin flight** button | Replan from the current state, fly it, and ease the camera to the chase pose |
 | `F` | Fly the camera to the selected body in one second: position and rotation, ending four radii above it |
 | **Jump (debug)** button, `J` | Three-second eased debug teleport of the ship to the selected body |
