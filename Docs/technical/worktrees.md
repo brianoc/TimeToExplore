@@ -63,7 +63,7 @@ requires.
 `tools/check.sh` needs no configuration in a worktree: it derives its root from
 its own path, so the Unity suite runs in `<worktree>/.cache/test-project` with a
 symlinked `Assets` and a private warm `Library`. The first run pays the import
-(about 30 s, ~1.7 GB); later runs are warm. `--fast` stays a few seconds.
+(about 30 s, ~1.7 GB); later runs are warm. `--fast` stays about a minute.
 
 Worktrees have separate `.run-lock`s, so runs no longer queue behind each
 other. They still share one machine: parallel Unity instances contend for CPU

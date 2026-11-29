@@ -1,10 +1,10 @@
 ---
 type: Architecture
 title: Planning performance
-description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, selected route rows, and the slider's prefetched neighbours), the per-candidate cache key, the warm-started pin, Begin flying the fresh preview, the planet-to-planet plot matrix, and the 112-row powered-route comparison table.
+description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, selected route rows, and the slider's prefetched neighbours), the per-candidate cache key, the warm-started pin, Begin flying the fresh preview, the planet-to-planet plot matrix, the 112-row powered-route comparison table, and the powered-seam probe on the refused short-way crossings.
 tags: [technical, performance, planning, navigation, async]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T10:06:13Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-29T12:40:00Z }
 ---
 
 # The problem
@@ -2454,3 +2454,80 @@ scope: the table reports them, and no code claims them.
 **37.00540 d / 2,004.9 km/s**. Both are certified full-field plans and the
 near-floor basin is a scatter; the **Editor's number ships**, and the .NET rows
 are the repeatable instrument's record.
+
+## The powered-seam probe (2026-11-29)
+
+The matrix refuses **16 of 56 cells** after the spiral landed: **11 on
+`ShortWayGeometry`** and **5 on `TimeBudget`**. The five `TimeBudget` cells are
+a departure-size fault — the spiral needs 167.56 d at Jupiter, 367.51 d at
+Saturn and 858.60 d at Uranus, more than the whole trip — and are a separate
+problem. The eleven short-way cells are the question this probe answers: can the
+**powered builder** claim them, since `PlanPowered` does not use a Lambert
+transfer at all?
+
+**The instrument.** `tools/dotnet-bench.sh --powered-seam` builds
+`TripPlanner.PlanPowered` on the eleven cells at **1, 1.5, 2, 2.5, 3, 4, 6, 8
+and 12×** the ideal zero-coast floor, `2 sqrt(D/a)`, at 0.3 g. A refused
+crossing has no default trip time, so the floor is the only duration available
+without inventing one. The probe is an instrument: it claims no cell and changes
+no production code.
+
+| Route | 1× | 1.5× | 2× | 2.5× | 3× | 4× | 6× | 8× | 12× |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Mercury → Saturn | — | — | — | — | — | — | — | — | — |
+| Mercury → Uranus | — | — | — | — | — | — | — | — | — |
+| Mercury → Neptune | — | — | — | — | — | — | — | — | — |
+| Venus → Saturn | — | — | — | — | — | — | — | — | — |
+| Venus → Neptune | — | — | — | — | — | — | — | — | — |
+| Earth → Saturn | — | **1,649,546** | **1,932,959** | **1,245,144** | — | — | — | — | — |
+| Earth → Neptune | — | — | — | — | — | — | — | — | — |
+| Mars → Saturn | — | **1,709,509** | **1,192,608** | — | — | — | — | — | — |
+| Mars → Uranus | — | — | — | — | — | — | — | — | — |
+| Mars → Neptune | — | — | — | — | — | — | — | — | — |
+| Jupiter → Neptune | — | — | — | — | — | — | — | — | — |
+
+A cell is the delta-v in m/s of the feasible powered build; `—` is a refusal.
+
+**Two of eleven close.** Earth → Saturn flies on **1.5–2.5×** (cheapest 1,245
+km/s at 2.5×) and Mars → Saturn on **1.5–2×** (cheapest 1,193 km/s at 2×), so
+if a refused crossing took the powered build the matrix would go from **40 plots
+to 42**, not to 51. Both bands are narrow and bounded on the upper side: the
+refusal changes to **`Approach`** at the next multiple — 3× for Earth → Saturn
+and 2.5× for Mars → Saturn — because the brake starts inside the target's
+handover ceiling (35,823,407 km against Saturn's 55,634,120 km at 3×). Longer
+trips arrive slower and need less braking distance, so the brake starts closer
+in.
+
+**The other nine fail at the seed, not at the seam.** Every build, at every
+multiple, returns `ShortWayGeometry` before the seam solve starts:
+`BuildShortCoast` asks `PlanBurnOnlyMovingTarget` for a burn-only seed, and the
+seed's brake does not close on the capture entry. The table is each cell's
+**closest** approach across the nine samples, with the multiple it came from:
+
+| Cell | Closest miss | At |
+|---|---:|---:|
+| Jupiter → Neptune | 1,450 m at 2.5 m/s | 2.5× |
+| Mars → Uranus | 2,913 m at 0.4 m/s | 1× |
+| Venus → Saturn | 3,410 m at 0.1 m/s | 4× |
+| Mars → Neptune | 19,329 m at 3.1 m/s | 12× |
+| Earth → Neptune | 23,135 m at 2.2 m/s | 12× |
+| Venus → Neptune | 47,034 m at 1.9 m/s | 8× |
+| Mercury → Saturn | 169,912 m at 4.5 m/s | 12× |
+| Mercury → Uranus | 513,293 m at 20.6 m/s | 1× |
+| Mercury → Neptune | 2,527,847 m at 150.8 m/s | 12× |
+
+The seed solve is iterative and the exact metres move by a fraction of a percent
+between runs; the JSON records each refused sample's seed sentence. The gate the
+seed must clear is **1 km and 1 m/s**, so **Mars → Uranus and Venus → Saturn**
+miss it only on position; Jupiter → Neptune and the rest also miss on velocity.
+The first attempt, with the departure split's forced `v∞`, diverges by
+10¹⁰–10¹² m; the fallback attempt converges to the numbers above.
+
+**What it settles.** The powered route is not a free claim on the short-way
+cells, and the wall is the **seed's convergence**, not the geometry, the trip
+budget or the seam. `PlanPowered` replaces the seed's ray and brake direction
+with the line of sight anyway; only its burn and brake durations are used. That
+makes a 1 km / 1 m/s closure on the seed stricter than the caller needs. A
+powered seed built to the accuracy the family actually uses — or a kinematic
+seed from the requested duration when the burn-only solve refuses — is the next
+thing to measure, and this probe is how to measure it.
