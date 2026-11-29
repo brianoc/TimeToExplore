@@ -3012,6 +3012,74 @@ namespace TimeToExplore.Simulation
                 : 0.0;
         }
 
+        /// <summary>
+        /// The worker's planner configuration, snapshotted on the requesting
+        /// thread. A background build copies this onto the worker's planner so
+        /// the request and the build agree on every tolerance and sample count.
+        /// Keeping the field list in one place means a new knob cannot be added
+        /// to one request and missed in another.
+        /// <para>
+        /// The arrival style, burn level and departure model are not here: each
+        /// request carries its own, because a rebuild can ask for a different
+        /// one from the session's. The diagnostics stay on the thread that
+        /// attached them, so neither is copied to the worker.
+        /// </para>
+        /// </summary>
+        internal readonly struct PlannerSettings
+        {
+            public PlannerSettings(TripPlanner planner)
+            {
+                if (planner == null) throw new ArgumentNullException(nameof(planner));
+
+                MaxAccelerationMps2 = planner.MaxAccelerationMps2;
+                ThrustMargin = planner.ThrustMargin;
+                EntrySpeedMps = planner.EntrySpeedMps;
+                ArcSamples = planner.ArcSamples;
+                MaxIterations = planner.MaxIterations;
+                ConvergenceTolerance = planner.ConvergenceTolerance;
+                ParkingPhaseOffsetRad = planner.ParkingPhaseOffsetRad;
+            }
+
+            /// <summary>Design acceleration the plan must stay inside.</summary>
+            public double MaxAccelerationMps2 { get; }
+
+            /// <summary>Fraction of the design acceleration the planner aims
+            /// for, so the executed trajectory keeps a little authority.</summary>
+            public double ThrustMargin { get; }
+
+            /// <summary>Inbound speed the capture chain enters with.</summary>
+            public double EntrySpeedMps { get; }
+
+            /// <summary>Points sampled per arc to measure thrust and
+            /// clearance.</summary>
+            public int ArcSamples { get; }
+
+            /// <summary>Cap on the moving-target refinement loop.</summary>
+            public int MaxIterations { get; }
+
+            /// <summary>Relative flight-time error that ends the loop.</summary>
+            public double ConvergenceTolerance { get; }
+
+            /// <summary>Rotates the arrival point around the target's
+            /// equator.</summary>
+            public double ParkingPhaseOffsetRad { get; }
+
+            /// <summary>Copy the snapshot onto a planner. The worker is its only
+            /// production caller; the tests use it to prove the mapping.</summary>
+            public void ApplyTo(TripPlanner planner)
+            {
+                if (planner == null) throw new ArgumentNullException(nameof(planner));
+
+                planner.MaxAccelerationMps2 = MaxAccelerationMps2;
+                planner.ThrustMargin = ThrustMargin;
+                planner.EntrySpeedMps = EntrySpeedMps;
+                planner.ArcSamples = ArcSamples;
+                planner.MaxIterations = MaxIterations;
+                planner.ConvergenceTolerance = ConvergenceTolerance;
+                planner.ParkingPhaseOffsetRad = ParkingPhaseOffsetRad;
+            }
+        }
+
         /// <summary>One background retime: the pinned departure, the target, the
         /// chosen duration, the session planner's configuration, and the
         /// generation that makes it latest-wins. Immutable apart from
@@ -3034,13 +3102,7 @@ namespace TimeToExplore.Simulation
                 MaximumSeconds = maximumSeconds;
                 Geometry = geometry;
                 DepartureModel = departureModel;
-                MaxAccelerationMps2 = settings.MaxAccelerationMps2;
-                ThrustMargin = settings.ThrustMargin;
-                EntrySpeedMps = settings.EntrySpeedMps;
-                ArcSamples = settings.ArcSamples;
-                MaxIterations = settings.MaxIterations;
-                ConvergenceTolerance = settings.ConvergenceTolerance;
-                ParkingPhaseOffsetRad = settings.ParkingPhaseOffsetRad;
+                Settings = new PlannerSettings(settings);
             }
 
             public ShipState Departure { get; }
@@ -3065,13 +3127,7 @@ namespace TimeToExplore.Simulation
             public double MinimumSeconds { get; }
             public double MaximumSeconds { get; }
 
-            public double MaxAccelerationMps2 { get; }
-            public double ThrustMargin { get; }
-            public double EntrySpeedMps { get; }
-            public int ArcSamples { get; }
-            public int MaxIterations { get; }
-            public double ConvergenceTolerance { get; }
-            public double ParkingPhaseOffsetRad { get; }
+            public PlannerSettings Settings { get; }
 
             /// <summary>The departure model the retime was asked under. The
             /// worker's planner builds the same departure the session shows.</summary>
@@ -3088,13 +3144,7 @@ namespace TimeToExplore.Simulation
                 planner.ArrivalStyle = Arrival;
                 planner.BurnLevelG = BurnLevelG;
                 planner.DepartureModel = DepartureModel;
-                planner.MaxAccelerationMps2 = MaxAccelerationMps2;
-                planner.ThrustMargin = ThrustMargin;
-                planner.EntrySpeedMps = EntrySpeedMps;
-                planner.ArcSamples = ArcSamples;
-                planner.MaxIterations = MaxIterations;
-                planner.ConvergenceTolerance = ConvergenceTolerance;
-                planner.ParkingPhaseOffsetRad = ParkingPhaseOffsetRad;
+                Settings.ApplyTo(planner);
             }
         }
 
@@ -3168,13 +3218,7 @@ namespace TimeToExplore.Simulation
                 Route = route;
                 Geometry = geometry;
                 DepartureModel = departureModel ?? settings.DepartureModel;
-                MaxAccelerationMps2 = settings.MaxAccelerationMps2;
-                ThrustMargin = settings.ThrustMargin;
-                EntrySpeedMps = settings.EntrySpeedMps;
-                ArcSamples = settings.ArcSamples;
-                MaxIterations = settings.MaxIterations;
-                ConvergenceTolerance = settings.ConvergenceTolerance;
-                ParkingPhaseOffsetRad = settings.ParkingPhaseOffsetRad;
+                Settings = new PlannerSettings(settings);
             }
 
             public PreviewKind Kind { get; }
@@ -3212,13 +3256,7 @@ namespace TimeToExplore.Simulation
 
             public CaptureStyle Arrival { get; }
             public double BurnLevelG { get; }
-            public double MaxAccelerationMps2 { get; }
-            public double ThrustMargin { get; }
-            public double EntrySpeedMps { get; }
-            public int ArcSamples { get; }
-            public int MaxIterations { get; }
-            public double ConvergenceTolerance { get; }
-            public double ParkingPhaseOffsetRad { get; }
+            public PlannerSettings Settings { get; }
 
             /// <summary>Set by <see cref="EnqueuePreview"/> before the request
             /// is queued; the worker only reads it.</summary>
@@ -3231,13 +3269,7 @@ namespace TimeToExplore.Simulation
                 planner.ArrivalStyle = Arrival;
                 planner.BurnLevelG = BurnLevelG;
                 planner.DepartureModel = DepartureModel;
-                planner.MaxAccelerationMps2 = MaxAccelerationMps2;
-                planner.ThrustMargin = ThrustMargin;
-                planner.EntrySpeedMps = EntrySpeedMps;
-                planner.ArcSamples = ArcSamples;
-                planner.MaxIterations = MaxIterations;
-                planner.ConvergenceTolerance = ConvergenceTolerance;
-                planner.ParkingPhaseOffsetRad = ParkingPhaseOffsetRad;
+                Settings.ApplyTo(planner);
             }
         }
 
