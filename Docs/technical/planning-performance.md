@@ -1,7 +1,7 @@
 ---
 type: Architecture
 title: Planning performance
-description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, selected route rows, and the slider's prefetched neighbours), the per-candidate cache key, the warm-started pin, Begin flying the fresh preview, and the planet-to-planet plot matrix.
+description: The two-tier planning model — a fast search-only gravity model in front of the unchanged full-field plan and flight — the 5% thrust screen, the floor and retimed-plan caches, the latest-wins background planner (retimes, route plans, selected route rows, and the slider's prefetched neighbours), the per-candidate cache key, the warm-started pin, Begin flying the fresh preview, the planet-to-planet plot matrix, and the 112-row powered-route comparison table.
 tags: [technical, performance, planning, navigation, async]
 status: draft
 generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T10:06:13Z }
@@ -2257,3 +2257,200 @@ infeasible, the first refusal is returned.
 Jupiter row cells. No matrix route outside the Jupiter row takes the spiral **at
 the level it used to publish**; the 23 cells take it at 0.3 g, where they used to
 refuse. The six-route benchmark has no Jupiter departure, so it is unchanged.
+
+## The powered-route table (2026-11-29)
+
+The acceptance evidence for [the spiral
+departure](/simulation/spiral-departure.md) and [the powered
+route](/simulation/powered-route.md): all eight major planets, every ordered
+pair except self — 56 pairs at 0.3 g and 1.0 g, **112 rows**. The instrument is
+`tools/dotnet-bench.sh --powered` on plain .NET 10 Release, and it writes
+`build/powered-comparison-final.json` and `.md`; this copy is the committed
+record. The departure state is the matrix's — Gateway for Earth, the conic
+parking orbit for every other planet — at JD 2461359.5 with conic capture.
+
+**Columns and verdicts.** *Today* is `TripPlanner.PlanFastest` at the row's
+level: the nav computer's minimum — not the start trip the plot opens at
+(Jupiter → Earth at 0.3 g opens at 52.76 d, not 24.67) — and also the
+production **Sprint** row's plan. *Spiral + coast* is Today's own plan
+(`source: shipped`) when Today already flies a `FlightPhase.Climb` arc, and
+otherwise the ideal bang-coast-bang at Today's total time (`source: ideal`):
+`tau = (aT - sqrt(a²T² - 4aD)) / (2a)` and `dv = 2a*tau` over the straight-line
+distance `D`. *Sprint* is always the ideal zero-coast floor, `2 sqrt(D/a)` days
+and `2 sqrt(aD)` m/s. The ideal columns ignore the departure and arrival wells
+and carry no capture; they are floors, not routes. `keep today` means the ideal
+spiral + coast spends at least 90% of Today's delta-v, so there is no delta-v
+headroom at Today's time; the Sprint column carries the faster floor — it
+ignores both wells, so it can also be cheaper; it is not a route.
+A shipped cell is `keep today` by construction, because it is Today's own plan.
+`coast wins` means it spends less than 90%; `refused` means Today refused and
+its class stands; `sprint only` means Today refused but the ideal sprint beats
+the duration the refusal names (`RefusalInfo.AvailableSeconds`) — a floor, not
+an offered row. A `coast wins` cell is an ideal to investigate, not a claim that
+a plan flies.
+
+| Route | Level | Today (d / km/s) | Spiral + coast (d / km/s) | Sprint (d / km/s) | Source | Refusal | Verdict |
+|---|---:|---:|---:|---:|---|---|---|
+| Mercury → Venus | 0.3 g | 72.46 / 78 | 72.46 / 25 | 3.79 / 964 | ideal | — | coast wins |
+| Mercury → Venus | 1 g | 62.20 / 84 | 62.20 / 29 | 2.08 / 1761 | ideal | — | coast wins |
+| Mercury → Earth | 0.3 g | 83.00 / 102 | 83.00 / 35 | 4.80 / 1220 | ideal | — | coast wins |
+| Mercury → Earth | 1 g | 74.55 / 105 | 74.55 / 39 | 2.63 / 2227 | ideal | — | coast wins |
+| Mercury → Mars | 0.3 g | 6.41 / 1567 | 6.41 / 1019 | 5.94 / 1510 | ideal | — | coast wins |
+| Mercury → Mars | 1 g | 3.48 / 2788 | 3.48 / 1909 | 3.25 / 2757 | ideal | — | coast wins |
+| Mercury → Jupiter | 0.3 g | 12.77 / 2073 | 12.77 / 1960 | 11.73 / 2980 | ideal | — | keep today |
+| Mercury → Jupiter | 1 g | 7.57 / 3225 | 7.57 / 3022 | 6.42 / 5442 | ideal | — | keep today |
+| Mercury → Saturn | 0.3 g | — | — | 16.05 / 4079 | — | ShortWayGeometry | refused |
+| Mercury → Saturn | 1 g | — | — | 8.79 / 7447 | — | ShortWayGeometry | refused |
+| Mercury → Uranus | 0.3 g | — | — | 22.87 / 5814 | — | ShortWayGeometry | refused |
+| Mercury → Uranus | 1 g | — | — | 12.53 / 10615 | — | ShortWayGeometry | refused |
+| Mercury → Neptune | 0.3 g | — | — | 28.57 / 7261 | — | ShortWayGeometry | refused |
+| Mercury → Neptune | 1 g | — | — | 15.65 / 13258 | — | ShortWayGeometry | refused |
+| Venus → Mercury | 0.3 g | 4.05 / 1000 | 4.05 / 1000 | 3.79 / 964 | shipped | — | keep today |
+| Venus → Mercury | 1 g | 2.56 / 1847 | 2.56 / 902 | 2.08 / 1761 | ideal | — | coast wins |
+| Venus → Earth | 0.3 g | 3.50 / 840 | 3.50 / 840 | 3.00 / 763 | shipped | — | keep today |
+| Venus → Earth | 1 g | 2.05 / 1460 | 2.05 / 699 | 1.64 / 1393 | ideal | — | coast wins |
+| Venus → Mars | 0.3 g | 5.85 / 1454 | 5.85 / 1454 | 5.65 / 1437 | shipped | — | keep today |
+| Venus → Mars | 1 g | 3.55 / 2713 | 3.55 / 1540 | 3.10 / 2623 | ideal | — | coast wins |
+| Venus → Jupiter | 0.3 g | 12.00 / 2998 | 12.00 / 2998 | 11.80 / 2999 | shipped | — | keep today |
+| Venus → Jupiter | 1 g | 7.96 / 3287 | 7.96 / 2804 | 6.46 / 5476 | ideal | — | coast wins |
+| Venus → Saturn | 0.3 g | — | — | 15.66 / 3982 | — | ShortWayGeometry | refused |
+| Venus → Saturn | 1 g | — | — | 8.58 / 7270 | — | ShortWayGeometry | refused |
+| Venus → Uranus | 0.3 g | 947.53 / 111 | 947.53 / 111 | 22.58 / 5739 | shipped | — | keep today |
+| Venus → Uranus | 1 g | 692.36 / 135 | 692.36 / 94 | 12.37 / 10477 | ideal | — | coast wins |
+| Venus → Neptune | 0.3 g | — | — | 28.38 / 7213 | — | ShortWayGeometry | refused |
+| Venus → Neptune | 1 g | — | — | 15.54 / 13168 | — | ShortWayGeometry | refused |
+| Earth → Mercury | 0.3 g | 5.93 / 1352 | 5.93 / 624 | 4.80 / 1221 | ideal | — | coast wins |
+| Earth → Mercury | 1 g | 3.23 / 2408 | 3.23 / 1151 | 2.63 / 2230 | ideal | — | coast wins |
+| Earth → Venus | 0.3 g | 3.93 / 842 | 3.93 / 356 | 3.01 / 765 | ideal | — | coast wins |
+| Earth → Venus | 1 g | 2.18 / 1523 | 2.18 / 639 | 1.65 / 1397 | ideal | — | coast wins |
+| Earth → Mars | 0.3 g | 6.67 / 1538 | 6.67 / 951 | 5.99 / 1523 | ideal | — | coast wins |
+| Earth → Mars | 1 g | 3.72 / 2813 | 3.72 / 1669 | 3.28 / 2781 | ideal | — | coast wins |
+| Earth → Jupiter | 0.3 g | 12.71 / 3054 | 12.71 / 2164 | 12.00 / 3050 | ideal | — | coast wins |
+| Earth → Jupiter | 1 g | 7.07 / 5571 | 7.07 / 3781 | 6.57 / 5568 | ideal | — | coast wins |
+| Earth → Saturn | 0.3 g | — | — | 15.38 / 3910 | — | ShortWayGeometry | refused |
+| Earth → Saturn | 1 g | — | — | 8.43 / 7138 | — | ShortWayGeometry | refused |
+| Earth → Uranus | 0.3 g | 32.15 / 2432 | 32.15 / 2316 | 22.43 / 5700 | ideal | — | keep today |
+| Earth → Uranus | 1 g | 27.24 / 2582 | 27.24 / 2480 | 12.28 / 10407 | ideal | — | keep today |
+| Earth → Neptune | 0.3 g | — | — | 28.23 / 7175 | — | ShortWayGeometry | refused |
+| Earth → Neptune | 1 g | — | — | 15.46 / 13099 | — | ShortWayGeometry | refused |
+| Mars → Mercury | 0.3 g | 6.67 / 1548 | 6.67 / 924 | 5.94 / 1510 | ideal | — | coast wins |
+| Mars → Mercury | 1 g | 3.63 / 2788 | 3.63 / 1715 | 3.25 / 2757 | ideal | — | coast wins |
+| Mars → Venus | 0.3 g | 6.24 / 1458 | 6.24 / 916 | 5.65 / 1437 | ideal | — | coast wins |
+| Mars → Venus | 1 g | 3.45 / 2633 | 3.45 / 1633 | 3.10 / 2623 | ideal | — | coast wins |
+| Mars → Earth | 0.3 g | 6.59 / 1548 | 6.59 / 976 | 5.99 / 1522 | ideal | — | coast wins |
+| Mars → Earth | 1 g | 3.65 / 2814 | 3.65 / 1736 | 3.28 / 2779 | ideal | — | coast wins |
+| Mars → Jupiter | 0.3 g | 11.08 / 2674 | 11.08 / 1843 | 10.40 / 2642 | ideal | — | coast wins |
+| Mars → Jupiter | 1 g | 6.19 / 4895 | 6.19 / 3193 | 5.69 / 4824 | ideal | — | coast wins |
+| Mars → Saturn | 0.3 g | — | — | 16.25 / 4129 | — | ShortWayGeometry | refused |
+| Mars → Saturn | 1 g | — | — | 8.90 / 7539 | — | ShortWayGeometry | refused |
+| Mars → Uranus | 0.3 g | — | — | 22.33 / 5676 | — | ShortWayGeometry | refused |
+| Mars → Uranus | 1 g | — | — | 12.23 / 10364 | — | ShortWayGeometry | refused |
+| Mars → Neptune | 0.3 g | — | — | 28.74 / 7305 | — | ShortWayGeometry | refused |
+| Mars → Neptune | 1 g | — | — | 15.74 / 13337 | — | ShortWayGeometry | refused |
+| Jupiter → Mercury | 0.3 g | 47.42 / 1999 | 47.42 / 1999 | 11.73 / 2981 | shipped | — | keep today |
+| Jupiter → Mercury | 1 g | 41.89 / 3031 | 41.89 / 3031 | 6.42 / 5442 | shipped | — | keep today |
+| Jupiter → Venus | 0.3 g | 24.47 / 2820 | 24.47 / 2820 | 11.80 / 2999 | shipped | — | keep today |
+| Jupiter → Venus | 1 g | 45.56 / 1408 | 45.56 / 1408 | 6.46 / 5476 | shipped | — | keep today |
+| Jupiter → Earth | 0.3 g | 24.67 / 2872 | 24.67 / 2872 | 12.00 / 3049 | shipped | — | keep today |
+| Jupiter → Earth | 1 g | 84.74 / 290 | 84.74 / 290 | 6.57 / 5567 | shipped | — | keep today |
+| Jupiter → Mars | 0.3 g | 62.12 / 452 | 62.12 / 452 | 10.40 / 2643 | shipped | — | keep today |
+| Jupiter → Mars | 1 g | 69.04 / 346 | 69.04 / 346 | 5.69 / 4825 | shipped | — | keep today |
+| Jupiter → Saturn | 0.3 g | — | — | 18.87 / 4796 | — | TimeBudget | sprint only |
+| Jupiter → Saturn | 1 g | — | — | 10.33 / 8755 | — | TimeBudget | sprint only |
+| Jupiter → Uranus | 0.3 g | — | — | 22.42 / 5699 | — | TimeBudget | sprint only |
+| Jupiter → Uranus | 1 g | — | — | 12.28 / 10405 | — | TimeBudget | sprint only |
+| Jupiter → Neptune | 0.3 g | — | — | 30.28 / 7698 | — | ShortWayGeometry | refused |
+| Jupiter → Neptune | 1 g | — | — | 16.59 / 14054 | — | ShortWayGeometry | refused |
+| Saturn → Mercury | 0.3 g | 73.60 / 935 | 73.60 / 935 | 16.05 / 4079 | shipped | — | keep today |
+| Saturn → Mercury | 1 g | 72.52 / 989 | 72.52 / 453 | 8.79 / 7447 | ideal | — | coast wins |
+| Saturn → Venus | 0.3 g | 57.60 / 2557 | 57.60 / 2557 | 15.66 / 3982 | shipped | — | keep today |
+| Saturn → Venus | 1 g | 51.63 / 3477 | 51.63 / 608 | 8.58 / 7270 | ideal | — | coast wins |
+| Saturn → Earth | 0.3 g | 57.12 / 2498 | 57.12 / 2498 | 15.38 / 3910 | shipped | — | keep today |
+| Saturn → Earth | 1 g | 51.41 / 3366 | 51.41 / 589 | 8.43 / 7139 | ideal | — | coast wins |
+| Saturn → Mars | 0.3 g | 58.64 / 2391 | 58.64 / 2391 | 16.25 / 4130 | shipped | — | keep today |
+| Saturn → Mars | 1 g | 52.46 / 3302 | 52.46 / 644 | 8.90 / 7539 | ideal | — | coast wins |
+| Saturn → Jupiter | 0.3 g | 33.92 / 4733 | 33.92 / 4733 | 18.87 / 4796 | shipped | — | keep today |
+| Saturn → Jupiter | 1 g | 19.15 / 8774 | 19.15 / 2564 | 10.33 / 8755 | ideal | — | coast wins |
+| Saturn → Uranus | 0.3 g | 35.82 / 5219 | 35.82 / 5219 | 20.43 / 5194 | shipped | — | keep today |
+| Saturn → Uranus | 1 g | 69.66 / 1913 | 69.66 / 767 | 11.19 / 9482 | ideal | — | coast wins |
+| Saturn → Neptune | 0.3 g | — | — | 23.72 / 6029 | — | TimeBudget | sprint only |
+| Saturn → Neptune | 1 g | — | — | 12.99 / 11007 | — | ShortWayGeometry | refused |
+| Uranus → Mercury | 0.3 g | 82.91 / 1589 | 82.91 / 1589 | 22.87 / 5814 | shipped | — | keep today |
+| Uranus → Mercury | 1 g | 81.55 / 1604 | 81.55 / 820 | 12.53 / 10615 | ideal | — | coast wins |
+| Uranus → Venus | 0.3 g | 71.34 / 2353 | 71.34 / 2353 | 22.58 / 5739 | shipped | — | keep today |
+| Uranus → Venus | 1 g | 64.74 / 2741 | 64.74 / 1010 | 12.37 / 10477 | ideal | — | coast wins |
+| Uranus → Earth | 0.3 g | 72.42 / 2152 | 72.42 / 2152 | 22.43 / 5700 | shipped | — | keep today |
+| Uranus → Earth | 1 g | 63.07 / 2835 | 63.07 / 1023 | 12.28 / 10407 | ideal | — | coast wins |
+| Uranus → Mars | 0.3 g | 72.83 / 2139 | 72.83 / 2139 | 22.33 / 5676 | shipped | — | keep today |
+| Uranus → Mars | 1 g | 69.43 / 2232 | 69.43 / 920 | 12.23 / 10364 | ideal | — | coast wins |
+| Uranus → Jupiter | 0.3 g | 37.10 / 5731 | 37.10 / 5731 | 22.42 / 5699 | shipped | — | keep today |
+| Uranus → Jupiter | 1 g | 20.90 / 10628 | 20.90 / 3380 | 12.28 / 10405 | ideal | — | coast wins |
+| Uranus → Saturn | 0.3 g | — | — | 20.43 / 5194 | — | TimeBudget | sprint only |
+| Uranus → Saturn | 1 g | — | — | 11.19 / 9482 | — | ShortWayGeometry | refused |
+| Uranus → Neptune | 0.3 g | — | — | 26.79 / 6811 | — | TimeBudget | sprint only |
+| Uranus → Neptune | 1 g | — | — | 14.68 / 12434 | — | ShortWayGeometry | refused |
+| Neptune → Mercury | 0.3 g | 247.07 / 554 | 247.07 / 554 | 28.57 / 7261 | shipped | — | keep today |
+| Neptune → Mercury | 1 g | 159.04 / 1138 | 159.04 / 654 | 15.65 / 13258 | ideal | — | coast wins |
+| Neptune → Venus | 0.3 g | 187.01 / 817 | 187.01 / 817 | 28.38 / 7213 | shipped | — | keep today |
+| Neptune → Venus | 1 g | 185.81 / 981 | 185.81 / 552 | 15.54 / 13168 | ideal | — | coast wins |
+| Neptune → Earth | 0.3 g | 109.45 / 2566 | 109.45 / 2566 | 28.23 / 7175 | shipped | — | keep today |
+| Neptune → Earth | 1 g | 113.01 / 2290 | 113.01 / 900 | 15.46 / 13100 | ideal | — | coast wins |
+| Neptune → Mars | 0.3 g | 112.96 / 2390 | 112.96 / 2390 | 28.74 / 7305 | shipped | — | keep today |
+| Neptune → Mars | 1 g | 98.50 / 3386 | 98.50 / 1073 | 15.74 / 13337 | ideal | — | coast wins |
+| Neptune → Jupiter | 0.3 g | 54.46 / 7657 | 54.46 / 7657 | 30.28 / 7698 | shipped | — | keep today |
+| Neptune → Jupiter | 1 g | 30.60 / 14286 | 30.60 / 4139 | 16.59 / 14054 | ideal | — | coast wins |
+| Neptune → Saturn | 0.3 g | 47.80 / 5958 | 47.80 / 5958 | 23.72 / 6029 | shipped | — | keep today |
+| Neptune → Saturn | 1 g | 27.01 / 11258 | 27.01 / 2821 | 12.99 / 11007 | ideal | — | coast wins |
+| Neptune → Uranus | 0.3 g | 125.70 / 1532 | 125.70 / 1532 | 26.79 / 6811 | shipped | — | keep today |
+| Neptune → Uranus | 1 g | 129.17 / 1457 | 129.17 / 709 | 14.68 / 12434 | ideal | — | coast wins |
+
+**What it says.** Of the 112 rows, **80 plot today and 32 refuse**; the verdicts
+are **45 `coast wins`, 35 `keep today`, 25 `refused` and 7 `sprint only`**. The
+spiral + coast cell is **shipped on 31 rows** — every plotted Jupiter row at
+both levels (Mercury, Venus, Earth and Mars), plus the 0.3 g departures from
+Venus, Saturn, Uranus and Neptune, where the spiral is the plan Today already
+flies — and **ideal on 49**.
+
+The **inner routes already sit near the sprint floor**. Gateway → Mars at 0.3 g
+is **6.67 d** against a **5.99 d** floor, 11% above it; Gateway → Venus is
+**3.93 d** against **3.01 d**, 31% above. The ideal coast at the same time still
+shows real headroom in delta-v — **951 km/s** against today's 1,538 on Mars, and
+**356** against 842 on Venus — which is what `coast wins` records. The floor is
+cheap to reach only because the routes are short; the powered family cannot
+compress the time much further.
+
+The **outer routes are dominated by the departure well**. Mercury → Earth at
+0.3 g plots at **83.00 d / 102 km/s** against a **4.80 d / 1,220 km/s** floor,
+17× slower; the ideal coast at 83 d spends **35 km/s**, a third of today's.
+Venus → Uranus at 0.3 g is **947.53 d / 111 km/s** against a **22.58 d / 5,739
+km/s** floor, 42× slower, and at 1 g it is **692.36 d / 135 km/s** against
+**12.37 d / 10,477 km/s**, 56× — the widest gap in the table. Neptune → Venus is
+**187.01 d / 817 km/s** against **28.38 d / 7,213 km/s**. Across the plotted rows
+the time ratio to the floor runs from **1.02×** (Venus → Jupiter at 0.3 g,
+already at it) to **56×** (Venus → Uranus at 1 g): the departure and capture
+ends, not the heliocentric middle, set the bill.
+
+The **23-cell re-baseline** is visible as the shipped 0.3 g rows. Removing the
+1 g gate let the spiral fly the **Venus (5), Saturn (6), Uranus (5) and Neptune
+(7)** 0.3 g attempts that used to refuse `Thrust` and plot on the 1 g retry.
+Their 1 g plans are unchanged, and their 1 g rows carry the ideal floor in the
+Spiral + coast column.
+The plan's "no 1 g gate" and "every cell outside the Jupiter row is unchanged"
+cannot both hold; the no-gate decision wins, and the moved cells are recorded in
+[the log](/log.md) and [ADR-031](/decisions/adr-031-spiral-and-powered-route.md).
+
+The **refused cells** are **25 `ShortWayGeometry`** — the outer targets from
+Mercury, Venus, Earth and Mars, Jupiter → Neptune, and the 1 g siblings of
+Saturn → Neptune, Uranus → Saturn and Uranus → Neptune — and **7 `TimeBudget`**,
+marked `sprint only`: Jupiter → Saturn and Jupiter → Uranus at both levels, and
+Saturn → Neptune, Uranus → Saturn and Uranus → Neptune at 0.3 g. No row refuses
+`Thrust` or `Approach` at the nav minimum; those classes appear at fixed
+durations, such as the 200 d Jupiter → Earth powered build whose brake would
+start inside Earth's handover ceiling. The 25 geometry refusals are out of
+scope: the table reports them, and no code claims them.
+
+**Instrument caveat.** This table is the .NET harness's. Its Gateway → Uranus at
+0.3 g is **32.15 d / 2,432 km/s**, while the Editor certifies the coast floor at
+**37.00540 d / 2,004.9 km/s**. Both are certified full-field plans and the
+near-floor basin is a scatter; the **Editor's number ships**, and the .NET rows
+are the repeatable instrument's record.

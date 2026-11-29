@@ -3,11 +3,12 @@ type: Decision Record
 title: "ADR-030: the powered climb for a giant-planet departure"
 description: "Jupiter's conic parking orbit sits in twice the 1 g drive's gravity, so the ballistic break can never cross. A second departure model — one prograde finite burn through the sphere of influence — plots it, gated on an honest thrust refusal, a drive weaker than the local gravity, and a 1 g level. No other plot moves. Superseded in part on 2026-11-29: the spiral replaced it and the 1 g gate is gone."
 tags: [decision, simulation, navigation, departure, trajectory, propulsion, giant-planets]
-status: superseded in part
+status: superseded in part by ADR-031
 generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
 ---
 
-> **Superseded in part (2026-11-29).** The [spiral
+> **Superseded in part by [ADR-031](/decisions/adr-031-spiral-and-powered-route.md)
+> (2026-11-29).** The [spiral
 > departure](/simulation/spiral-departure.md) replaced the powered climb on the
 > `Thrust` refusal path, and the 1 g gate is gone. This decision stays as the
 > record of what was chosen then; the climb itself no longer flies.

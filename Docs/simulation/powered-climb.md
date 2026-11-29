@@ -7,7 +7,8 @@ status: superseded
 generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T12:00:00Z }
 ---
 
-> **Superseded on the refusal path (2026-11-29).** The burn-to-ceiling powered
+> **Superseded on the refusal path by [ADR-031](/decisions/adr-031-spiral-and-powered-route.md)
+> (2026-11-29).** The burn-to-ceiling powered
 > climb no longer flies. A `Thrust` refusal now takes the [spiral
 > departure](/simulation/spiral-departure.md): a prograde burn to the departure
 > split's specific energy, then a conic coast to the `1.02 × SOI` handover. The

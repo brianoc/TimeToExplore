@@ -844,8 +844,9 @@ total, the refined seam lands on the same trajectory: Gateway → Mars at a fixe
 screen, and the sprint is where the family is meant to change the answer. A
 feasible rebuild of the powered row — an arrival-style or burn-level change —
 keeps the coast window the plot measured at the old level and style, so the
-slider's advertised range stays frozen at that window. Phase 4 writes the full
-concept and ADR-031.
+slider's advertised range stays frozen at that window. The full model, its
+selection rules and its limits are in [the powered route](/simulation/powered-route.md);
+the decision is [ADR-031](/decisions/adr-031-spiral-and-powered-route.md).
 
 ## The sprint (2026-11-29)
 
@@ -875,14 +876,16 @@ in eight arcs with a 28.26 d cruise coast. The ideal two-body sprint in
 [the plan's evidence table](/production/spiral-route-plan.md#the-evidence-we-start-from)
 (Jupiter → Earth 6.6 d / 5,567 km/s) is a straight-line model with no departure
 well and no capture, so it is a floor to compare against rather than the
-production route; Phase 4 adds the measured sprint column to
-[Planning performance](/technical/planning-performance.md).
+production route; the measured 112-row comparison is in
+[Planning performance](/technical/planning-performance.md#the-powered-route-table-2026-11-29).
 
 The row is offered where the fastest plan is feasible on a heliocentric
 crossing. A station is refused by the sprint itself, with its own capture-chain
 sentence, and a refused geometry (Gateway → Saturn at 0.3 g, `ShortWayGeometry`
 at a 47.6° transfer angle) carries the fastest plan's class and reason, so the
-row never appears there. Phase 4 writes the full concept.
+row never appears there. The full model is in [the powered
+route](/simulation/powered-route.md); the decision is
+[ADR-031](/decisions/adr-031-spiral-and-powered-route.md).
 
 # The typed refusal
 

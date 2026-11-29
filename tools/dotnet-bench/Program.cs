@@ -170,9 +170,9 @@ namespace TimeToExplore.DotnetBench
             if (powered)
             {
                 outputPath = outputPath ?? Path.Combine(root, "build",
-                    "powered-comparison.json");
+                    "powered-comparison-final.json");
                 markdownPath = markdownPath ?? Path.Combine(root, "build",
-                    "powered-comparison.md");
+                    "powered-comparison-final.md");
                 return PoweredBench.Run(dataPath, outputPath, markdownPath, poweredPlan,
                     poweredFrom, poweredTo, poweredLevel);
             }

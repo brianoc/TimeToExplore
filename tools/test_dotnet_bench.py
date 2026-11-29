@@ -108,8 +108,8 @@ class DotnetBenchPoweredWiringTests(unittest.TestCase):
             "--spiral-stop",
         ):
             self.assertIn(option, script)
-        self.assertIn("build/powered-comparison.json", script)
-        self.assertIn("build/powered-comparison.md", script)
+        self.assertIn("build/powered-comparison-final.json", script)
+        self.assertIn("build/powered-comparison-final.md", script)
 
     def test_the_powered_planets_match_the_matrix(self) -> None:
         self.assertEqual(powered_planet_ids(), MAJOR_PLANETS)
@@ -281,6 +281,51 @@ class DotnetBenchPoweredTests(unittest.TestCase):
         ]
         self.assertEqual(len(table_rows), 112, "the table writes every row")
 
+    def test_the_final_table_has_the_eight_columns(self) -> None:
+        _, markdown = powered_output("--powered-plan", "false")
+        header = (
+            "| Route | Level | Today (d / km/s) | Spiral + coast (d / km/s) "
+            "| Sprint (d / km/s) | Source | Refusal | Verdict |"
+        )
+        self.assertIn(header, markdown)
+        table_rows = [
+            line for line in markdown.splitlines()
+            if line.startswith("| ") and " g | " in line
+        ]
+        self.assertEqual(len(table_rows), 112)
+        for line in table_rows:
+            self.assertEqual(len(line.split("|")), 10,
+                             f"eight columns: {line}")
+
+    def test_the_earth_mars_row_is_the_ideal_coast_floor(self) -> None:
+        """The table's one anchor: Gateway → Mars at 0.3 g plots today on the
+        ballistic departure, so Spiral + coast is the ideal bang-coast-bang at
+        today's time, the sprint is the zero-coast floor, and the floor shows
+        real headroom at the same time."""
+        data, markdown = powered_output(
+            "--powered-from", "Earth",
+            "--powered-to", "Mars",
+            "--powered-level", "0.3",
+        )
+        self.assertEqual(data["rowCount"], 1)
+        row = data["rows"][0]
+        self.assertTrue(row["today"]["feasible"])
+        self.assertIsNone(row["today"]["refusal"])
+        self.assertAlmostEqual(row["today"]["flightDays"], 6.67, delta=0.05)
+        self.assertAlmostEqual(row["today"]["deltaVMps"], 1_538_000, delta=2_000)
+        self.assertEqual(row["source"], "ideal")
+        self.assertEqual(row["spiralCoast"]["source"], "ideal")
+        self.assertEqual(row["spiralCoast"]["days"], row["today"]["flightDays"])
+        self.assertAlmostEqual(
+            row["spiralCoast"]["deltaVMps"], 951_000, delta=2_000
+        )
+        self.assertAlmostEqual(row["sprint"]["days"], 5.99, delta=0.05)
+        self.assertAlmostEqual(row["sprint"]["deltaVMps"], 1_523_000, delta=3_000)
+        self.assertEqual(row["sprint"]["source"], "ideal")
+        self.assertEqual(row["verdict"], "coast wins")
+        self.assertIn("| Earth → Mars |", markdown)
+        self.assertIn("| ideal | — | coast wins |", markdown)
+
     def test_one_row_reproduces_the_jupiter_mars_sprint(self) -> None:
         data, _ = powered_output(
             "--powered-from", "Jupiter",
@@ -314,10 +359,14 @@ class DotnetBenchPoweredTests(unittest.TestCase):
         self.assertTrue(row["today"]["feasible"])
         self.assertAlmostEqual(row["today"]["flightDays"], 84.74, delta=0.05)
         self.assertAlmostEqual(row["today"]["deltaVMps"], 290_300, delta=2_000)
+        self.assertEqual(row["source"], "shipped",
+                         "today already flies the spiral on this row")
+        self.assertEqual(row["spiralCoast"]["source"], "shipped")
         self.assertAlmostEqual(
-            row["spiralCoast"]["deltaVMps"], 216_200, delta=1_000
+            row["spiralCoast"]["deltaVMps"], row["today"]["deltaVMps"], delta=1.0
         )
         self.assertEqual(row["spiralCoast"]["days"], row["today"]["flightDays"])
+        self.assertEqual(row["verdict"], "keep today")
         self.assertAlmostEqual(row["sprint"]["days"], 6.57, delta=0.05)
         self.assertAlmostEqual(
             row["sprint"]["deltaVMps"], 5_567_000, delta=5_000

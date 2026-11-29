@@ -3,7 +3,7 @@ type: Plan
 title: "Spiral departure and the powered route"
 description: A light phased plan to replace the burn-to-ceiling powered climb with a prograde spiral departure, add a brachistochrone-with-coast route, and finish with a table of flight times and delta-v against today's plans.
 tags: [plan, planning, navigation, departure, spiral, brachistochrone, routes, performance]
-status: active
+status: done
 generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T23:30:00Z }
 ---
 
@@ -95,7 +95,8 @@ production code changes.
   tool beside it) that, for every ordered pair and both levels, prints:
   today's plan (time, Δv, level, verdict), the ideal spiral + coast at today's
   time, and the ideal sprint (minimum time, Δv).
-* Write `build/powered-comparison.json` and `.md`.
+* Write `build/powered-comparison.json` and `.md` (now
+  `build/powered-comparison-final.json` and `.md`).
 * No production code, no plan moves.
 
 **Tests:** pin the hand-worked anchors — Jupiter → Earth, 200 d at 1 g today is
@@ -222,7 +223,7 @@ while the Fastest row still publishes the start trip. Measured at the epoch,
 Jupiter → Earth at 0.3 g is **24.67357 d / 2,872,478.5 m/s** in seven arcs with
 no cruise coast, Gateway → Mars at 0.3 g is **6.66965 d / 1,538,095 m/s**
 against the 8.55319 d start trip, and Gateway → Uranus at 0.3 g is the coast
-floor, **37.00540 d / 2,004.9 m/s** in eight arcs with a 28.26 d cruise coast. The
+floor, **37.00540 d / 2,004.9 km/s** in eight arcs with a 28.26 d cruise coast. The
 row is offered where the fastest plan is feasible on a heliocentric crossing: a
 station is refused by the sprint itself, and a refused geometry carries the
 fastest plan's class, so the row never appears there. The default plot
@@ -264,6 +265,32 @@ one the plan asks for.
 
 **Exit:** the table is in the docs and in the chat, the docs are consistent, and
 the handoff is cleared.
+
+**Outcome (2026-11-29):** Phase 4 shipped the **112-row acceptance table** in
+[the powered-route table](/technical/planning-performance.md#the-powered-route-table-2026-11-29),
+written by the extended `tools/dotnet-bench.sh --powered` to
+`build/powered-comparison-final.json` and `.md`. The columns are Route, Level,
+Today, Spiral + coast, Sprint, Source, Refusal and Verdict; Today is
+`PlanFastest` at the row's level, Spiral + coast is Today's own plan when it
+already flies a `FlightPhase.Climb` arc (`shipped`) and the ideal
+bang-coast-bang otherwise (`ideal`), and Sprint is the ideal zero-coast floor.
+Of the 112 rows, **80 plot today and 32 refuse**; the verdicts are **45
+`coast wins`, 35 `keep today`, 25 `refused` and 7 `sprint only`**, and the
+spiral + coast cell is **shipped on 31** rows and **ideal on 49**. The inner
+routes sit near the sprint floor (Gateway → Mars **6.67 d** against **5.99 d**,
+11% above; Gateway → Venus **3.93** against **3.01**, 31% above), while the
+outer routes are dominated by the departure well (Venus → Uranus **947.53 d**
+against **22.58 d**, 42× slower). The refused cells are **25
+`ShortWayGeometry`** and **7 `TimeBudget`** (the latter marked `sprint only`);
+no row refuses `Thrust` or `Approach` at the nav minimum. The **23-cell
+conflict** Phase 1 recorded is visible as the shipped 0.3 g rows: the no-1 g-gate
+decision re-baselined Venus 5, Saturn 6, Uranus 5 and Neptune 7, and the plan's
+"no gate" and "every cell outside Jupiter unchanged" clauses cannot both hold;
+the no-gate decision wins. Added [the powered route](/simulation/powered-route.md)
+and [ADR-031](/decisions/adr-031-spiral-and-powered-route.md), marked ADR-030
+superseded in part, updated the index, log, powered-climb, burn–coast–burn,
+flight-session and testing concepts, and cleared the handoff. The matrix stayed
+**40 plots / 16 refusals**.
 
 # How the caretaker runs it
 

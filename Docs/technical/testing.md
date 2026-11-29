@@ -47,15 +47,20 @@ tools/dotnet-bench.sh --powered --powered-plan false   # the 112-row skeleton
 tools/dotnet-bench.sh --spiral-stop      # the Jupiter spiral energy stop
 ```
 
-`--powered` writes `build/powered-comparison.json` and `.md`: for every ordered
-planet pair at both levels it records today's `PlanFastest` verdict and, when
-the plan plots, the ideal kinematic spiral + coast at the same total time, plus
-the ideal zero-coast sprint. The ideal columns are straight-line and two-body;
-they ignore the wells and carry no capture, and a refused Today has no spiral +
-coast time. `--powered-from`, `--powered-to`, and `--powered-level` plan one
-row, and `--powered-plan false` skips planning so the tooling tests check the
-112-row writer without the full run. `--spiral-stop` prints the prograde
-spiral's duration and delta-v at Jupiter, the Phase 1 anchor.
+`--powered` writes `build/powered-comparison-final.json` and `.md`: for every
+ordered planet pair at both levels it records today's `PlanFastest` verdict and
+its refusal class, the **shipped** spiral + coast when today already flies a
+`FlightPhase.Climb` arc (`source: shipped`), the ideal kinematic spiral + coast
+at the same total time otherwise (`source: ideal`), the ideal zero-coast sprint,
+and a conservative verdict (`refused`, `keep today`, `coast wins` or
+`sprint only`). The ideal columns are straight-line and two-body; they ignore
+the wells and carry no capture, and a refused Today has no spiral + coast time.
+`--powered-from`, `--powered-to`, and `--powered-level` plan one row, and
+`--powered-plan false` skips planning so the tooling tests check the 112-row
+writer and its eight columns without the full run. `--spiral-stop` prints the
+prograde spiral's duration and delta-v at Jupiter, the Phase 1 anchor. The full
+table and its readings are in [the powered-route
+table](/technical/planning-performance.md#the-powered-route-table-2026-11-29).
 
 `check.sh` runs its gates in order:
 

@@ -361,7 +361,8 @@ window's `PlanFastest` floor, `Cheapest` is a certified `PlanAtDuration` at the
 window's slow end, `Powered` is `PlanPowered` at the requested time, `Sprint` is
 `PlanSprint` at the nav minimum, and `NextWindow` builds nothing. The
 fastest row on screen is the **start trip** the plot publishes, eight steps
-above that floor.
+above that floor. The powered family's model, builders and limits are in
+[the powered route](/simulation/powered-route.md).
 
 **The default is the fastest row, and its plan is the start trip.** `Plot` and
 `PlotAsync` publish today's **start trip**, eight slider steps above the window
@@ -412,7 +413,10 @@ the 8.55319 d start trip, and Gateway → Uranus at 0.3 g is **37.00540 d / 2,00
 — the coast floor, with a 28.26 d cruise coast. The row is offered where the
 fastest plan is **feasible on a heliocentric crossing**; a station is refused by
 the sprint itself, and a refused geometry carries the fastest plan's class, so
-the row never appears there.
+the row never appears there. The **.NET** table's Earth → Uranus row is the
+harness's near-floor basin at **32.14971 d / 2,432 km/s**, not this Editor
+number; both are certified, and the Editor's is the one that ships
+([the 112-row table](/technical/planning-performance.md#the-powered-route-table-2026-11-29)).
 
 **The row is fixed for the life of the list.** `RouteOptions` decides whether a
 crossing gets a powered or sprint row when the plot publishes the list; a slider

@@ -11,10 +11,11 @@ using TimeToExplore.Simulation;
 namespace TimeToExplore.DotnetBench
 {
     /// <summary>
-    /// The powered-route comparison: every ordered pair of the eight major
-    /// planets at 0.3 g and 1 g, with today's <see cref="TripPlanner.PlanFastest"/>
-    /// beside two ideal straight-line models — a kinematic spiral + coast at
-    /// today's total time and the zero-coast sprint's minimum time.
+    /// The final powered-route comparison: every ordered pair of the eight major
+    /// planets at 0.3 g and 1 g, with today's
+    /// <see cref="TripPlanner.PlanFastest"/> beside the shipped spiral + coast
+    /// where today already flies one, the ideal kinematic spiral + coast at
+    /// today's total time otherwise, and the ideal zero-coast sprint's minimum.
     ///
     /// It is a measurement instrument, not a plan. The ideal columns are
     /// two-body and straight-line: they carry no departure well, no burn to
@@ -56,16 +57,23 @@ namespace TimeToExplore.DotnetBench
         };
 
         private const string ModelDescription =
-            "Today is TripPlanner.PlanFastest at the row's level with conic capture. "
-            + "Distance is measured from the row's departure state — the Gateway station "
-            + "for Earth, the planet's conic parking orbit otherwise — to the target "
-            + "body's position at the epoch. Spiral + coast and Sprint are ideal "
-            + "kinematic straight-line models over that distance: the spiral accelerates "
-            + "at the level for a time tau, coasts, and decelerates for the same tau at "
-            + "today's total flight time T, with tau solved from D = a*tau*T - a*tau^2; "
-            + "the sprint is the zero-coast minimum time, 2*sqrt(D/a). Both ignore the "
+            "Today is TripPlanner.PlanFastest at the row's level with conic capture — the "
+            + "nav computer's minimum, which is the production Sprint row's plan. Distance "
+            + "is measured from the row's departure state — the Gateway station for Earth, "
+            + "the planet's conic parking orbit otherwise — to the target body's position at "
+            + "the epoch. Spiral + coast is the shipped plan when Today already flies a "
+            + "FlightPhase.Climb arc (the spiral departure), and otherwise an ideal kinematic "
+            + "straight-line model over that distance: accelerate at the level for a time tau, "
+            + "coast, and decelerate for the same tau at today's total flight time T, with tau "
+            + "solved from D = a*tau*T - a*tau^2 and dv = 2*a*tau. Sprint is always the ideal "
+            + "zero-coast floor, 2*sqrt(D/a) and 2*sqrt(a*D). The ideal columns ignore the "
             + "departure and arrival wells and carry no capture. A refused Today has no "
             + "spiral + coast time.";
+
+        /// <summary>The ideal spiral + coast counts as headroom only when it is
+        /// below this share of today's delta-v. A floor within 10% is not a
+        /// route worth claiming.</summary>
+        private const double CoastWinsRatio = 0.9;
 
         internal static int Run(string dataPath, string outputPath, string markdownPath,
             bool plan, string fromFilter, string toFilter, double levelFilter)
@@ -237,7 +245,37 @@ namespace TimeToExplore.DotnetBench
             TrajectoryPlan today = planner.PlanFastest(departure, toId);
             row.today = Describe(today);
 
-            if (!row.today.feasible) return row;
+            if (!row.today.feasible)
+            {
+                row.verdict = "refused";
+                if (row.today.availableSeconds.HasValue
+                    && row.sprint.days * JulianDate.SecondsPerDay
+                    < row.today.availableSeconds.Value)
+                {
+                    // Only the straight-line sprint beats the duration the
+                    // refusal names. It is a floor, not a route, so the row says
+                    // so rather than claiming a fix.
+                    row.verdict = "sprint only";
+                }
+
+                return row;
+            }
+
+            if (HasSpiralClimb(today))
+            {
+                // Today already flies the spiral departure. Its plan is the
+                // shipped spiral + coast, so there is no separate floor to
+                // measure at this time.
+                row.source = "shipped";
+                row.spiralCoast = new PoweredSegment
+                {
+                    days = today.FlightTimeDays,
+                    deltaVMps = today.DeltaVMps,
+                    source = "shipped"
+                };
+                row.verdict = "keep today";
+                return row;
+            }
 
             double seconds = today.FlightTimeSeconds;
             double acceleration = levelG * StandardGravityMps2;
@@ -246,23 +284,39 @@ namespace TimeToExplore.DotnetBench
             if (discriminant <= 0.0)
             {
                 // Today's time is below the sprint's straight-line floor, so
-                // there is no coast phase to place. The spiral column stays
-                // empty; the note names the floor.
+                // there is no coast phase to place. The ideal model does not
+                // apply; the floor cannot show headroom over a plan that is
+                // already faster than it.
                 row.note = "today's time is below the "
                     + row.sprint.days.ToString("F2", CultureInfo.InvariantCulture)
                     + " d straight-line floor";
+                row.verdict = "keep today";
                 return row;
             }
 
             double tau = (acceleration * seconds - Math.Sqrt(discriminant))
                          / (2.0 * acceleration);
+            row.source = "ideal";
             row.spiralCoast = new PoweredSegment
             {
                 days = seconds / JulianDate.SecondsPerDay,
                 deltaVMps = 2.0 * acceleration * tau,
                 source = "ideal"
             };
+            row.verdict = row.spiralCoast.deltaVMps < CoastWinsRatio * today.DeltaVMps
+                ? "coast wins"
+                : "keep today";
             return row;
+        }
+
+        private static bool HasSpiralClimb(TrajectoryPlan plan)
+        {
+            foreach (PlanArc arc in plan.Arcs)
+            {
+                if (arc.Phase == FlightPhase.Climb) return true;
+            }
+
+            return false;
         }
 
         private static PoweredPlan Describe(TrajectoryPlan plan)
@@ -278,7 +332,8 @@ namespace TimeToExplore.DotnetBench
                     refusal = plan.Refusal.ToString(),
                     reason = string.IsNullOrEmpty(plan.InfeasibleReason)
                         ? "infeasible"
-                        : plan.InfeasibleReason
+                        : plan.InfeasibleReason,
+                    availableSeconds = plan.RefusalInfo.AvailableSeconds
                 };
             }
 
@@ -337,9 +392,35 @@ namespace TimeToExplore.DotnetBench
             text.AppendLine();
             text.AppendLine("Recorded " + run.recordedAt + ", " + run.runtime + " "
                 + run.configuration + ", JD "
-                + run.epochJulianDate.ToString("F1", CultureInfo.InvariantCulture) + ".");
+                + run.epochJulianDate.ToString("F1", CultureInfo.InvariantCulture)
+                + " (the matrix epoch). All eight major planets, every ordered pair "
+                + "except self: 56 pairs at 0.3 g and 1.0 g, **112 rows**.");
             text.AppendLine();
             text.AppendLine("**Model.** " + run.model);
+            text.AppendLine();
+            text.AppendLine("**Columns.** *Today* is the row's `PlanFastest` — the "
+                + "nav minimum, not the trip the plot opens at. *Spiral + coast* is "
+                + "Today's own plan when it already flies a spiral (`source: shipped`), "
+                + "and otherwise the ideal bang-coast-bang at Today's time "
+                + "(`source: ideal`); the Model has the formula. *Sprint* is always the "
+                + "ideal zero-coast floor. Phase 3's Sprint row flies the nav minimum "
+                + "already in the Today column, so this column is the separate two-body "
+                + "floor, not a second shipped route. *Source* describes the Spiral + "
+                + "coast cell. *Refusal* is the class a refused Today carries (`Thrust`, "
+                + "`ShortWayGeometry`, `TimeBudget`, `Approach`, `BrakeDirection` or "
+                + "`Climb`). *Verdict* is one of: `refused` — Today refused, the class "
+                + "stands; `keep today` — Today feasible and the ideal spiral + coast "
+                + "delta-v is at least 90% of Today's, so there is no delta-v headroom at "
+                + "Today's time; the Sprint column carries the faster floor — it ignores "
+                + "both wells, so it can also be cheaper; it is not a route (a shipped cell "
+                + "is keep today by construction, because it is Today's own plan); "
+                + "`coast wins` — Today feasible and the ideal spiral + coast "
+                + "delta-v is below 90% of Today's, so the floor shows headroom (Source "
+                + "`ideal` marks it as not a shipped route); `sprint only` — Today "
+                + "refused, but the ideal sprint time is shorter than the duration the "
+                + "refusal names (`RefusalInfo.AvailableSeconds`) — a floor, not an "
+                + "offered row. A floor is not a claim: a `coast wins` cell is an ideal "
+                + "to investigate, not a route that flies.");
             text.AppendLine();
             if (!run.planned)
             {
@@ -349,8 +430,8 @@ namespace TimeToExplore.DotnetBench
             }
 
             text.AppendLine("| Route | Level | Today (d / km/s) | Spiral + coast (d / km/s) "
-                + "| Sprint (d / km/s) | Today verdict |");
-            text.AppendLine("|---|---:|---:|---:|---:|---|");
+                + "| Sprint (d / km/s) | Source | Refusal | Verdict |");
+            text.AppendLine("|---|---:|---:|---:|---:|---|---|---|");
             bool anyFloor = false;
             foreach (PoweredRow row in run.rows)
             {
@@ -366,27 +447,29 @@ namespace TimeToExplore.DotnetBench
                     anyFloor = true;
                 }
 
-                string verdict;
-                if (row.today == null)
-                    verdict = "not planned";
-                else if (!row.today.feasible)
-                    verdict = row.today.refusal;
-                else
-                    verdict = "plots";
+                string source = row.source ?? "—";
+                string refusal = row.today != null && !row.today.feasible
+                    ? row.today.refusal
+                    : "—";
+                string verdict = row.today == null
+                    ? "not planned"
+                    : (row.verdict ?? (row.today.feasible ? "keep today" : "refused"));
 
                 text.AppendLine("| " + row.fromName + " → " + row.toName + " | "
                     + row.levelG.ToString("0.#", CultureInfo.InvariantCulture) + " g | "
                     + today + " | " + spiral + " | "
                     + Segment(row.sprint.days, row.sprint.deltaVMps) + " | "
-                    + verdict + " |");
+                    + source + " | " + refusal + " | " + verdict + " |");
             }
 
             text.AppendLine();
             if (anyFloor)
             {
                 text.AppendLine("`*` Today's time is below the sprint's straight-line "
-                    + "floor at that level, so there is no coast phase to place; the "
-                    + "note in the JSON names the floor.");
+                    + "floor at that level, so there is no coast phase to place and the "
+                    + "ideal spiral + coast does not apply; the note in the JSON names "
+                    + "the floor and the verdict is `keep today` because the floor "
+                    + "cannot show headroom over a plan already faster than it.");
                 text.AppendLine();
             }
 
@@ -398,13 +481,25 @@ namespace TimeToExplore.DotnetBench
             else
             {
                 int plotted = 0;
+                var verdicts = new SortedDictionary<string, int>(StringComparer.Ordinal);
+                var sources = new SortedDictionary<string, int>(StringComparer.Ordinal);
                 foreach (PoweredRow row in run.rows)
                 {
                     if (row.today != null && row.today.feasible) plotted++;
+                    string verdict = row.verdict ?? "not planned";
+                    verdicts[verdict] = verdicts.TryGetValue(verdict, out int v) ? v + 1 : 1;
+                    string source = row.source ?? "—";
+                    sources[source] = sources.TryGetValue(source, out int s) ? s + 1 : 1;
                 }
 
                 text.AppendLine(run.rows.Count + " rows: " + plotted + " plot today and "
                     + (run.rows.Count - plotted) + " refuse.");
+                text.Append("Verdicts: ");
+                text.Append(JoinCounts(verdicts));
+                text.AppendLine(".");
+                text.Append("Spiral + coast sources: ");
+                text.Append(JoinCounts(sources));
+                text.AppendLine(".");
                 text.AppendLine();
             }
             text.AppendLine("Spiral stop anchor: Jupiter's conic parking orbit at "
@@ -417,6 +512,14 @@ namespace TimeToExplore.DotnetBench
             text.AppendLine();
 
             return text.ToString();
+        }
+
+        private static string JoinCounts(SortedDictionary<string, int> counts)
+        {
+            var parts = new List<string>();
+            foreach (KeyValuePair<string, int> pair in counts)
+                parts.Add(pair.Key + " " + pair.Value.ToString(CultureInfo.InvariantCulture));
+            return string.Join(", ", parts);
         }
 
         private static string Segment(double days, double deltaVMps) =>
@@ -449,6 +552,8 @@ namespace TimeToExplore.DotnetBench
         public PoweredPlan today { get; set; }
         public PoweredSegment spiralCoast { get; set; }
         public PoweredSegment sprint { get; set; }
+        public string source { get; set; }
+        public string verdict { get; set; }
         public string note { get; set; }
     }
 
@@ -459,6 +564,7 @@ namespace TimeToExplore.DotnetBench
         public double? deltaVMps { get; set; }
         public string refusal { get; set; }
         public string reason { get; set; }
+        public double? availableSeconds { get; set; }
     }
 
     internal sealed class PoweredSegment

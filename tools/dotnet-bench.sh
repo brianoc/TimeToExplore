@@ -31,13 +31,13 @@
 # duration and how many parking-orbit turns it sweeps.
 #
 # --powered compares every ordered planet pair at 0.3 g and 1 g and writes
-# build/powered-comparison.json and build/powered-comparison.md: today's
-# PlanFastest verdict, the ideal spiral + coast at today's time, and the ideal
-# sprint. --powered-plan false (or --powered-dry-run) writes the same 112-row
-# skeleton without planning anything, and --powered-from/--powered-to/
-# --powered-level narrow the run to one row. --spiral-stop integrates the
-# prograde spiral at Jupiter to v∞ = 16 km/s and prints its duration and
-# delta-v, the Phase 1 anchor.
+# build/powered-comparison-final.json and build/powered-comparison-final.md:
+# today's PlanFastest verdict, the shipped or ideal spiral + coast at today's
+# time, the ideal sprint, and a conservative verdict. --powered-plan false (or
+# --powered-dry-run) writes the same 112-row skeleton without planning anything,
+# and --powered-from/--powered-to/--powered-level narrow the run to one row.
+# --spiral-stop integrates the prograde spiral at Jupiter to v∞ = 16 km/s and
+# prints its duration and delta-v, the Phase 1 anchor.
 #
 # Environment overrides:
 #   DOTNET          dotnet executable (default: dotnet)
@@ -127,8 +127,8 @@ if [[ "$MODE" == "--matrix" && -z "$OUT_SET" ]]; then
     OUT="build/plot-matrix.json"
 fi
 if [[ "$MODE" == "--powered" ]]; then
-    if [[ -z "$OUT_SET" ]]; then OUT="build/powered-comparison.json"; fi
-    if [[ -z "$MARKDOWN_SET" ]]; then MARKDOWN="build/powered-comparison.md"; fi
+    if [[ -z "$OUT_SET" ]]; then OUT="build/powered-comparison-final.json"; fi
+    if [[ -z "$MARKDOWN_SET" ]]; then MARKDOWN="build/powered-comparison-final.md"; fi
 fi
 
 "$DOTNET" build tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" >/dev/null
