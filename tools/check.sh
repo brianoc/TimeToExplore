@@ -3,7 +3,7 @@
 # One-command verification for Time to Explore.
 #
 #   tools/check.sh                       # docs, data, and both Unity suites
-#   tools/check.sh --fast                # everything except Unity (a few seconds)
+#   tools/check.sh --fast                # everything except Unity (about a minute)
 #   tools/check.sh --changed             # fast gates plus the categories the change touches
 #   tools/check.sh --changed --deep      # add the planner sweeps to the change
 #   tools/check.sh --changed=origin/main # compare against another base

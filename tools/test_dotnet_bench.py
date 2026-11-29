@@ -22,6 +22,7 @@ ROUTES = ROOT / "TimeToExplore/Assets/Scripts/Simulation/BenchmarkRoutes.cs"
 HARNESS = ROOT / "tools/dotnet-bench/Program.cs"
 MATRIX = ROOT / "tools/dotnet-bench/Matrix.cs"
 POWERED = ROOT / "tools/dotnet-bench/Powered.cs"
+POWERED_SEAM = ROOT / "tools/dotnet-bench/PoweredSeam.cs"
 SCRIPT = ROOT / "tools/dotnet-bench.sh"
 CATALOGUE = ROOT / "TimeToExplore/Assets/Resources/solar_system.json"
 
@@ -114,6 +115,42 @@ class DotnetBenchPoweredWiringTests(unittest.TestCase):
     def test_the_powered_planets_match_the_matrix(self) -> None:
         self.assertEqual(powered_planet_ids(), MAJOR_PLANETS)
         self.assertEqual(powered_planet_ids(), matrix_planet_ids())
+
+
+class DotnetBenchPoweredSeamWiringTests(unittest.TestCase):
+    """The powered-seam probe is a tooling path: its wiring and its cell list
+    are checked without running the planner, so a drift fails the fast gates."""
+
+    def test_the_seam_mode_is_wired_into_the_script(self) -> None:
+        script = SCRIPT.read_text(encoding="utf-8")
+        for option in ("--powered-seam-from", "--powered-seam-to"):
+            self.assertIn(option, script)
+        self.assertIn("build/powered-seam-probe.json", script)
+        # The dispatch, not just the header comment or the default path.
+        self.assertIn('--powered-seam --out "$OUT"', script)
+
+    def test_the_probe_covers_the_short_way_refusals(self) -> None:
+        cells = seam_cells()
+        self.assertEqual(len(cells), 11, "the 2026-11-29 short-way refusals")
+        self.assertEqual(len(set(cells)), 11, "no duplicated crossing")
+        for body in {body for pair in cells for body in pair}:
+            self.assertIn(body, MAJOR_PLANETS)
+        # The five TimeBudget cells are a different fault: the departure's
+        # time, not the Lambert geometry. They stay out of this probe.
+        for pair in (
+            ("jupiter", "saturn"),
+            ("jupiter", "uranus"),
+            ("saturn", "neptune"),
+            ("uranus", "saturn"),
+            ("uranus", "neptune"),
+        ):
+            self.assertNotIn(pair, cells)
+
+    def test_the_default_sweep_is_the_nine_multiples(self) -> None:
+        self.assertEqual(
+            seam_default_multiples(),
+            [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0, 12.0],
+        )
 
 
 DOTNET = os.environ.get("DOTNET", "dotnet")
@@ -248,6 +285,42 @@ class DotnetBenchProbeTests(unittest.TestCase):
             self.assertEqual(SENSE.findall(output), ["Brake", "Accelerate"])
             self.assertEqual(output.count("feasible True"), 1,
                              "only the full build plots")
+
+
+def seam_cells() -> list[tuple[str, str]]:
+    text = POWERED_SEAM.read_text(encoding="utf-8")
+    block = re.search(r"Cells =\s*\{(.*?)\};", text, re.S)
+    if block is None:
+        return []
+    return re.findall(r'\("([a-z]+)",\s*"([a-z]+)"\)', block.group(1))
+
+
+def seam_default_multiples() -> list[float]:
+    text = POWERED_SEAM.read_text(encoding="utf-8")
+    block = re.search(r"Multiples =\s*\{([^}]*)\}", text, re.S)
+    if block is None:
+        return []
+    return [float(value) for value in re.findall(r"([\d.]+)", block.group(1))]
+
+
+def seam_output(*args: str) -> dict:
+    """Run the powered-seam probe into a temporary directory and return its
+    JSON. The temporary file never lands in build/."""
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "seam.json"
+        result = subprocess.run(
+            [
+                "bash", str(SCRIPT), "--powered-seam", *args,
+                "--out", str(output),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=600,
+        )
+        if result.returncode != 0:
+            raise AssertionError(result.stderr[-3000:])
+        return json.loads(output.read_text(encoding="utf-8"))
 
 
 @unittest.skipUnless(shutil.which(DOTNET), "the .NET SDK is not installed")
@@ -393,6 +466,55 @@ class DotnetBenchPoweredTests(unittest.TestCase):
         match = re.search(r"delta-v ([\d.]+) m/s", output)
         self.assertIsNotNone(match, output)
         self.assertAlmostEqual(float(match.group(1)), 95_854, delta=1_000)
+
+
+@unittest.skipUnless(shutil.which(DOTNET), "the .NET SDK is not installed")
+class DotnetBenchPoweredSeamTests(unittest.TestCase):
+    """The probe's two verdicts: a long haul has no seam at any multiple, and a
+    Saturn crossing closes only on a narrow band before the approach ceiling
+    refuses. These pin the finding, not a route."""
+
+    def test_a_short_way_crossing_has_no_seam_at_any_sampled_multiple(self) -> None:
+        data = seam_output(
+            "--powered-seam-from", "Mercury",
+            "--powered-seam-to", "Saturn",
+            "--powered-seam-multiples", "2,3",
+        )
+        self.assertEqual(len(data["cells"]), 1)
+        cell = data["cells"][0]
+        self.assertFalse(cell["plots"])
+        self.assertEqual(
+            [sample["multiple"] for sample in cell["samples"]],
+            [2.0, 3.0],
+        )
+        for sample in cell["samples"]:
+            self.assertFalse(sample["feasible"])
+            self.assertEqual(sample["refusal"], "ShortWayGeometry")
+            self.assertIn("no seam", sample["reason"])
+            self.assertIn("burn-only seed is not available", sample["seedReason"],
+                          "the plan's generic sentence hides the seed wall")
+            self.assertIn("does not close on the capture entry", sample["seedReason"])
+
+    def test_a_saturn_crossing_closes_on_a_narrow_band(self) -> None:
+        data = seam_output(
+            "--powered-seam-from", "Earth",
+            "--powered-seam-to", "Saturn",
+            "--powered-seam-multiples", "1.5,2,2.5,3",
+        )
+        self.assertEqual(len(data["cells"]), 1)
+        cell = data["cells"][0]
+        self.assertTrue(cell["plots"])
+        by_multiple = {sample["multiple"]: sample for sample in cell["samples"]}
+        for multiple in (1.5, 2.0, 2.5):
+            self.assertTrue(by_multiple[multiple]["feasible"],
+                            f"the band includes {multiple}x")
+        self.assertFalse(by_multiple[3.0]["feasible"],
+                         "the approach ceiling closes the band above 2.5x")
+        self.assertEqual(by_multiple[3.0]["refusal"], "Approach")
+        self.assertAlmostEqual(
+            by_multiple[2.0]["deltaVMps"], 1_932_959, delta=5_000
+        )
+        self.assertEqual(cell["firstFeasibleMultiple"], 1.5)
 
 
 if __name__ == "__main__":

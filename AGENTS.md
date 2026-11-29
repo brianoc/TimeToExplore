@@ -132,8 +132,8 @@ setting.
 - A change to orbital maths or catalogue data should be checked numerically
   against known values at the epoch (2026-11-15, JD 2461359.5).
 - Check in proportion to the change, and name the gate you ran:
-  - Docs, Python tools, or catalogue data: `tools/check.sh --fast` (a few
-    seconds). It validates the OKF bundle, the catalogue schema, both
+  - Docs, Python tools, or catalogue data: `tools/check.sh --fast` (about a
+    minute). It validates the OKF bundle, the catalogue schema, both
     generators' reproducibility, and the tooling tests.
   - One C# area: `tools/check.sh --changed`, which reads the changed files and
     runs only the matching EditMode category (about two minutes). It stops

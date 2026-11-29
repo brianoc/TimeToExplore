@@ -4,7 +4,7 @@ title: The powered route and sprint builders
 description: The powered transfer at a fixed trip time and the sprint at the nav computer's minimum as measurement builders — no longer route rows — the reused departure and capture chain, the measured numbers, and the limits of the first slice.
 tags: [simulation, navigation, routes, brachistochrone, sprint, powered, planning]
 status: accepted
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-29T08:30:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-29T12:40:00Z }
 ---
 
 # The family
@@ -117,6 +117,18 @@ survives here is the builder contract:
   the coast floor at **37.00540 d / 2,004.9 km/s**. Both are certified full-field
   plans; the basin is a scatter, and the **Editor's number ships**
   ([the Unity 7 experiment](/technical/unity-7-coreclr.md)).
+* **The powered build is walled by its burn-only seed.** On the eleven
+  `ShortWayGeometry` crossings the ballistic planner refuses, nine never close at
+  any of the **nine sampled trip times** from **1× to 12×** the ideal zero-coast
+  floor: `BuildShortCoast` returns before the seam because
+  `PlanBurnOnlyMovingTarget`'s brake misses the capture entry by **1.5–2,528
+  km** (Jupiter → Neptune to Mercury → Neptune), against a 1 km / 1 m/s gate.
+  Earth → Saturn and Mars → Saturn do close, on **1.5×–2.5×** and **1.5×–2×**,
+  where the upper wall is the approach ceiling. `PlanPowered` replaces the
+  seed's ray and brake direction with the line of sight and uses only its burn
+  and brake durations, so the seed's gate is stricter than the caller needs. The
+  measurement is [the powered-seam
+  probe](/technical/planning-performance.md#the-powered-seam-probe-2026-11-29).
 * **One level, one fixed direction.** The first slice accelerates along the
   line of sight and flips once. A steering law that turned earlier would spend
   less; that is future work.

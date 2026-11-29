@@ -4,14 +4,14 @@ title: Testing and verification
 description: The automated checks agents and humans run before calling work done.
 tags: [technical, testing, unity, verification]
 status: draft
-generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-28T21:15:00Z }
+generated: { by: opencode/deepseek-v4.1-flash, at: 2026-11-29T12:45:00Z }
 ---
 
 # One command
 
 ```bash
 tools/check.sh                    # everything, including both Unity suites
-tools/check.sh --fast             # docs, generators, and tooling (a few seconds)
+tools/check.sh --fast             # docs, generators, and tooling (about a minute)
 tools/check.sh --changed          # fast gates plus the categories the change touches
 tools/check.sh --changed --deep   # add the planner sweeps to the change
 tools/check.sh --tests flight     # the fast gates plus one test category
@@ -44,6 +44,7 @@ tools/dotnet-bench.sh --probe-from Jupiter --probe-to Earth \
     --probe-days 200 --probe-level 1     # one fixed-duration plan
 tools/dotnet-bench.sh --powered          # 56 pairs at 0.3 g and 1 g
 tools/dotnet-bench.sh --powered --powered-plan false   # the 112-row skeleton
+tools/dotnet-bench.sh --powered-seam     # the refused short-way crossings
 tools/dotnet-bench.sh --spiral-stop      # the Jupiter spiral energy stop
 ```
 
@@ -61,6 +62,15 @@ writer and its eight columns without the full run. `--spiral-stop` prints the
 prograde spiral's duration and delta-v at Jupiter, the Phase 1 anchor. The full
 table and its readings are in [the powered-route
 table](/technical/planning-performance.md#the-powered-route-table-2026-11-29).
+
+`--powered-seam` builds `TripPlanner.PlanPowered` on the eleven crossings the
+matrix refuses on `ShortWayGeometry`, at nine multiples of the ideal zero-coast
+floor, and writes `build/powered-seam-probe.json` and `.md`. It is a
+measurement instrument: it claims no cell, and the five `TimeBudget` cells are
+out of scope. `--powered-seam-from` and `--powered-seam-to` narrow it to one
+cell, `--powered-seam-multiples 1.5,2` narrows the sweep, and
+`--powered-seam-trace` prints the planner's trace. The readings are in
+[the powered-seam probe](/technical/planning-performance.md#the-powered-seam-probe-2026-11-29).
 
 `check.sh` runs its gates in order:
 
@@ -195,12 +205,12 @@ gate here.
 # How long the gates take
 
 Measured on an M4 Max with a warm `.cache/test-project` on Unity 7000.0.0a22 at
-the epoch, on 2026-11-27. Wall times include Unity's start-up and the fast
-gates.
+the epoch, on 2026-11-27; `--fast` was re-measured on 2026-11-29. Wall times
+include Unity's start-up and the fast gates.
 
 | Command | Time |
 |---|---|
-| `--fast` | 6 s |
+| `--fast` | 50 s |
 | `--tests core` | 14 s |
 | `--tests presentation` | about 90 s |
 | `--tests flight` | about 100 s |

@@ -11,6 +11,7 @@
 #   tools/dotnet-bench.sh --micro
 #   tools/dotnet-bench.sh --matrix
 #   tools/dotnet-bench.sh --powered
+#   tools/dotnet-bench.sh --powered-seam
 #   tools/dotnet-bench.sh --powered --powered-plan false
 #   tools/dotnet-bench.sh --powered --powered-from Jupiter --powered-to Mars \
 #       --powered-level 0.3
@@ -36,6 +37,11 @@
 # time, the ideal sprint, and a conservative verdict. --powered-plan false (or
 # --powered-dry-run) writes the same 112-row skeleton without planning anything,
 # and --powered-from/--powered-to/--powered-level narrow the run to one row.
+# --powered-seam builds TripPlanner.PlanPowered at a sweep of trip times for
+# every crossing the ballistic matrix refuses on short-way geometry, and writes
+# build/powered-seam-probe.json and .md. It claims no route.
+# --powered-seam-from, --powered-seam-to and --powered-seam-multiples narrow the
+# run; --powered-seam-trace prints the planner's trace.
 # --spiral-stop integrates the prograde spiral at Jupiter to v∞ = 16 km/s and
 # prints its duration and delta-v, the Phase 1 anchor.
 #
@@ -59,6 +65,7 @@ MODE=""
 RUNS="3"
 PROBE_ARGS=()
 POWERED_ARGS=()
+SEAM_ARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --out)
@@ -79,8 +86,18 @@ while [[ $# -gt 0 ]]; do
             CONFIG="${2:?--configuration needs Debug or Release}"
             shift 2
             ;;
-        --micro|--matrix|--spiral-stop)
+        --micro|--matrix|--spiral-stop|--powered-seam)
             MODE="$1"
+            shift
+            ;;
+        --powered-seam-from|--powered-seam-to|--powered-seam-multiples)
+            MODE="--powered-seam"
+            SEAM_ARGS+=("$1" "${2:?$1 needs a value}")
+            shift 2
+            ;;
+        --powered-seam-trace)
+            MODE="--powered-seam"
+            SEAM_ARGS+=("$1")
             shift
             ;;
         --powered)
@@ -130,6 +147,9 @@ if [[ "$MODE" == "--powered" ]]; then
     if [[ -z "$OUT_SET" ]]; then OUT="build/powered-comparison-final.json"; fi
     if [[ -z "$MARKDOWN_SET" ]]; then MARKDOWN="build/powered-comparison-final.md"; fi
 fi
+if [[ "$MODE" == "--powered-seam" && -z "$OUT_SET" ]]; then
+    OUT="build/powered-seam-probe.json"
+fi
 
 "$DOTNET" build tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" >/dev/null
 if [[ "$MODE" == "--micro" ]]; then
@@ -145,6 +165,10 @@ elif [[ "$MODE" == "--powered" ]]; then
 elif [[ "$MODE" == "--spiral-stop" ]]; then
     "$DOTNET" run --project tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" \
         --no-build -- --spiral-stop
+elif [[ "$MODE" == "--powered-seam" ]]; then
+    "$DOTNET" run --project tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" \
+        --no-build -- --powered-seam --out "$OUT" \
+        ${SEAM_ARGS[@]+"${SEAM_ARGS[@]}"}
 elif [[ "$MODE" == "--probe" ]]; then
     "$DOTNET" run --project tools/dotnet-bench/DotnetBench.csproj -c "$CONFIG" \
         --no-build -- "${PROBE_ARGS[@]}"
@@ -158,4 +182,7 @@ if [[ "$MODE" != "--probe" && "$MODE" != "--spiral-stop" ]]; then
 fi
 if [[ "$MODE" == "--matrix" || "$MODE" == "--powered" ]]; then
     printf 'Table: %s\n' "$MARKDOWN"
+fi
+if [[ "$MODE" == "--powered-seam" ]]; then
+    printf 'Table: %s\n' "${OUT%.json}.md"
 fi

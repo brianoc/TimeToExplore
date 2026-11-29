@@ -90,6 +90,11 @@ namespace TimeToExplore.DotnetBench
             double probeLevel = 0.3;
             bool probeTrace = false;
             bool powered = false;
+            bool poweredSeam = false;
+            bool poweredSeamTrace = false;
+            string poweredSeamFrom = null;
+            string poweredSeamTo = null;
+            string poweredSeamMultiples = null;
             bool poweredPlan = true;
             string poweredFrom = null;
             string poweredTo = null;
@@ -125,6 +130,28 @@ namespace TimeToExplore.DotnetBench
                     matrix = true;
                 else if (args[i] == "--powered")
                     powered = true;
+                else if (args[i] == "--powered-seam")
+                    poweredSeam = true;
+                else if (args[i] == "--powered-seam-from" && i + 1 < args.Length)
+                {
+                    poweredSeam = true;
+                    poweredSeamFrom = args[++i];
+                }
+                else if (args[i] == "--powered-seam-to" && i + 1 < args.Length)
+                {
+                    poweredSeam = true;
+                    poweredSeamTo = args[++i];
+                }
+                else if (args[i] == "--powered-seam-trace")
+                {
+                    poweredSeam = true;
+                    poweredSeamTrace = true;
+                }
+                else if (args[i] == "--powered-seam-multiples" && i + 1 < args.Length)
+                {
+                    poweredSeam = true;
+                    poweredSeamMultiples = args[++i];
+                }
                 else if (args[i] == "--powered-dry-run")
                 {
                     powered = true;
@@ -165,6 +192,14 @@ namespace TimeToExplore.DotnetBench
             if (spiralStop)
             {
                 return PoweredBench.SpiralStop(dataPath);
+            }
+
+            if (poweredSeam)
+            {
+                outputPath = outputPath ?? Path.Combine(root, "build",
+                    "powered-seam-probe.json");
+                return PoweredSeamProbe.Run(dataPath, outputPath, poweredSeamFrom,
+                    poweredSeamTo, poweredSeamTrace, ParseMultiples(poweredSeamMultiples));
             }
 
             if (powered)
@@ -546,6 +581,24 @@ namespace TimeToExplore.DotnetBench
             }
 
             return acc.SqrMagnitude;
+        }
+
+        /// <summary>Parse `--powered-seam-multiples` as a comma-separated list of
+        /// positive floor multiples, or null to keep the probe's own sweep.</summary>
+        private static IReadOnlyList<double> ParseMultiples(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+
+            var multiples = new List<double>();
+            foreach (string part in text.Split(','))
+            {
+                double value = double.Parse(part.Trim(), CultureInfo.InvariantCulture);
+                if (!(value > 0.0))
+                    throw new ArgumentException("--powered-seam-multiples must be positive.");
+                multiples.Add(value);
+            }
+
+            return multiples;
         }
 
         private sealed class DragResult
