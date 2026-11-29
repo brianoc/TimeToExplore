@@ -165,6 +165,8 @@ namespace TimeToExplore.Simulation
         private RetimeRequest _pendingRetime;
         private TrajectoryPlan _completedRetime;
         private long _completedRetimeGeneration;
+        private CaptureStyle _completedRetimeArrival;
+        private double _completedRetimeBurnLevelG;
         private string _retimeFailure;
         private double _requestedPreviewSeconds = double.NaN;
 
@@ -251,6 +253,17 @@ namespace TimeToExplore.Simulation
         /// model, so a plan drawn under one departure is never flown under
         /// another.</summary>
         private DepartureModel _previewModel = DepartureModel.Auto;
+
+        /// <summary>The arrival style and burn level the published preview was
+        /// built with. A failed replacement leaves the old route on screen, but
+        /// Begin must not adopt it under the new controls.</summary>
+        private CaptureStyle _previewArrivalStyle;
+        private double _previewBurnLevelG = double.NaN;
+
+        /// <summary>Test-only gate after the worker marks a preview build active.
+        /// It lets a test hold that state while it calls Begin. The shipped scene
+        /// leaves it null.</summary>
+        internal Action BeforePreviewBuildForTest { get; set; }
 
         /// <summary>Departure plans the worker built for a selected row. A plot
         /// must leave this at zero: the row is built when it is selected, not
@@ -601,13 +614,12 @@ namespace TimeToExplore.Simulation
             RouteGeometry geometry = RouteGeometry.ShortWayBrake;
             PreviewWindow window = WindowFor(targetId, _previewDeparture, _planner,
                 _planner.DepartureModel, burnLevelG, arrival, geometry);
-            Preview = PlotStartPlan(targetId, _previewDeparture, _planner, window,
-                burnLevelG, arrival, geometry);
-            PreviewJulianDate = julianDate;
+            PublishPreview(PlotStartPlan(targetId, _previewDeparture, _planner, window,
+                burnLevelG, arrival, geometry), julianDate, arrival, burnLevelG,
+                _planner.DepartureModel);
             PreviewMinimumSeconds = window.Plan.FlightTimeSeconds;
             PreviewMaximumSeconds = window.MaximumSeconds;
             _lastPreviewRequestSeconds = Preview.FlightTimeSeconds;
-            _previewModel = _planner.DepartureModel;
             PublishRouteOptions(window.Plan, Preview);
             return Preview;
         }
@@ -782,13 +794,12 @@ namespace TimeToExplore.Simulation
             // A plan warmed under Auto is valid even while a model is forced;
             // adopting it is a fresh plot, so the force is cleared.
             _planner.DepartureModel = DepartureModel.Auto;
-            Preview = fastest;
+            PublishPreview(fastest, primed.DepartureJulianDate, primed.Arrival,
+                primed.BurnLevelG, primed.DepartureModel);
             fastest.RebindGravity(_gravity);
             primed.WindowPlan.RebindGravity(_gravity);
-            PreviewJulianDate = primed.DepartureJulianDate;
             PreviewMinimumSeconds = primed.WindowPlan.FlightTimeSeconds;
             PreviewMaximumSeconds = primed.MaximumSeconds;
-            _previewModel = primed.DepartureModel;
 
             // The retime path builds from the pinned departure, exactly as it
             // does after a plot: adopting a plan without it would re-time a
@@ -891,8 +902,8 @@ namespace TimeToExplore.Simulation
                 && Math.Abs(duration - window.Plan.FlightTimeSeconds)
                    <= 1e-9 * Math.Max(1.0, duration))
             {
-                Preview = window.Plan;
-                _previewModel = _planner.DepartureModel;
+                PublishPreview(window.Plan, PreviewJulianDate, ArrivalStyle,
+                    BurnLevelG, _planner.DepartureModel);
                 UpdatePublishedRowPlan(Preview);
                 return Preview;
             }
@@ -908,8 +919,8 @@ namespace TimeToExplore.Simulation
                     geometry, burnLevelG, arrival, duration,
                     RetimeCacheTolerance, out TrajectoryPlan cached))
             {
-                Preview = cached;
-                _previewModel = _planner.DepartureModel;
+                PublishPreview(cached, PreviewJulianDate, ArrivalStyle,
+                    BurnLevelG, _planner.DepartureModel);
                 UpdatePublishedRowPlan(Preview);
                 return Preview;
             }
@@ -919,10 +930,10 @@ namespace TimeToExplore.Simulation
                     geometry, burnLevelG, arrival, duration, minimum,
                     PreviewMaximumSeconds));
 
-            Preview = plan;
+            PublishPreview(plan, PreviewJulianDate, arrival, burnLevelG,
+                _planner.DepartureModel);
             CacheRetime(targetId, julianDate, _planner.DepartureModel, geometry,
                 burnLevelG, arrival, duration, Preview);
-            _previewModel = _planner.DepartureModel;
             UpdatePublishedRowPlan(Preview);
             return Preview;
         }
@@ -955,6 +966,8 @@ namespace TimeToExplore.Simulation
                 PreviewMaximumSeconds);
             double previous = _lastPreviewRequestSeconds;
             RouteGeometry geometry = SelectedGeometry;
+            CaptureStyle arrival = ArrivalStyle;
+            double burnLevelG = BurnLevelG;
 
             // A request that lands on the floor is the plan the window already
             // solved. Hand it to the publisher directly instead of queueing a
@@ -976,6 +989,8 @@ namespace TimeToExplore.Simulation
                     _pendingRetime = null;
                     _completedRetime = floorWindow.Plan;
                     _completedRetimeGeneration = _retimeGeneration;
+                    _completedRetimeArrival = arrival;
+                    _completedRetimeBurnLevelG = burnLevelG;
                     _requestedPreviewSeconds = duration;
                     _lastPreviewRequestSeconds = duration;
                     BeginPreviewReplacement();
@@ -987,8 +1002,6 @@ namespace TimeToExplore.Simulation
 
             string targetId = Preview.TargetId;
             double julianDate = _previewDeparture.JulianDate;
-            double burnLevelG = BurnLevelG;
-            CaptureStyle arrival = ArrivalStyle;
 
             // A duration the player has already waited for is answered at once:
             // the plan is in the retime cache, so a handle returned to an old
@@ -1006,6 +1019,8 @@ namespace TimeToExplore.Simulation
                     _pendingRetime = null;
                     _completedRetime = cached;
                     _completedRetimeGeneration = _retimeGeneration;
+                    _completedRetimeArrival = arrival;
+                    _completedRetimeBurnLevelG = burnLevelG;
                     _requestedPreviewSeconds = duration;
                     _lastPreviewRequestSeconds = duration;
                     BeginPreviewReplacement();
@@ -1052,6 +1067,8 @@ namespace TimeToExplore.Simulation
         public bool TryApplyCompletedRetime(out TrajectoryPlan plan)
         {
             plan = null;
+            CaptureStyle arrival;
+            double burnLevelG;
 
             lock (_retimeLock)
             {
@@ -1064,17 +1081,18 @@ namespace TimeToExplore.Simulation
                 }
 
                 plan = _completedRetime;
+                arrival = _completedRetimeArrival;
+                burnLevelG = _completedRetimeBurnLevelG;
                 _completedRetime = null;
             }
 
             if (plan == null) return false;
-
             if (Preview == null || Preview.TargetId != plan.TargetId) return false;
 
             plan.RebindGravity(_gravity);
-            Preview = plan;
+            PublishPreview(plan, PreviewJulianDate, arrival, burnLevelG,
+                _planner.DepartureModel);
             _requestedPreviewSeconds = plan.FlightTimeSeconds;
-            _previewModel = _planner.DepartureModel;
             UpdatePublishedRowPlan(plan);
             return true;
         }
@@ -1450,21 +1468,33 @@ namespace TimeToExplore.Simulation
             }
 
             _planner.DepartureModel = completed.DepartureModel;
-            Preview = completed.FinalPlan;
+            PublishPreview(completed.FinalPlan, completed.DepartureJulianDate,
+                completed.Arrival, completed.BurnLevelG, completed.DepartureModel);
             completed.FinalPlan.RebindGravity(_gravity);
             completed.WindowPlan?.RebindGravity(_gravity);
-            PreviewJulianDate = completed.DepartureJulianDate;
             if (completed.WindowPlan != null)
             {
                 PreviewMinimumSeconds = completed.WindowPlan.FlightTimeSeconds;
                 PreviewMaximumSeconds = completed.MaximumSeconds;
             }
-            _previewModel = completed.DepartureModel;
             plan = completed.FinalPlan;
 
             PublishRouteOptions(completed.WindowPlan, completed.FinalPlan);
             ArmPrefetch(completed);
             return true;
+        }
+
+        /// <summary>Publish a plan and the controls it was built under. Every
+        /// synchronous and background publication goes through this one point so
+        /// Begin cannot mistake an older plan for the current controls.</summary>
+        private void PublishPreview(TrajectoryPlan plan, double julianDate,
+            CaptureStyle arrival, double burnLevelG, DepartureModel model)
+        {
+            Preview = plan;
+            PreviewJulianDate = julianDate;
+            _previewArrivalStyle = arrival;
+            _previewBurnLevelG = burnLevelG;
+            _previewModel = model;
         }
 
         /// <summary>
@@ -1544,6 +1574,8 @@ namespace TimeToExplore.Simulation
                 _retimeGeneration++;
                 _pendingRetime = null;
                 _completedRetime = null;
+                _completedRetimeArrival = default;
+                _completedRetimeBurnLevelG = double.NaN;
                 _requestedPreviewSeconds = double.NaN;
                 _pendingPrefetch.Clear();
             }
@@ -1814,6 +1846,8 @@ namespace TimeToExplore.Simulation
                 _retimeGeneration++;
                 _pendingRetime = null;
                 _completedRetime = null;
+                _completedRetimeArrival = default;
+                _completedRetimeBurnLevelG = double.NaN;
                 _requestedPreviewSeconds = double.NaN;
                 _previewGeneration++;
                 request.Generation = _previewGeneration;
@@ -1900,6 +1934,7 @@ namespace TimeToExplore.Simulation
                 string failure = null;
                 try
                 {
+                    if (preview != null) BeforePreviewBuildForTest?.Invoke();
                     if (retime != null)
                         retimePlan = BuildRetime(retime);
                     else if (preview != null)
@@ -1944,6 +1979,8 @@ namespace TimeToExplore.Simulation
                     {
                         _completedRetime = retimePlan;
                         _completedRetimeGeneration = retime.Generation;
+                        _completedRetimeArrival = retime.Arrival;
+                        _completedRetimeBurnLevelG = retime.BurnLevelG;
                     }
                     else if (preview != null && preview.Generation == _previewGeneration
                              && preview.Kind == PreviewKind.Prime)
@@ -2149,6 +2186,8 @@ namespace TimeToExplore.Simulation
                 _retimeGeneration++;
                 _pendingRetime = null;
                 _completedRetime = null;
+                _completedRetimeArrival = default;
+                _completedRetimeBurnLevelG = double.NaN;
                 _requestedPreviewSeconds = double.NaN;
                 _pendingPreview = null;
                 _buildingPreview = null;
@@ -2623,8 +2662,9 @@ namespace TimeToExplore.Simulation
         /// departure it was drawn at, and replanning would reproduce a plan the
         /// HUD still advertises at the cost of a second plot. The ship adopts
         /// that departure state, so the plan and its arrival date do not move.
-        /// Outside the window, and whenever a rebuild is outstanding, Begin
-        /// replans at the current state and date. Its base plan is
+        /// Outside the window, while a current replacement is outstanding, or
+        /// when the published plan's settings no longer match, Begin replans at
+        /// the current state and date. Its base plan is
         /// <see cref="TripPlanner.PlanFastest"/> — the same minimum the preview's
         /// trip-time window advertises — so a flight begun at a burn-only
         /// minimum flies the no-coast crossing that was drawn; a preview that
@@ -2691,8 +2731,10 @@ namespace TimeToExplore.Simulation
         /// window bounds, and every other mover (a place, a teleport, a cancel,
         /// a style or burn-level change) discards or rebuilds the preview — so
         /// Begin adopts the preview's departure state rather than comparing it.
-        /// A rebuild or a retime that has not been published fails the check:
-        /// the published plan would no longer be what the panel shows.</summary>
+        /// A current rebuild that has not been published, an unpublished retime,
+        /// or a change to the drive, departure model, arrival style, or burn level
+        /// fails the check: the published plan is no longer what the panel asks
+        /// for.</summary>
         private bool CanFlyPreview(string targetId, double julianDate)
         {
             if (Preview == null || Preview.TargetId != targetId) return false;
@@ -2709,13 +2751,20 @@ namespace TimeToExplore.Simulation
             // on screen, and it is not the plan the planner would build now.
             if (_previewModel != _planner.DepartureModel) return false;
 
+            // A refused style or level rebuild leaves the old route on screen.
+            // It is not the plan the current controls now ask for.
+            if (_previewArrivalStyle != ArrivalStyle) return false;
+            if (!(Math.Abs(_previewBurnLevelG - BurnLevelG) <= 1e-9)) return false;
+
             double age = julianDate - PreviewJulianDate;
             double window = PreviewStaleAfterDays;
             if (!(age >= 0.0) || !(window >= 0.0) || age > window) return false;
 
             lock (_retimeLock)
             {
-                if (_pendingPreview != null || _completedPreview != null) return false;
+                if (_pendingPreview != null || _completedPreview != null
+                    || (_buildingPreview != null
+                        && _buildingPreview.Generation == _previewGeneration)) return false;
             }
 
             return !IsRetimePending;

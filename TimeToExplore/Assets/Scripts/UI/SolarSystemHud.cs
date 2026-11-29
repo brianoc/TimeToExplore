@@ -597,6 +597,7 @@ namespace TimeToExplore.UI
                             flight.TargetId == body.Id;
             bool hasPreview = flight != null && flight.HasPreview &&
                               flight.Preview.TargetId == body.Id;
+            bool previewPending = hasPreview && flight.IsPreviewPending(body.Id);
             // A station has no gravitational parameter of its own, but it is a
             // valid point target: its route and Begin controls must stay live.
             bool plottable = (body.Gm > 0.0 || body.Data.IsStation) && !rejected;
@@ -715,7 +716,8 @@ namespace TimeToExplore.UI
                         : $"Plot route to {body.Name}";
 
             _routeButton.interactable = interactive && plottable;
-            _beginButton.interactable = interactive && plottable && !flying && hasPreview;
+            _beginButton.interactable = interactive && plottable && !flying
+                                        && hasPreview && !previewPending;
             _closeButton.interactable = interactive;
             _jumpButton.interactable = interactive && !flying;
             _tradeButton.interactable = interactive && hasMarket &&

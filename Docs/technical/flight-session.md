@@ -278,11 +278,13 @@ separate position deadband, because the only way an idle ship moves between plot
 and Begin is the coast that same window bounds, and every other mover — a place,
 a teleport, a cancel, an arrival-style or burn-level change — discards or
 rebuilds the preview. A guard fails the reuse when the preview is for another
-target or is infeasible, when a rebuild or a slider retime has not been
-published, or when the planner's drive no longer matches the plan's; Begin then
-replans exactly as it used to. The clock is not rewound: the flight starts at the
-plotted departure, and the first `Advance` carries it forward to the current
-date, at most 1% of the trip.
+target or is infeasible, when a preview request is queued, building, or waiting
+to publish, when a slider retime has not been published, or when the planner's
+drive, departure model, arrival style, or burn level no longer matches the
+published plan. Begin then replans exactly as it used to. The HUD disables its
+Begin button while a preview request for that target is pending or building.
+The clock is not rewound: the flight starts at the plotted departure, and the
+first `Advance` carries it forward to the current date, at most 1% of the trip.
 
 Past the window Begin **replans** at the current state and date. Its base plan is
 `PlanFastest` — the coast floor the preview's window advertises, or the
@@ -400,7 +402,9 @@ preview and the route line stay, the failure is recorded for the panel, the
 refused plan is put on the row that asked so its `Refused · <class>` and reason
 are readable, the highlight returns to the departure the drawn plan actually
 flew, and `DepartureModel` reverts to the one that built that plan. The screen
-and the model therefore agree and `Begin` stays possible.
+and the model therefore agree. If the arrival style and burn level still match,
+`Begin` can fly the drawn plan. If the failed request changed either control,
+`Begin` replans under the current settings instead.
 
 **A model change is part of the preview's identity.** `PreviewRequest` and
 `CompletedPreview` carry the departure model they were built under, the worker's
@@ -408,6 +412,14 @@ planner applies it, and `CanFlyPreview` refuses a preview whose model differs
 from the planner's current one. A refusal reverts the model, so the reachable
 refusal path leaves a flyable screen; the guard remains for a model change the
 session did not publish, and `Begin` then replans and reports the refusal.
+
+**Arrival style and burn level are part of the identity too.** Every published
+or adopted preview records both values, including a synchronous plot, a primed
+adoption, each synchronous retime path, and every background publication. A
+failed style or burn-level rebuild leaves the old route visible, but it does not
+make that route current. `CanFlyPreview` rejects it, so Begin replans with the
+selected style and level. This matters when the rebuild is infeasible: the old
+plan can still be feasible and can still carry the same design acceleration.
 
 **The details panel grows by the list's height.** The route list sits between
 the body rows and the trip-time control, with one compact row per departure: the
@@ -617,7 +629,7 @@ replot or begin anyway**. The header line counts down to the planned arrival.
 | **Plot route** / **Replot route** on the details screen | Adopt the warmed plan and draw it in the click's frame (or frame the fresh start-trip preview); continue a warm-up still building. A retimed or stale preview is replanned at the start trip |
 | **Trip-time slider** on a preview | Choose one of 64 discrete trips and request a retime at it on the background worker; the handle and its label follow the drag, the previous full-field preview stays until the new plan lands, and the route, arrival, thrust, and delta-v then update without moving the ship. The session prefetches six steps each side of a plot and twelve ahead of a drag, lowest priority, so the steps the handle is about to reach publish at once |
 | **Conic / X g burn** and the burn-level slider on a preview | Switch the arrival style or the burn level, rebuild the preview against it, and reset the trip-time window; the route shows the coast, burn, trim, and parking orbit, and the fixed style steps the throttle instead of blending. The level also drives the profile's two burns and its floor is 0.05 g. A station plan has no arrival style to switch, but its departure burn and velocity match still scale with the level |
-| **Begin flight** | Fly the drawn plan from its own departure while the preview is fresh; replan at the current state and date once it is stale; enabled once a preview exists |
+| **Begin flight** | Fly the drawn plan from its own departure while the preview is fresh and its settings still match; replan at the current state and date once it is stale or obsolete; disabled while a preview request for that target is pending or building |
 | **Replan …** (while flying) | Plan and fly a fresh route from the current state, as the old Go To did |
 | `F` | Fly the camera to the selected body in two tweens, making it the render origin and ending at four radii above it; the ship does not move, and a flight refuses it |
 | **Jump (debug)** / `J` | Three-second eased debug teleport of the ship to the selected body; disabled in flight |
