@@ -170,7 +170,7 @@ Plain C#, double precision, no Unity dependencies beyond `Vector3d`:
 | `SphereOfInfluence` | `Scripts/Simulation/SphereOfInfluence.cs` | Patched-conic radius, used only for planning waypoints |
 | `HandoverBand` | `Scripts/Simulation/HandoverBand.cs` | The handover floor (`0.4` of the drive, clamped to the body clearance), the `1.02 × SOI` ceiling, the two endpoints, and the empty-band reason |
 | `TripPlanner` | `Scripts/Simulation/TripPlanner.cs` | The Go To solve (the burn–coast–burn profile with two capture styles for a planet, and a point-target hold-point rendezvous for a station; moving-target loop, thrust check), the burn level, the pinned departure break and forward departure solve, the two-tier break search (central-body-only peak, full-field certification inside 5% of the limit), the coast's Lambert stitching, the reverse-placed brake, the body-clearance gate on every fixed burn, the true floor search with a fast probe mode (128-sample probes, full-field certification, 0.2% retry), and `PlanAtDuration` for the trip-time control |
-| `Autopilot` | `Scripts/Simulation/Autopilot.cs` | Feed-forward plus feedback tracking, the flight loop, and the seam impulses |
+| `Autopilot` | `Scripts/Simulation/Autopilot.cs` | Feed-forward plus feedback tracking, the flight loop, the seam impulses, and a reference gravity field separate from the integrator's actual-state field when full-field finite burns need one |
 | `FlightSession` | `Scripts/Simulation/FlightSession.cs` | Owns the ship state, plan, preview, and integrator; probes the profile's slowest accepted trip; builds route plans synchronously or on the background worker — `PlotAsync`, style/burn-level rebuilds, the slider's re-time — with its own planner and field, publishing finished plans on the main thread; coasts an idle ship; the scene's flight loop |
 | `FlightWarp` | `Scripts/Simulation/FlightWarp.cs` | The continuous flight warp curve: target real duration from the plan's length, cruise rate, and the 1x ramps at both ends |
 
@@ -264,9 +264,10 @@ static void AutoCreate()
 If the open scene has no bootstrap, pressing Play creates one. If the scene has
 one—for example `Assets/Scenes/SolarSystem.unity`, or a scene created by
 `Tools > Time to Explore > Create Solar System Scene`—the duplicate is skipped.
-The shipped scene is a convenience, not a requirement: the bootstrap still runs
-in an empty scene, which keeps the prototype easy to inspect while it is finding
-its shape.
+The shipped scene is also the first enabled scene in Build Settings, so a normal
+player build starts there. The bootstrap does not require the shipped scene: it
+still runs in an empty scene, which keeps the prototype easy to inspect while it
+is finding its shape.
 
 One scene, `Assets/Scenes/SolarSystem.unity`, holds only the camera and the
 bootstrap; the rig is added at runtime. `Tools > Time to Explore > Create Solar

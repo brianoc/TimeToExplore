@@ -38,7 +38,7 @@ PREFIX_RULES = (
     ("TimeToExplore/Assets/Scenes/", {"smoke"}),
     ("TimeToExplore/Assets/Settings/", {"presentation", "smoke"}),
     ("TimeToExplore/ProjectSettings/", {"core", "smoke"}),
-    ("TimeToExplore/Packages/", {"core", "smoke"}),
+    ("TimeToExplore/Packages/", {"core", "presentation", "smoke", "playmode"}),
 )
 
 EDITMODE_PREFIX = "TimeToExplore/Assets/Tests/EditMode/"
@@ -83,29 +83,26 @@ def plan_files(files, root: str = ".", read_categories=_read_categories) -> set[
     """Return the categories the given repo-relative files need."""
     categories: set[str] = set()
     unknown: list[str] = []
+    # A Unity sidecar takes its companion asset's gate. Collapse the pair so a
+    # new asset and its .meta select and read the source only once.
+    paths = {
+        raw.replace("\\", "/").removesuffix(".meta") for raw in files
+    }
 
-    for raw in files:
-        path = raw.replace("\\", "/")
+    for path in sorted(paths):
         if path in FAST_NAMES or path in GENERATED_FILES or path.endswith(FAST_SUFFIXES):
-            continue
-        # Unity's .meta sidecars carry no code. A new asset ships a pair, and the
-        # meta must not widen the gate or trip the fixture category check.
-        if path.endswith(".meta"):
             continue
         if path.startswith(FAST_PREFIXES):
             continue
         if path.endswith(".asmdef"):
             categories.add("core")
             continue
-        if path.endswith(".meta"):
-            # Unity writes one beside every asset. It carries no category of
-            # its own; the source file beside it, if changed, decides the gate.
-            continue
         if path.startswith(EDITMODE_PREFIX):
             found = read_categories(os.path.join(root, path))
             if not found:
                 raise PlanError(
-                    f"{path} declares no [Category]; add one or pass --tests explicitly"
+                    f"{path} has no readable [Category] (the fixture may be deleted); "
+                    "add one or pass --tests explicitly"
                 )
             categories |= found
             continue
@@ -155,8 +152,8 @@ def changed_files(root: str, base: str) -> list[str]:
     git("rev-parse", "--verify", f"{base}^{{commit}}")
     names: set[str] = set()
     for args in (
-        ("diff", "--name-only", "--diff-filter=ACMR", f"{base}...HEAD"),
-        ("diff", "--name-only", "--diff-filter=ACMR", "HEAD"),
+        ("diff", "--name-only", "--diff-filter=ACMRD", f"{base}...HEAD"),
+        ("diff", "--name-only", "--diff-filter=ACMRD", "HEAD"),
     ):
         names.update(line for line in git(*args).splitlines() if line)
     names.update(

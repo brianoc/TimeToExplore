@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -698,6 +699,68 @@ namespace TimeToExplore.Tests.EditMode
                 "switching back restores the conic capture at the retimed duration");
             Assert.That(ButtonLabel("ConicCaptureButton").color,
                 Is.Not.EqualTo(ButtonLabel("FixedBurnButton").color));
+        }
+
+        /// <summary>
+        /// Begin follows the published replacement, not the old route still on
+        /// screen. The worker gate makes the pending button state deterministic.
+        /// Other footer controls keep their normal behavior.
+        /// </summary>
+        [Test]
+        public void BeginIsDisabledWhileATargetReplacementIsBuilding()
+        {
+            Build();
+            BodyRuntime mars = _bootstrap.Model.Get("mars");
+            _bootstrap.Select(mars);
+            _bootstrap.PlotRoute(mars);
+            WaitForPreview();
+            _hud.OpenDetails();
+            Update();
+            Update();
+
+            Button begin = ButtonNamed("BeginButton");
+            Button route = ButtonNamed("RouteButton");
+            Button close = ButtonNamed("CloseButton");
+            TrajectoryPlan initial = _bootstrap.Flight.Preview;
+            Assert.That(begin.interactable, Is.True);
+
+            using var started = new System.Threading.ManualResetEventSlim(false);
+            using var release = new System.Threading.ManualResetEventSlim(false);
+            _bootstrap.Flight.BeforePreviewBuildForTest = () =>
+            {
+                started.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(30.0)))
+                    throw new TimeoutException("the preview build gate was not released");
+            };
+
+            try
+            {
+                _bootstrap.Flight.SetBurnLevel(0.5);
+                Assert.That(started.Wait(TimeSpan.FromSeconds(20.0)), Is.True,
+                    "the replacement never started building");
+                Update();
+
+                Assert.That(_bootstrap.Flight.Preview, Is.SameAs(initial));
+                Assert.That(begin.interactable, Is.False,
+                    "Begin cannot adopt the route while its replacement is active");
+                Assert.That(route.interactable, Is.True,
+                    "a pending replacement does not disable Replot");
+                Assert.That(close.interactable, Is.True,
+                    "a pending replacement does not disable Close");
+            }
+            finally
+            {
+                release.Set();
+                _bootstrap.Flight.BeforePreviewBuildForTest = null;
+            }
+
+            PumpUntil(() => !_bootstrap.Flight.IsPreviewPending("mars")
+                            && System.Math.Abs(
+                                _bootstrap.Flight.Preview.FiniteBurnAccelerationMps2
+                                - 0.5 * TripPlanner.StandardGravityMps2) < 1e-6,
+                "the replacement was never published");
+            Assert.That(begin.interactable, Is.True,
+                "Begin returns when the current replacement is published");
         }
 
         [Test]

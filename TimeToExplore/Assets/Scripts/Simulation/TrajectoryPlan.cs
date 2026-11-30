@@ -32,16 +32,29 @@ namespace TimeToExplore.Simulation
         public double MaxAccelerationMps2 { get; }
         public IReadOnlyList<PlanArc> Arcs => _arcs;
 
+        internal bool HasFullFieldFiniteBurn
+        {
+            get
+            {
+                foreach (PlanArc arc in _arcs)
+                    if (arc.Path is FiniteBurnArc burn && burn.Gravity != null)
+                        return true;
+                return false;
+            }
+        }
+
         /// <summary>
-        /// Bind every finite burn to the field of the code that will fly the
-        /// plan. The planner's background worker owns one gravity field and the
-        /// flight owns another; a published plan must not keep preparing the
-        /// worker's field on the main thread.
+        /// Bind every full-field finite burn to a caller-owned field. Two-body
+        /// burns keep their null gravity field. Publication uses this to move a
+        /// worker-built plan onto the main thread. Autopilot construction calls
+        /// it again with a separate reference field, keeping reference queries
+        /// out of the integrator's actual-state field.
         /// </summary>
         internal void RebindGravity(IGravityField gravity)
         {
             foreach (PlanArc arc in _arcs)
-                if (arc.Path is FiniteBurnArc burn) burn.RebindGravity(gravity);
+                if (arc.Path is FiniteBurnArc burn && burn.Gravity != null)
+                    burn.RebindGravity(gravity);
         }
 
         /// <summary>Reference state at the start of the plan.</summary>

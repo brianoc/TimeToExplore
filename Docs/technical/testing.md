@@ -159,9 +159,10 @@ you touched. Add `--deep` when the change reaches the planner maths.
 # Picking the narrowest gate
 
 An agent should not run the merge gate for a one-line tweak. `--changed` reads
-the branch's commits against `main` (`git diff main...HEAD`) plus the working
-tree and untracked files, then selects the categories below. It prints the
-files and the choice before Unity starts.
+the branch's commits against `main` (`git diff main...HEAD`) and the working-tree
+diff against `HEAD`, including deletions, then adds untracked files. It maps
+each `.meta` path to its companion asset and selects the categories below. It
+prints the files and the choice before Unity starts.
 
 | Changed path | Categories |
 |---|---|
@@ -174,17 +175,21 @@ files and the choice before Unity starts.
 | `Assets/Scripts/Editor/` | `core` |
 | `Assets/Resources/` | `core,presentation` |
 | `Assets/Scenes/` | `smoke` |
-| `Assets/Settings/`, `ProjectSettings/`, `Packages/` | `presentation,smoke` or `core,smoke` |
+| `Assets/Settings/`, `ProjectSettings/` | `presentation,smoke` or `core,smoke` |
+| `Packages/` | `core,presentation,smoke,playmode` |
 | any `.asmdef` | `core` |
 | `Assets/Tests/EditMode/<fixture>` | the fixture's `[Category]` |
 | `Assets/Tests/PlayMode/` | `playmode` |
 | any other `Assets/` path | `presentation,smoke` |
+| any `.meta` | its companion asset's categories |
 
 The mapping lives in `tools/check_plan.py`; its tests are in
-`tools/test_check_plan.py` and run in `--fast`. A path with no rule fails the
-run rather than defaulting to the whole suite. Unity rewrites
+`tools/test_check_plan.py` and run in `--fast`. A new asset and its `.meta` are
+planned once. A deleted EditMode fixture has no readable `[Category]`, so the
+planner fails and requires an explicit `--tests` choice. A path with no rule
+fails the run rather than defaulting to the whole suite. Unity rewrites
 `UniversalRenderPipelineGlobalSettings.asset` on every batch import, so that
-file is ignored as generated noise.
+file and its `.meta` sidecar are ignored as generated noise.
 
 `--changed` is path-shaped, not semantic. A change that reaches across areas,
 or a refactor of the planner's certifying path, still needs `--deep` or a bare
@@ -247,7 +252,7 @@ because Unity test assemblies cannot reference the predefined
 | `SolarSystemModelTests` | load, parent-first order, Sun at rest, epoch distances and speeds, Moon frame, stations, orbit sampling |
 | `SimulationClockTests` | warp arithmetic, pause, clamping, labels |
 | `SelectionAndFocusTests` | details rows and physics, screen-space picking, the star→planet→station→moon→asteroid rank, the ordered stack and its depth tie, the repeated-click cycle, smoothstep/slerp transition, approach offset |
-| `SceneSmokeTests` | the shipped scene resolves the bootstrap; the catalogue resource imports; its camera carries `UniversalAdditionalCameraData` with post-processing on (the bloom) and depth/colour copies off, and a black solid-colour clear (the serialized scene; the bootstrap switches the live camera to `Skybox`) |
+| `SceneSmokeTests` | the shipped scene is the first enabled Build Settings scene; the shipped scene resolves the bootstrap; the catalogue resource imports; its camera carries `UniversalAdditionalCameraData` with post-processing on (the bloom) and depth/colour copies off, and a black solid-colour clear (the serialized scene; the bootstrap switches the live camera to `Skybox`) |
 | `RenderingPipelineTests` | the graphics default is a URP asset; the shipped pipeline and renderer assets are wired together; the renderer carries URP's `PostProcessData`; HDR is on in the 32-bit R11G11B10 buffer and the rest of the cheap settings hold (MSAA 1, scale 1, no depth/opaque copy, no shadows); the default volume profile is the one URP registers, with Bloom over the 1.0 threshold and Neutral Tonemapping; quality levels do not override the default; the body, unlit, and line shaders are found under `Resources`, have no compile errors, declare the URP pipeline and forward-pass tags, and expose the properties the renderer writes; `material.color` still works; `RenderingShaders.ForBody` picks the Sun shader |
 | `ColourSpaceTests` | the project renders in Linear; the catalogue body colour reaches the material unchanged, because Unity converts a material colour property on submit; a missing colour falls back to the neutral grey; the route palette and the orbit ramp stay sRGB, with the orbit alpha unchanged; the two line renderers apply `.linear` (a source scan); and `BodyLit`'s authored ambient floor goes through `SRGBToLinear` (a source scan) |
 | `SkyboxTests` | the committed `Sky/milky_way` texture is 2048 × 1024 with no mip chain, is dark overall and has a bright band covering part of the sky, and the skybox shader is found under `Resources` with no compile errors; `SkyView` points `RenderSettings.skybox` at its material and clears the camera to `Skybox`, `Remove` restores the previous skybox and clear flags and releases the runtime star map while leaving the band asset alone, and a missing texture or shader is refused without half-applying; the bright-star catalogue is every entry inside the V 4.0 cut with unit directions and Sirius at −1.46, the map it builds is 1024 × 512 `RGBA32` with point filtering, no mips, repeat/clamp wrapping and one occupied cell per star, Sirius lands within half a texel of its own direction, the brighter of two stars wins a shared cell, the magnitude and colour codes are monotonic with zero reserved for empty, and the shader's cell count is pinned to `StarCatalogue`'s constants by a source scan |
@@ -287,7 +292,8 @@ because Unity test assemblies cannot reference the predefined
 
 The suite deliberately tests the shipped catalogue as well as the maths, so a
 bad regeneration fails before Unity opens a scene. Each class carries a
-`[Category]` for its area, which is what `--tests` filters on.
+`[Category]` for its area, which is what `--tests` filters on. A test can add a
+second category when another changed path must select it.
 
 Do not record a test count in the design bundle. It drifts with every commit and
 is busywork to maintain; report the command and its result instead.

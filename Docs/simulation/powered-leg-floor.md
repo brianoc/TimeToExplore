@@ -137,6 +137,24 @@ unchanged: the 80,000 s SOI-crossing burn matches a 20,000-step RK4 that prepare
 every step to **0.41 mm and 6.7 × 10⁻⁹ m/s**, the same numbers as before the
 cadence, because the active set is stable over that burn.
 
+**Runtime field ownership is separate.** `ShipIntegrator` prepares its
+`GravityField` for the actual ship state at each substep. A full-field finite
+burn's `AccelerationAt` prepares its field for the reference state. `Autopilot`
+therefore forks the integrator's `GravityField` only when the plan contains a
+full-field finite burn, and it rebinds only those burns to that reference field.
+The fork keeps the same filtered source selection, `FloorMps2`, and
+`MaxActiveBodies`, so the reference acceleration stays equivalent. The planned
+table, thrust law, and tolerances do not change. Two-body burns keep their null
+gravity field and need no reference field.
+
+`FlightSession` still binds a published plan's full-field finite burns to its
+main-thread field. This keeps a background worker's field off the flight thread.
+`Begin` constructs the autopilot, which replaces that publication binding with
+its own reference field. `ZeroGravityField` is stateless and may be shared. A
+custom `IGravityField` cannot be forked automatically; for a plan with a
+full-field finite burn, its caller must pass a separate reference field to
+`Autopilot`.
+
 A refresh evaluates the whole catalogue's ephemeris, so it is the step's lever.
 The step-2 estimate of "about fifty times a two-body step" is superseded by the
 build-level measurement: the two step-7 levers together make a

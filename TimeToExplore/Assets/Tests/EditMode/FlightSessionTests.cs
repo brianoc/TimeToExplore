@@ -627,6 +627,12 @@ namespace TimeToExplore.Tests.EditMode
                 "the window offers the profile's accepted upper end");
             Assert.That(_session.Status, Is.EqualTo(FlightStatus.Idle));
             Assert.That(_session.Plan, Is.Null, "plotting never starts a flight");
+
+            _session.ArrivalStyle = CaptureStyle.FiniteBurn;
+            TrajectoryPlan begun = _session.Begin("mars", _epoch);
+            Assert.That(begun, Is.Not.SameAs(published),
+                "the async plot keeps the arrival style it was built under");
+            Assert.That(begun.Arcs.Count(arc => arc.IsFiniteBurn), Is.EqualTo(3));
         }
 
         [Test]
@@ -1078,6 +1084,74 @@ namespace TimeToExplore.Tests.EditMode
                 Is.False, "the drawn minimum is the no-coast crossing");
         }
 
+        /// <summary>
+        /// Begin must not adopt the route still on screen while a replacement
+        /// with the same settings is active. The gate holds the worker after it
+        /// marks the build active, so this checks the building state without a
+        /// race against publication.
+        /// </summary>
+        [Test]
+        public void BeginDoesNotAdoptThePreviewWhileAReplacementIsBuilding()
+        {
+            TrajectoryPlan initial = _session.Plot("mars", _epoch);
+            CaptureStyle arrival = _session.ArrivalStyle;
+            double burnLevel = _session.BurnLevelG;
+            using var started = new ManualResetEventSlim(false);
+            using var release = new ManualResetEventSlim(false);
+            _session.BeforePreviewBuildForTest = () =>
+            {
+                started.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(30.0)))
+                    throw new TimeoutException("the preview build gate was not released");
+            };
+
+            try
+            {
+                Assert.That(_session.PlotAsync("mars", _epoch), Is.True,
+                    "the same-style, same-level replacement is queued");
+                Assert.That(started.Wait(TimeSpan.FromSeconds(20.0)), Is.True,
+                    "the replacement never started building");
+                Assert.That(_session.IsPreviewPending("mars"), Is.True);
+                Assert.That(_session.Preview, Is.SameAs(initial));
+                Assert.That(_session.ArrivalStyle, Is.EqualTo(arrival));
+                Assert.That(_session.BurnLevelG, Is.EqualTo(burnLevel));
+
+                TrajectoryPlan plan = _session.Begin("mars", _epoch);
+
+                Assert.That(plan, Is.Not.SameAs(initial),
+                    "Begin replans instead of adopting the route being replaced");
+                Assert.That(_session.Status, Is.EqualTo(FlightStatus.Flying),
+                    _session.Failure);
+                Assert.That(plan.Arcs.Count, Is.EqualTo(initial.Arcs.Count),
+                    "the replan keeps the same arrival style");
+                Assert.That(plan.FlightTimeSeconds,
+                    Is.EqualTo(initial.FlightTimeSeconds).Within(1e-3),
+                    "the replan keeps the same requested trip");
+            }
+            finally
+            {
+                release.Set();
+                _session.BeforePreviewBuildForTest = null;
+            }
+        }
+
+        [Test]
+        public void APreviewBuiltUnderAnotherArrivalStyleIsNotFlown()
+        {
+            TrajectoryPlan conic = _session.Plot("mars", _epoch);
+
+            // Change the control without a rebuild, as the model identity test
+            // does. The drawn plan and the current arrival style now disagree.
+            _session.ArrivalStyle = CaptureStyle.FiniteBurn;
+            TrajectoryPlan plan = _session.Begin("mars", _epoch);
+
+            Assert.That(plan, Is.Not.SameAs(conic));
+            Assert.That(_session.Status, Is.EqualTo(FlightStatus.Flying),
+                _session.Failure);
+            Assert.That(plan.Arcs.Count(arc => arc.IsFiniteBurn), Is.EqualTo(3),
+                "Begin replans with the current arrival style");
+        }
+
         [Test]
         public void BeginningAtTheMinimumBeyondTheWindowFliesTheReplannedMinimum()
         {
@@ -1229,6 +1303,13 @@ namespace TimeToExplore.Tests.EditMode
                 "not pay for a second certified build");
             Assert.That(_session.Preview, Is.SameAs(floor));
             Assert.That(back.FlightTimeSeconds, Is.EqualTo(minimum).Within(1e-3));
+
+            _session.ArrivalStyle = CaptureStyle.FiniteBurn;
+            TrajectoryPlan begun = _session.Begin("mars", _epoch);
+            Assert.That(begun, Is.Not.SameAs(floor),
+                "a synchronous floor-cache hit keeps the style it was built under");
+            Assert.That(begun.Arcs.Count(arc => arc.IsFiniteBurn), Is.EqualTo(2),
+                "the fresh full-blast minimum keeps its conic capture chain");
         }
 
         /// <summary>
@@ -1603,6 +1684,32 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(published, Is.Not.SameAs(initial));
             Assert.That(_session.Preview, Is.SameAs(published));
             Assert.That(_session.PreviewDurationSeconds, Is.EqualTo(asked).Within(1e-3));
+        }
+
+        /// <summary>
+        /// A finished retime keeps the arrival style captured by its request.
+        /// Changing the live control before publication must not relabel the
+        /// older plan as current and let Begin adopt it.
+        /// </summary>
+        [Test]
+        public void ABackgroundRetimeKeepsTheArrivalStyleItWasBuiltUnder()
+        {
+            _session.Plot("mars", _epoch);
+            double chosen = 1.6 * _session.PreviewMinimumSeconds;
+            Assert.That(_session.RequestPreviewDuration(chosen), Is.True);
+
+            _session.ArrivalStyle = CaptureStyle.FiniteBurn;
+            TrajectoryPlan retimed = WaitForPublishedRetime();
+            Assert.That(retimed.Arcs.Count(arc => arc.IsFiniteBurn), Is.EqualTo(2),
+                "the request still builds the conic arrival it captured");
+
+            TrajectoryPlan plan = _session.Begin("mars", _epoch);
+
+            Assert.That(plan, Is.Not.SameAs(retimed));
+            Assert.That(_session.Status, Is.EqualTo(FlightStatus.Flying),
+                _session.Failure);
+            Assert.That(plan.Arcs.Count(arc => arc.IsFiniteBurn), Is.EqualTo(3),
+                "Begin replans with the current hybrid arrival");
         }
 
         /// <summary>
@@ -2283,6 +2390,17 @@ namespace TimeToExplore.Tests.EditMode
             Assert.That(Route(RouteKind.Spiral).Plan.IsFeasible, Is.False);
             Assert.That(_session.TakePreviewFailure(), Is.Not.Empty,
                 "the failure text names the reason");
+
+            Assert.That(_session.BurnLevelG, Is.EqualTo(1.0).Within(1e-9),
+                "the refused rebuild leaves the new level selected");
+            TrajectoryPlan flown = _session.Begin("earth", _epoch);
+            Assert.That(flown, Is.Not.SameAs(spiral),
+                "Begin must not adopt the old 0.3 g preview after the 1 g rebuild refused");
+            Assert.That(flown.FiniteBurnAccelerationMps2,
+                Is.EqualTo(_session.FixedBurnAccelerationMps2).Within(1e-6),
+                "the replan uses the current burn level");
+            Assert.That(_session.Status, Is.EqualTo(FlightStatus.Flying),
+                _session.Failure);
         }
 
         /// <summary>

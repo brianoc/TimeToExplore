@@ -13,16 +13,51 @@ namespace TimeToExplore.Simulation
     /// The feedback is deliberately soft: a time constant of a few minutes is
     /// fast compared with a three-day transfer and slow compared with a
     /// parking orbit.
+    ///
+    /// The integrator's field stays dedicated to the actual ship state. For a
+    /// plan with full-field finite burns, the autopilot uses a separate field
+    /// for reference queries and rebinds those burns to it. It forks a
+    /// <see cref="GravityField"/> automatically. A custom
+    /// <see cref="IGravityField"/> must then supply a separate reference field;
+    /// <see cref="ZeroGravityField"/> is stateless and may be shared.
     /// </summary>
     public sealed class Autopilot
     {
         private readonly IGravityField _gravity;
         private readonly TrajectoryPlan _plan;
 
-        public Autopilot(IGravityField gravity, TrajectoryPlan plan)
+        /// <param name="referenceGravity">Optional field for reference-path
+        /// acceleration. A plan with no full-field finite burn does not need it.
+        /// Otherwise it must differ from <paramref name="gravity"/> unless the
+        /// field is a <see cref="ZeroGravityField"/>. Custom gravity fields must
+        /// supply it because the autopilot cannot fork them.
+        /// </param>
+        public Autopilot(IGravityField gravity, TrajectoryPlan plan,
+            IGravityField referenceGravity = null)
         {
             _gravity = gravity ?? throw new ArgumentNullException(nameof(gravity));
             _plan = plan ?? throw new ArgumentNullException(nameof(plan));
+            if (!_plan.HasFullFieldFiniteBurn) return;
+
+            IGravityField referenceField = referenceGravity
+                ?? CreateReferenceGravity(_gravity);
+            if (ReferenceEquals(referenceField, _gravity)
+                && !(_gravity is ZeroGravityField))
+                throw new ArgumentException(
+                    "The reference gravity field must be separate from the integrator's field.",
+                    nameof(referenceGravity));
+
+            _plan.RebindGravity(referenceField);
+        }
+
+        private static IGravityField CreateReferenceGravity(IGravityField gravity)
+        {
+            if (gravity is ZeroGravityField) return gravity;
+            if (gravity is GravityField field) return field.Fork();
+
+            throw new ArgumentException(
+                "This gravity field cannot be forked safely. Supply a separate referenceGravity field.",
+                nameof(gravity));
         }
 
         public TrajectoryPlan Plan => _plan;
